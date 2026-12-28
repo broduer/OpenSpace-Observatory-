@@ -1,0 +1,516 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getSummary, getValidation } from "@/lib/data";
+import { LABEL_ORDER, fmtCompact, fmtNum, fmtPpm, labelMeta } from "@/lib/format";
+
+export const metadata: Metadata = {
+  title: "Method, validation and caveats",
+  description:
+    "How OpenSpace Observatory searches TESS light curves for transits, extends flagged stars with other TESS sectors, how candidates are vetted and classified, how the pipeline is validated, and what its limits are.",
+};
+
+const STEPS: Array<{ title: string; text: string }> = [
+  {
+    title: "Choose the stars",
+    text: "Start from the MIT TESS 2-minute target lists for Sectors 108 and 109 and keep stars observed in both. Remove stars with Tmag outside 7–11.5 and stars already listed as TOI or confirmed-planet hosts. Read the FITS header of each remaining star with an HTTP Range request, then keep FGK dwarfs with Teff 4300–6800 K, log g ≥ 3.9 and radius 0.4–1.8 R☉. The sample is all 356 stars that pass; no hand-picking.",
+  },
+  {
+    title: "Download the light curves",
+    text: "Fetch the SPOC 2-minute PDCSAP light curve of each star for both sectors from the public MAST S3 bucket. Each file holds about 27 days of measurements; together they give a 54-day baseline.",
+  },
+  {
+    title: "Clean and flatten",
+    text: "Keep cadences with QUALITY = 0 and finite flux and error, then normalise to the median. Remove positive outliers above 6 robust sigma and dips below 20% flux. A robust Savitzky–Golay filter (0.75-day window) removes slow trends per sector, masking transits and flares while it fits.",
+  },
+  {
+    title: "Search for repeating dips",
+    text: "Run a Box Least Squares (BLS) search of the primary sector over periods 0.5–13 days and 8 durations from 0.03 to 0.30 days. Follow-up targets are re-searched on the stitched two-sector curve over 0.5–20 days, with local refinement of the strongest peaks.",
+  },
+  {
+    title: "Check for stellar variability",
+    text: "Bin each light curve to 20 minutes and compute a Lomb–Scargle periodogram from 0.05 days to half the baseline. A coherent peak with false-alarm probability below 1e-6 and amplitude above 1200 ppm flags a variable-star candidate, unless a catalogue already lists the star or a transit signal takes priority.",
+  },
+  {
+    title: "Follow up every flagged star",
+    text: "Stars with a BLS peak or a strong variability signal get the full treatment: re-detect on both sectors, measure every transit depth locally, test odd/even depths, search for a second eclipse at up to 71 phases from 0.15 to 0.85 (keeping the box and its local baseline window clear of the primary eclipse), measure how much the folded out-of-transit curve varies, fit a trapezoid for shape and ingress, measure the light centroid during transit, compare the duration with a circular-orbit expectation, and compare depths between sectors.",
+  },
+  {
+    title: "Extend the baseline with other TESS sectors",
+    text: "For every flagged star, list all other public SPOC 2-minute sectors on MAST (sectors 1–107). Clean, flatten and stitch them with Sectors 108–109 into one light curve. 473 extra light curves were found for 152 of the 163 flagged stars (0–6 per star; the other 11 have no data outside Sectors 108–109); the longest baseline is about 8 years. Each 54-day candidate period — primary, 2× primary, alternates and top follow-up peaks — is refined with a local BLS search within ±1.5% in frequency: a coarse grid with step 1/(5T), then fine and ultra-fine zooms so the period holds phase to a few percent of a transit duration across the whole baseline. The best candidate with at least two individually detected epochs (≥ 2.5σ) is re-vetted with every test on the extended light curve. If no periodic signal is found, the refined old-primary ephemeris is still tested when at least two predicted transits have data: candidates whose dips do not repeat are downgraded to inconsistent signals. When the extra sectors add no data at the predicted transit times, the 54-day result is kept and marked 'not covered'.",
+  },
+  {
+    title: "Check the catalogues",
+    text: "Match each target against the NASA Exoplanet Archive TOI and confirmed-planet tables by TIC and position (25″), AAVSO VSX (30″), the ASAS-SN variable catalogue (45″), Gaia DR3 variability classes and neighbours (40″), and the ExoFOP-TESS target page for TOI, CTOI and planet counts. 'New' means none of these checks matched at run time.",
+  },
+  {
+    title: "Label and publish",
+    text: "Apply explicit rule-based labels and record every flag. The strongest survivor of each class gets an OSO number. All flags, numbers and catalogue checks are shown on each candidate page, and the full table is available as CSV and JSON.",
+  },
+];
+
+const RULES: Array<{ test: string; limit: string; why: string }> = [
+  { test: "BLS depth signal-to-noise", limit: "Planet candidate needs ≥ 7.5; 'moderate' ≥ 8.5; 'strong' ≥ 10", why: "Below 7.5 the peak is not significant enough to follow up as a planet." },
+  { test: "Number of transits", limit: "Planet candidate needs ≥ 2; 'moderate' and 'strong' need ≥ 3", why: "One dip cannot repeat, so it cannot show a period; two transits cannot confirm that depths agree between epochs." },
+  { test: "Mean depth", limit: "≤ 3% (30,000 ppm)", why: "Deeper dips imply a companion larger than a planet, unless the star is tiny." },
+  { test: "Implied radius on the target", limit: "≤ 2.5 R♃ (0.25 R☉)", why: "Planets do not exceed about 2 Jupiter radii; a larger implied radius points to a star." },
+  { test: "Secondary eclipse", limit: "Flag at phase 0.5 if > 4σ and deeper than 5% of the primary; flag an off-phase scan dip if ≥ 8σ and ≥ 5% deep (box + baseline kept 2.5 durations from the primary; none tested if the orbit is too short)", why: "A planet's thermal emission in the TESS band is at most a few percent of its transit depth; a deeper second dip points to two stars (or a blend)." },
+  { test: "Out-of-transit modulation", limit: "Warn if the folded out-of-transit half-range exceeds 25% of the transit depth at > 5σ", why: "A varying out-of-transit curve means phase-curve modulation, ellipsoidal variation, pulsation or spots rather than a flat-baseline transit; it caps planet confidence at low." },
+  { test: "Odd vs even depths", limit: "Flag if > 3.5σ and > 15% different; a warning if the signal is also inconsistent across sectors or shows out-of-transit modulation", why: "Alternating depths happen when the 'planet' is a star and the period is halved; only coherent signals make it independent binary evidence." },
+  { test: "Trapezoid shape", limit: "Flag V-shape if ingress fraction > 0.38 at depth > 0.3%; flag if fitted depth < 30% of event depth", why: "Planet transits have flat bottoms; grazing stellar eclipses are V-shaped, and sinusoids are not localized at all." },
+  { test: "Depth consistency across epochs", limit: "Flag if reduced χ² > 5 and RMS scatter > 25% of the mean depth (3+ transits); warn if χ² > 3", why: "A real transit has the same depth every time. The fractional-scatter condition stops small fractional changes on long baselines (hundreds of transits) from firing." },
+  { test: "Depth consistency across sectors", limit: "Flag if > 3σ and > 30% different", why: "A signal that appears in only one sector or changes size is likely a systematic or blend." },
+  { test: "Photocenter shift during transit", limit: "Flag if > 4σ and > 0.02 pixel (≈ 0.4″); warn if > 4σ with a smaller offset", why: "If the light centroid shifts, the dip is probably on a nearby star." },
+  { test: "Gaia neighbour inside the aperture", limit: "Flag if a neighbour sits within 15″ and is no more than 2.5 mag fainter in G; warn if crowding > 20%", why: "A faint neighbour blended with the target can fake or dilute a transit." },
+  { test: "Duration vs circular orbit", limit: "Warn if above 3× or below 0.25× the expectation", why: "An odd duration can mean an eccentric orbit or a blend; it is a warning only." },
+  { test: "Extended period refinement", limit: "Local BLS within ±1.5% in frequency of each 54-day period; a candidate is used only with ≥ 2 epochs individually detected at ≥ 2.5σ", why: "Two transits can fit the wrong period in a 54-day window. A multi-year baseline breaks aliases, and non-repeating dips are downgraded." },
+];
+
+const LABEL_RULES: Array<{ label: string; rule: string }> = [
+  { label: "known_object", rule: "Target is a TOI host, confirmed-planet host or planet entry on ExoFOP, or matches VSX, ASAS-SN or Gaia DR3 variability." },
+  { label: "reported_candidate", rule: "ExoFOP-TESS already lists a community TOI (CTOI) for this star but the archive has no TOI or planet entry." },
+  { label: "eclipsing_binary_candidate", rule: "Deep dip, large implied radius, secondary eclipse (phase 0.5, or an off-phase scan dip ≥ 8σ with depth ≥ 5% of the transit), odd/even mismatch (when coherent across sectors and without strong out-of-transit modulation), or V-shaped eclipse at depth > 0.3%. 'Strong' needs SNR ≥ 15 and two or more indicators; 'moderate' needs SNR ≥ 10; both need at least 2 transits. Single-transit events, and signals whose depth or shape is inconsistent across epochs or sectors, are capped at low." },
+  { label: "blend_candidate", rule: "Photocenter shift or a close bright Gaia neighbour." },
+  { label: "inconsistent_signal", rule: "Depth varies between epochs (reduced χ² > 5 with > 25% RMS scatter), differs between sectors (> 3σ and > 30%), the signal is not transit-shaped, or the refined old period does not repeat on the extended baseline." },
+  { label: "planet_candidate", rule: "None of the above; SNR ≥ 7.5 and at least 2 transits. 'Strong' needs SNR ≥ 10, 3+ transits, two sectors and no warnings other than crowding, RUWE or duration anomalies. 'Moderate' needs SNR ≥ 8.5, 3+ transits and no two-transit, off-phase-dip, neighbour, centroid-significance, phase-curve-modulation or depth-scatter warning." },
+  { label: "variable_candidate", rule: "No stronger transit label, but a coherent Lomb–Scargle peak (FAP < 1e-6, power > 0.1, amplitude > 1200 ppm) and no catalogue match. Outranks a weak transit result." },
+  { label: "weak_signal", rule: "SNR < 7.5, or a single transit with no hard eclipsing-binary, blend or inconsistency flag and no strong variability." },
+];
+
+export default function MethodsPage() {
+  const summary = getSummary();
+  const validation = getValidation();
+  const pc = validation?.positive_control;
+  const pcSummary = pc?.summary ?? null;
+  const inj = validation?.injection_recovery;
+
+  const selection = summary?.survey.selection;
+  const search = summary?.survey.search;
+
+  return (
+    <div className="mx-auto max-w-7xl px-5 pb-20 pt-12 sm:px-8 sm:pt-16">
+      <header className="max-w-3xl">
+        <p className="text-[13px] font-medium text-signal-300">OpenSpace Observatory · method</p>
+        <h1 className="mt-3 font-display text-[2.65rem] leading-[1.03] text-mist-50 sm:text-6xl">
+          How the search works.
+        </h1>
+        <p className="mt-5 text-[1.02rem] leading-relaxed text-mist-300">
+          Every number on this site comes from the same Python pipeline working on public data. This page explains
+          each stage, the exact rules behind each label, the tests that check the code, and the limits you should
+          keep in mind.
+        </p>
+        <nav aria-label="On this page" className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+          <a href="#pipeline" className="link-underline font-semibold text-mist-100">Pipeline</a>
+          <a href="#validation" className="link-underline font-semibold text-mist-100">Validation</a>
+          <a href="#classification" className="link-underline font-semibold text-mist-100">Classification rules</a>
+          <a href="#sources" className="link-underline font-semibold text-mist-100">Data sources</a>
+          <a href="#caveats" className="link-underline font-semibold text-mist-100">Caveats</a>
+          <a href="#reproduce" className="link-underline font-semibold text-mist-100">Reproduce</a>
+        </nav>
+      </header>
+
+      {/* Pipeline */}
+      <section id="pipeline" className="mt-14 scroll-mt-24">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b rule-strong pb-4">
+          <h2 className="font-display text-4xl text-mist-50">The pipeline, step by step</h2>
+          {summary && (
+            <p className="text-xs text-mist-500">
+              Snapshot {summary.generated_at.slice(0, 10)} · survey {summary.survey.name}
+            </p>
+          )}
+        </div>
+        <ol className="mt-2">
+          {STEPS.map((s, i) => (
+            <li key={s.title} className="grid gap-3 border-b hairline py-6 sm:grid-cols-12 sm:gap-6">
+              <div className="sm:col-span-3">
+                <span className="tnum font-display text-[2rem] leading-none text-signal-300">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <h3 className="mt-1.5 font-display text-[1.55rem] leading-tight text-mist-50">{s.title}</h3>
+              </div>
+              <p className="max-w-3xl text-sm leading-relaxed text-mist-300 sm:col-span-9 sm:pt-1.5">{s.text}</p>
+            </li>
+          ))}
+        </ol>
+        {summary?.survey.followup.extension && (() => {
+          const ext = summary.survey.followup.extension;
+          return (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">Extra TESS light curves</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(ext.n_extra_light_curves)}</p>
+                <p className="mt-1 text-[11px] text-mist-500">
+                  {ext.n_with_extra_sectors} of {ext.n_targets} flagged stars; {ext.n_extra_light_curves_failed} failed
+                </p>
+              </div>
+              <div className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">Longest extended baseline</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">
+                  {fmtNum(ext.max_baseline_years, 1)} <span className="text-lg text-mist-400">yr</span>
+                </p>
+                <p className="mt-1 text-[11px] text-mist-500">
+                  median {fmtNum(ext.median_baseline_years, 1)} yr · {ext.n_targets_multi_year} stars span 1+ yr
+                </p>
+              </div>
+              <div className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">Extra transits added</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(ext.n_new_transits)}</p>
+                <p className="mt-1 text-[11px] text-mist-500">
+                  {ext.n_targets_more_transits} stars gained transits · {fmtNum(ext.n_candidates_checked)} candidate periods tested
+                </p>
+              </div>
+              <div className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">Labels after extension</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(ext.n_labels_changed)}</p>
+                <p className="mt-1 text-[11px] text-mist-500">
+                  {ext.n_revetted_extended} re-vetted on extended data · {ext.status_counts.not_covered ?? 0} not covered ·{" "}
+                  {ext.status_counts.no_extra_sectors ?? 0} no extra sectors
+                </p>
+              </div>
+            </div>
+          );
+        })()}
+        {selection && search && (
+          <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="panel rounded-xl p-4">
+              <p className="text-xs text-mist-400">Stars in final sample</p>
+              <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(selection.selected_sample)}</p>
+              <p className="mt-1 text-[11px] text-mist-500">from {fmtNum(selection.dwarf_parent_sample)} FGK dwarfs in the overlap</p>
+            </div>
+            <div className="panel rounded-xl p-4">
+              <p className="text-xs text-mist-400">Searched successfully</p>
+              <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(search.n_ok)}</p>
+              <p className="mt-1 text-[11px] text-mist-500">{fmtNum(search.n_failed)} failed downloads</p>
+            </div>
+            <div className="panel rounded-xl p-4">
+              <p className="text-xs text-mist-400">Median light-curve scatter</p>
+              <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(search.median_flat_scatter_ppm, 0)} ppm</p>
+              <p className="mt-1 text-[11px] text-mist-500">after flattening; {fmtNum(search.median_clean_cadences, 0)} clean cadences per star</p>
+            </div>
+            <div className="panel rounded-xl p-4">
+              <p className="text-xs text-mist-400">Flagged for follow-up</p>
+              <p className="tnum mt-1 font-display text-3xl text-mist-50">{fmtNum(search.n_flagged_for_followup)}</p>
+              <p className="mt-1 text-[11px] text-mist-500">
+                {fmtNum(search.n_with_bls_peak_ge_followup)} with BLS peak ≥ 7.0 ·{" "}
+                {fmtNum(search.n_with_ls_strong_power ?? search.n_with_ls_strong)} with strong variability
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Validation */}
+      <section id="validation" className="mt-16 scroll-mt-24">
+        <div className="border-b rule-strong pb-4">
+          <h2 className="font-display text-4xl text-mist-50">Validation</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+            Two tests check that the search and vetting code recovers signals it should find. These tests check the
+            pipeline, not the nature of any individual candidate.
+          </p>
+        </div>
+
+        <div className="mt-7 grid gap-6 lg:grid-cols-12">
+          <div className="panel min-w-0 rounded-2xl p-5 sm:p-6 lg:col-span-7">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-display text-2xl text-mist-50">Positive control: known TOIs</h3>
+              {pcSummary && (
+                <p className="tnum text-sm text-mist-300">
+                  <span className="font-semibold text-mint-300">{pcSummary.recovered}</span> of {pcSummary.total} recovered
+                </p>
+              )}
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
+              {pc?.method ?? "Known TOIs are run through the identical primary-sector search."}
+            </p>
+            {pc && pc.cases.length > 0 ? (
+              <div className="mt-4 overflow-x-auto thin-scroll">
+                <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="text-[11px] text-mist-400">
+                      <th scope="col" className="py-2 pr-3 font-semibold">TOI</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">TIC</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">TOI period</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Found</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">SNR</th>
+                      <th scope="col" className="py-2 pl-3 pr-0 font-semibold">Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pc.cases.map((cs) => (
+                      <tr key={cs.tic} className="border-t hairline">
+                        <td className="py-2.5 pr-3 text-mist-100">{cs.toi ?? "—"}</td>
+                        <td className="tnum px-3 py-2.5 text-mist-300">{cs.tic}</td>
+                        <td className="tnum px-3 py-2.5 text-mist-100">{fmtNum(cs.toi_period_days, 3)} d</td>
+                        <td className="tnum px-3 py-2.5 text-mist-100">
+                          {cs.matched_period_days != null ? `${fmtNum(cs.matched_period_days, 3)} d` : "—"}
+                        </td>
+                        <td className="tnum px-3 py-2.5 text-mist-100">{cs.matched_snr != null ? fmtNum(cs.matched_snr, 1) : "—"}</td>
+                        <td className="py-2.5 pl-3 pr-0">
+                          <span className={cs.recovered ? "font-semibold text-mint-300" : "font-semibold text-coral-300"}>
+                            {cs.recovered ? "Recovered" : "Missed"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mt-4 text-sm text-mist-400">The validation run has not produced results yet.</p>
+            )}
+          </div>
+
+          <div className="panel min-w-0 rounded-2xl p-5 sm:p-6 lg:col-span-5">
+            <h3 className="font-display text-2xl text-mist-50">Injection–recovery</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
+              {inj?.method ?? "Synthetic transits are injected into real survey light curves."}
+            </p>
+            {inj && inj.summary.length > 0 ? (
+              <div className="mt-5 space-y-5">
+                {inj.summary.map((row) => (
+                  <div key={row.depth_ppm}>
+                    <div className="flex items-baseline justify-between gap-3 text-sm">
+                      <span className="tnum font-semibold text-mist-100">{fmtNum(row.depth_ppm)} ppm</span>
+                      <span className="tnum text-mist-300">
+                        {row.recovered} / {row.n} recovered
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-mist-100/8">
+                      <div
+                        className="h-full rounded-full bg-signal-400"
+                        style={{ width: `${Math.round((row.rate ?? 0) * 100)}%` }}
+                      />
+                    </div>
+                    <p className="tnum mt-1.5 text-[11px] text-mist-500">
+                      {row.rate != null ? `${Math.round(row.rate * 100)}%` : "—"}
+                    </p>
+                  </div>
+                ))}
+                <p className="border-t hairline pt-4 text-[11px] leading-relaxed text-mist-500">
+                  Eight real survey stars with low scatter; periods drawn at random from 1.5–8 days; physical
+                  durations. Recovery requires a BLS peak within 2% of the injected period at SNR ≥ 7.5.
+                  {inj.runtime_s ? ` Runtime: ${Math.round(inj.runtime_s)} s.` : ""}
+                </p>
+              </div>
+            ) : (
+              <p className="mt-4 text-sm text-mist-400">The injection test has not produced results yet.</p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Classification */}
+      <section id="classification" className="mt-16 scroll-mt-24">
+        <div className="border-b rule-strong pb-4">
+          <h2 className="font-display text-4xl text-mist-50">Classification rules</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+            Labels come from fixed rules, applied in order. The first matching rule wins. Every test that fires adds
+            a recorded flag with its measured value, so you can always see why a label was chosen.
+          </p>
+        </div>
+
+        <div className="mt-7 grid gap-8 lg:grid-cols-12">
+          <div className="min-w-0 lg:col-span-5">
+            <h3 className="font-display text-2xl text-mist-50">Labels, in priority order</h3>
+            <ol className="mt-4 space-y-4">
+              {LABEL_ORDER.map((key) => {
+                const meta = labelMeta(key);
+                const rule = LABEL_RULES.find((r) => r.label === key)?.rule;
+                return (
+                  <li key={key} className="flex gap-3">
+                    <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} aria-hidden="true" />
+                    <div>
+                      <p className="text-sm font-semibold text-mist-100">{meta.name}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-mist-400">{rule ?? meta.blurb}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+
+          <div className="min-w-0 lg:col-span-7">
+            <h3 className="font-display text-2xl text-mist-50">Quantitative thresholds</h3>
+            <div className="mt-4 overflow-x-auto thin-scroll">
+              <table className="w-full min-w-[560px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="text-[11px] text-mist-400">
+                    <th scope="col" className="py-2 pr-4 font-semibold">Test</th>
+                    <th scope="col" className="px-3 py-2 font-semibold">Threshold</th>
+                    <th scope="col" className="py-2 pl-3 font-semibold">Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {RULES.map((r) => (
+                    <tr key={r.test} className="border-t hairline align-top">
+                      <td className="py-3 pr-4 font-medium text-mist-100">{r.test}</td>
+                      <td className="tnum px-3 py-3 text-xs text-signal-300">{r.limit}</td>
+                      <td className="py-3 pl-3 text-xs leading-relaxed text-mist-400">{r.why}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
+              Thresholds live in <code className="text-mist-300">oso/config.py</code> and are covered by unit tests in{" "}
+              <code className="text-mist-300">tests/test_oso.py</code>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Sources */}
+      {summary && summary.data_sources.length > 0 && (
+        <section id="sources" className="mt-16 scroll-mt-24">
+          <div className="border-b rule-strong pb-4">
+            <h2 className="font-display text-4xl text-mist-50">Data sources</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+              All inputs are public. No proprietary data or credentials were used.
+            </p>
+          </div>
+          <div className="mt-5 overflow-x-auto thin-scroll">
+            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="text-[11px] text-mist-400">
+                  <th scope="col" className="py-2 pr-4 font-semibold">Dataset</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Archive</th>
+                  <th scope="col" className="py-2 pl-3 font-semibold">Used for</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.data_sources.map((src) => (
+                  <tr key={src.name} className="border-t hairline align-top">
+                    <td className="py-3 pr-4">
+                      <a
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="link-underline font-medium text-mist-100"
+                      >
+                        {src.name}
+                      </a>
+                    </td>
+                    <td className="px-3 py-3 text-xs text-mist-300">{src.archive}</td>
+                    <td className="py-3 pl-3 text-xs leading-relaxed text-mist-400">{src.use}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Caveats */}
+      {summary && (
+        <section id="caveats" className="mt-16 scroll-mt-24">
+          <div className="border-b rule-strong pb-4">
+            <h2 className="font-display text-4xl text-mist-50">Caveats and honest limits</h2>
+          </div>
+          <div className="mt-6 grid gap-6 lg:grid-cols-12">
+            <ul className="space-y-3.5 lg:col-span-8">
+              {summary.caveats.map((c, i) => (
+                <li key={i} className="flex gap-3 text-sm leading-relaxed text-mist-300">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-signal-400" aria-hidden="true" />
+                  <span>{c}</span>
+                </li>
+              ))}
+            </ul>
+            <aside className="panel rounded-2xl p-5 sm:p-6 lg:col-span-4">
+              <p className="font-display text-2xl text-mist-50">In one sentence</p>
+              <p className="mt-3 text-sm leading-relaxed text-mist-200">{summary.disclaimer}</p>
+              <div className="mt-4 border-t hairline pt-4 text-xs leading-relaxed text-mist-400">
+                <p className="font-semibold text-mist-200">What was not searched here</p>
+                <p className="mt-1.5">
+                  TESS full-frame-image light curves (QLP), 20-second or 200-second cadences, Kepler and K2 data, and
+                  ground-based surveys. Flagged stars were extended only with other public SPOC 2-minute sectors, and
+                  11 of them have none outside Sectors 108–109. A signal absent from this list may still exist in
+                  data we did not open.
+                </p>
+              </div>
+              <p className="mt-4 text-xs text-mist-500">
+                Recent confirmed planets shown on the{" "}
+                <Link href="/worlds" className="link-underline">
+                  New worlds page
+                </Link>{" "}
+                come from the NASA Exoplanet Archive and are credited to their discoverers.
+              </p>
+            </aside>
+          </div>
+        </section>
+      )}
+
+      {/* Reproduce */}
+      <section id="reproduce" className="mt-16 scroll-mt-24">
+        <div className="border-b rule-strong pb-4">
+          <h2 className="font-display text-4xl text-mist-50">Reproduce it</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+            The repository contains the full pipeline and this dashboard. A run needs Python 3.11+, Node 20+ and an
+            internet connection. Catalogue snapshots are stored with the results, so labels can be checked later.
+          </p>
+        </div>
+        <div className="mt-6 grid gap-6 lg:grid-cols-12">
+          <div className="panel min-w-0 overflow-x-auto rounded-2xl p-5 thin-scroll sm:p-6 lg:col-span-7">
+            <pre className="min-w-[420px] text-xs leading-relaxed text-mist-200">
+              <code>{`# 1. Python environment
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# 2. Pipeline: sample -> survey -> vet -> extend -> validate -> report
+.venv/bin/python -m oso all
+#    or re-run just the long-baseline stage:
+.venv/bin/python -m oso extend
+
+# 3. Dashboard
+cd web
+npm install
+npm run dev        # http://localhost:3000
+
+# 4. Unit tests
+.venv/bin/python -m unittest discover -s tests -v`}</code>
+            </pre>
+          </div>
+          <div className="min-w-0 space-y-4 text-sm leading-relaxed text-mist-300 lg:col-span-5">
+            <p>
+              <span className="font-semibold text-mist-100">Caches make reruns cheap.</span> Processed light curves,
+              survey results, follow-up results and Gaia neighbour queries are cached under{" "}
+              <code className="text-xs text-mist-300">data/cache/</code>. Delete that folder to start clean, or pass{" "}
+              <code className="text-xs text-mist-300">--force</code> to a stage.
+            </p>
+            <p>
+              <span className="font-semibold text-mist-100">Data update.</span> A later run sees newer TESS sectors
+              and updated catalogues. Snapshot dates on the pages tell you which vintage the numbers come from. The
+              dashboard reads the JSON files in{" "}
+              <code className="text-xs text-mist-300">web/public/data/</code>; rerun{" "}
+              <code className="text-xs text-mist-300">python -m oso report</code> and restart the dev server (or
+              rebuild) after a new pipeline run.
+            </p>
+            <p>
+              <span className="font-semibold text-mist-100">Runtime.</span>{" "}
+              {search
+                ? `The survey of ${fmtNum(search.n_ok)} stars took about ${Math.max(1, Math.round(search.n_ok * 1.1 / 60))} minutes on two CPU cores. `
+                : ""}
+              Follow-up of {summary ? summary.survey.followup.n_vetted_ok : "each"} flagged stars is network-bound and
+              takes roughly 15–25 minutes. The extended-baseline stage adds a few minutes of local computation (the
+              extra light curves are cached under data/cache/proc). Validation takes a few minutes.
+            </p>
+            <p className="text-xs text-mist-500">
+              Snapshot counts: {selection ? `${fmtNum(selection.dwarf_parent_sample)} FGK dwarfs selected` : "—"}
+              {search ? `, ${fmtNum(search.n_ok)} searched, ${fmtNum(search.n_flagged_for_followup)} followed up` : ""}
+              {summary ? `, ${fmtNum(summary.survey.followup.n_vetted_ok)} vetted` : ""}
+              {summary?.survey.followup.extension
+                ? `, extended with ${fmtNum(summary.survey.followup.extension.n_extra_light_curves)} extra light curves across up to ${fmtNum(summary.survey.followup.extension.max_baseline_years, 1)} yr`
+                : ""}
+              . TOI catalogue:{" "}
+              {summary ? `${fmtNum(summary.catalogues.snapshot.toi_count)} rows, newest release ${summary.catalogues.snapshot.toi_max_release_date ?? "—"}` : "—"}
+              .
+            </p>
+            <p className="text-[11px] text-mist-500">
+              Median BLS SNR of the first-pass search: {search ? fmtNum(search.median_bls_snr, 1) : "—"} · highest:{" "}
+              {search ? fmtNum(search.max_bls_snr, 1) : "—"} · median raw scatter:{" "}
+              {search ? fmtPpm(search.median_raw_scatter_ppm) : "—"}.
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

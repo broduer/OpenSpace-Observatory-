@@ -1,0 +1,82 @@
+import Link from "next/link";
+
+const SOURCES = [
+  { label: "MAST — TESS light curves", href: "https://archive.stsci.edu/missions-and-data/tess" },
+  { label: "NASA Exoplanet Archive", href: "https://exoplanetarchive.ipac.caltech.edu/" },
+  { label: "Gaia DR3 archive", href: "https://gea.esac.esa.int/archive/" },
+  { label: "ExoFOP-TESS", href: "https://exofop.ipac.caltech.edu/tess/" },
+  { label: "AAVSO VSX", href: "https://www.aavso.org/vsx/" },
+];
+
+export function SiteFooter() {
+  return (
+    <footer className="mt-auto border-t border-mist-200/10 bg-night-950">
+      <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr]">
+        <div>
+          <p className="font-display text-2xl text-mist-50">OpenSpace Observatory</p>
+          <p className="mt-3 max-w-md text-sm leading-relaxed text-mist-400">
+            A public-data transit search built on TESS light curves and open astronomical catalogues. It is a
+            research and education project. It does not claim planet discoveries.
+          </p>
+          <p className="mt-4 max-w-md text-xs leading-relaxed text-mist-500">
+            Nothing on this site is a confirmed planet unless it is explicitly credited to the NASA Exoplanet
+            Archive. A candidate needs independent confirmation by professional astronomers.
+          </p>
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-mist-200">Data archives</p>
+          <ul className="mt-3 space-y-2 text-sm">
+            {SOURCES.map((s) => (
+              <li key={s.href}>
+                <a
+                  href={s.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-mist-400 underline decoration-mist-500/40 underline-offset-4 transition-colors hover:text-signal-300 hover:decoration-signal-400/70"
+                >
+                  {s.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-mist-200">On this site</p>
+          <ul className="mt-3 space-y-2 text-sm text-mist-400">
+            <li>
+              <Link href="/#candidates" className="transition-colors hover:text-signal-300">
+                Candidate list
+              </Link>
+            </li>
+            <li>
+              <Link href="/#field" className="transition-colors hover:text-signal-300">
+                Sector field map
+              </Link>
+            </li>
+            <li>
+              <Link href="/worlds" className="transition-colors hover:text-signal-300">
+                Worlds confirmed in 2025–2026
+              </Link>
+            </li>
+            <li>
+              <Link href="/methods" className="transition-colors hover:text-signal-300">
+                Method, validation and caveats
+              </Link>
+            </li>
+            <li>
+              <a href="/data/candidates.csv" className="transition-colors hover:text-signal-300">
+                Download candidate table (CSV)
+              </a>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div className="border-t border-mist-200/10">
+        <div className="mx-auto flex max-w-7xl flex-col gap-1 px-5 py-4 text-xs text-mist-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <span>OpenSpace Observatory · TESS Sectors 108 + 109 · extended baseline</span>
+          <span>Public data only · Snapshot: December 2026</span>
+        </div>
+      </div>
+    </footer>
+  );
+}

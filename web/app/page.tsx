@@ -1,0 +1,547 @@
+import Link from "next/link";
+import {
+  getCandidatePayload,
+  getRecentPlanets,
+  getSummary,
+  getTargets,
+  getValidation,
+  slimCandidate,
+} from "@/lib/data";
+import { SkyMap } from "@/components/SkyMap";
+import { SignalCard } from "@/components/SignalCard";
+import { CandidateExplorer } from "@/components/CandidateExplorer";
+import {
+  LABEL_ORDER,
+  fmtCompact,
+  fmtDist,
+  fmtNum,
+  fmtRadius,
+  labelMeta,
+} from "@/lib/format";
+
+export const metadata = {
+  title: "A TESS transit search",
+  description:
+    "A public-data search of 356 FGK stars in TESS Sectors 108–109, with every flagged star re-tested on all other public TESS sectors, for new planet candidates, eclipsing binaries and variable stars, plus a catalogue of worlds confirmed in 2025–2026.",
+};
+
+export default function HomePage() {
+  const summary = getSummary();
+  const payload = getCandidatePayload();
+  const targets = getTargets();
+  const validation = getValidation();
+  const recent = getRecentPlanets();
+
+  if (!summary || !payload) {
+    return (
+      <div className="mx-auto max-w-3xl px-5 py-24 sm:px-8">
+        <h1 className="font-display text-5xl text-mist-50">The survey report is not built yet.</h1>
+        <p className="mt-4 text-mist-300">
+          Run the pipeline and report stages first, then reload this page.
+        </p>
+      </div>
+    );
+  }
+
+  const vetted = payload.candidates.filter((c) => c.status === "ok");
+  const slim = vetted.map(slimCandidate);
+  const selection = summary.survey.selection;
+  const search = summary.survey.search;
+  const follow = summary.survey.followup;
+  const ext = follow.extension;
+
+  const nStars = search.n_ok;
+  const nVetted = follow.n_vetted_ok || vetted.length;
+  const nPlanets = follow.n_planet_candidates;
+  const nEbs = follow.n_eclipsing_binary_candidates;
+  const nVars = follow.n_variable_candidates;
+  const nExtraLc = ext?.n_extra_light_curves ?? 0;
+  const nExtStars = ext?.n_with_extra_sectors ?? 0;
+  const nLcTotal = ext?.total_light_curves ?? nStars * 2;
+  const maxBase = ext?.max_baseline_years ?? 0;
+  const nNewTr = ext?.n_new_transits ?? 0;
+  const nClassChanges = (ext?.label_changes ?? []).filter((c) => c.from !== c.to);
+  const nLabelsMoved = ext?.n_labels_changed ?? 0;
+
+  const topSignal =
+    vetted.find((c) => c.label === "planet_candidate" && c.lightcurve && c.confidence === "strong") ??
+    vetted.find((c) => c.label === "planet_candidate" && c.lightcurve) ??
+    (nPlanets === 0 ? vetted.find((c) => c.lightcurve) ?? null : null);
+
+  const labelRows = LABEL_ORDER.map((key) => ({
+    key,
+    count: follow.label_counts[key] ?? 0,
+    ...labelMeta(key),
+  })).filter((row) => row.count > 0);
+  const maxLabel = Math.max(1, ...labelRows.map((r) => r.count));
+
+  const pc = validation?.positive_control?.summary ?? null;
+  const pcCases = validation?.positive_control?.cases ?? [];
+  const inj = validation?.injection_recovery?.summary ?? null;
+
+  const recentPlanets = [...(recent?.planets ?? [])].sort((a, b) =>
+    String(b.disc_pubdate ?? "").localeCompare(String(a.disc_pubdate ?? "")),
+  );
+  const recentTop = recentPlanets.slice(0, 6);
+  const byYear = recent?.by_year ?? [];
+
+  return (
+    <>
+      {/* Hero */}
+      <section className="relative mx-auto max-w-7xl px-5 pb-12 pt-12 sm:px-8 sm:pt-16">
+        <div className="grid items-start gap-10 lg:grid-cols-12 lg:gap-8">
+          <div className="rise lg:col-span-7">
+            <p className="text-[13px] font-medium text-signal-300">
+              TESS Sectors 108 + 109 · re-tested on every other public TESS sector
+            </p>
+            <h1 className="mt-4 font-display text-[2.65rem] leading-[1.03] tracking-[-0.01em] text-mist-50 sm:text-6xl xl:text-[4.1rem]">
+              A planet hunt in two sectors of TESS, checked over years.
+            </h1>
+            <p className="mt-5 max-w-xl text-[1.02rem] leading-relaxed text-mist-300">
+              We searched {nStars} nearby FGK stars in Sectors 108 and 109 for repeating dips and periodic
+              brightness changes. {fmtNum(nVetted)} flagged stars received full follow-up, and each was then
+              re-tested on every other public TESS sector — up to {fmtNum(maxBase, 1)} years of data — to add
+              transits and check that the periods hold. {nPlanets} planet candidate{nPlanets === 1 ? "" : "s"},{" "}
+              {nEbs} eclipsing-binary candidate{nEbs === 1 ? "" : "s"} and {nVars} variable-star candidate
+              {nVars === 1 ? "" : "s"} survived the checks. None of them is a confirmed planet.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3">
+              <Link
+                href="#candidates"
+                className="rounded-full bg-signal-400 px-5 py-2.5 text-sm font-bold text-night-950 transition-colors hover:bg-signal-300"
+              >
+                Explore the candidates
+              </Link>
+              <Link href="/worlds" className="link-underline text-sm font-semibold text-mist-100">
+                Worlds confirmed by others in 2025–2026
+              </Link>
+            </div>
+
+            <dl className="mt-10 grid max-w-2xl grid-cols-2 gap-x-6 gap-y-5 border-t rule-strong pt-6 sm:grid-cols-4">
+              <div>
+                <dt className="text-xs text-mist-400">Stars searched</dt>
+                <dd className="tnum mt-1 font-display text-[2.1rem] leading-none text-mist-50">{nStars}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-mist-400">Light curves</dt>
+                <dd className="tnum mt-1 font-display text-[2.1rem] leading-none text-mist-50">{fmtNum(nLcTotal)}</dd>
+                <p className="tnum mt-1 text-[10.5px] text-mist-500">
+                  {nStars * 2} survey + {fmtNum(nExtraLc)} extended
+                </p>
+              </div>
+              <div>
+                <dt className="text-xs text-mist-400">Stars vetted</dt>
+                <dd className="tnum mt-1 font-display text-[2.1rem] leading-none text-mist-50">{nVetted}</dd>
+                <p className="tnum mt-1 text-[10.5px] text-mist-500">{nExtStars} with extra sectors</p>
+              </div>
+              <div>
+                <dt className="text-xs text-mist-400">Planet candidates</dt>
+                <dd className="tnum mt-1 font-display text-[2.1rem] leading-none text-mint-300">{nPlanets}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="rise-late lg:col-span-5">
+            {topSignal ? (
+              <SignalCard candidate={topSignal} />
+            ) : (
+              <div className="panel rounded-2xl p-7">
+                <p className="font-display text-2xl text-mist-50">No candidate to highlight yet.</p>
+                <p className="mt-2 text-sm text-mist-400">
+                  {nVetted === 0
+                    ? "Run the follow-up stage to vet the flagged stars."
+                    : "The vetted signals are listed below."}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+        <p className="mt-9 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-relaxed text-mist-400">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-signal-400" aria-hidden="true" />
+          <span>
+            A candidate is a signal that passed automatic checks, not a discovery.{" "}
+            <Link href="/methods#caveats" className="link-underline">
+              Read what we can and cannot claim.
+            </Link>
+          </span>
+        </p>
+      </section>
+
+      {/* Extended baseline */}
+      {ext && (
+        <section id="baseline" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-4 pt-2 sm:px-8">
+          <div className="panel rounded-2xl p-6 sm:p-8">
+            <div className="grid gap-8 lg:grid-cols-12">
+              <div className="lg:col-span-5">
+                <p className="text-[13px] font-medium text-signal-300">Extended baseline</p>
+                <h2 className="mt-2 font-display text-3xl leading-tight text-mist-50 sm:text-4xl">
+                  Two sectors find a period. Years of data test it.
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-mist-400">
+                  A 54-day baseline can only see a few transits of a long-period signal, and two transits can line
+                  up at the wrong period by chance. So after the two-sector follow-up we looked up every flagged
+                  star on MAST and added every other public TESS SPOC 2-minute sector. {fmtNum(nExtraLc)} extra
+                  light curves were available for {nExtStars} of the {nVetted} flagged stars (the other{" "}
+                  {nVetted - nExtStars} have no data outside Sectors 108–109). Each candidate period was then
+                  refined locally on the longer curve and re-vetted with the same tests.
+                </p>
+                <p className="mt-3 text-sm leading-relaxed text-mist-400">
+                  The longer baseline added {fmtNum(nNewTr)} covered transits across {ext.n_targets_more_transits}{" "}
+                  stars ({(ext.n_targets_fewer_transits ?? 0)} stars have fewer at their corrected period). It also
+                  broke some 54-day candidates: dips that did not repeat, depths that changed between epochs or
+                  sectors, or curves that turned out to be smooth modulation rather than a flat-baseline transit.
+                </p>
+              </div>
+              <div className="lg:col-span-7">
+                <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border hairline bg-mist-200/10 sm:grid-cols-4">
+                  {[
+                    { label: "Extra light curves", value: fmtNum(nExtraLc), sub: `across ${ext.extra_sectors.length} extra sectors` },
+                    { label: "Stars re-vetted", value: String(ext.n_revetted_extended), sub: `${nExtStars} had extra sectors; ${nVetted - nExtStars} none` },
+                    { label: "Extra transits", value: fmtNum(nNewTr), sub: `${ext.n_targets_more_transits} stars gained transits` },
+                    { label: "Longest baseline", value: `${fmtNum(maxBase, 1)} yr`, sub: `${ext.n_targets_multi_year} stars span 1+ yr` },
+                  ].map((s) => (
+                    <div key={s.label} className="bg-night-900/80 px-4 py-4">
+                      <dt className="text-[11px] text-mist-400">{s.label}</dt>
+                      <dd className="tnum mt-1 font-display text-[1.9rem] leading-none text-mist-50">{s.value}</dd>
+                      <p className="tnum mt-1.5 text-[10.5px] text-mist-500">{s.sub}</p>
+                    </div>
+                  ))}
+                </dl>
+                {nClassChanges.length > 0 && (
+                  <div className="mt-4">
+                    <p className="text-[11px] font-semibold text-mist-400">
+                      {nClassChanges.length} signal{nClassChanges.length === 1 ? "" : "s"} changed class after the
+                      long-baseline check{nLabelsMoved > nClassChanges.length ? ` (${nLabelsMoved} including confidence changes)` : ""}
+                    </p>
+                    <ul className="mt-2 grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
+                      {nClassChanges.slice(0, 8).map((ch) => (
+                        <li key={`${ch.id}-${ch.from}`} className="flex items-baseline justify-between gap-2 border-b hairline pb-1.5">
+                          <Link href={`/candidates/${ch.id}`} className="tnum text-mist-200 underline-offset-4 hover:text-signal-300 hover:underline">
+                            {ch.id} <span className="text-mist-500">· TIC {ch.tic}</span>
+                          </Link>
+                          <span className="shrink-0 text-mist-400">
+                            {labelMeta(ch.from).short} <span aria-hidden="true">→</span> {labelMeta(ch.to).short}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {nClassChanges.length > 8 && (
+                      <p className="mt-2 text-[11px] text-mist-500">
+                        + {nClassChanges.length - 8} more in the candidate explorer below.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Field map + label summary */}
+      <section id="field" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-12 sm:px-8">
+        <div className="max-w-3xl">
+          <h2 className="font-display text-4xl text-mist-50 sm:text-[2.9rem] sm:leading-tight">Where we looked</h2>
+          <p className="mt-4 text-base leading-relaxed text-mist-300">
+            The sample comes from stars observed at 2-minute cadence in both TESS Sectors 108 and 109 (a 54-day
+            baseline in late 2026). We read each star&rsquo;s FITS header, kept FGK dwarfs with TESS magnitudes
+            7&ndash;11.5, and removed stars already listed as TOI or confirmed-planet hosts. The map shows this
+            survey field; the stars flagged here were then extended with every other public TESS sector.
+          </p>
+        </div>
+
+        <div className="mt-8 grid gap-6 lg:grid-cols-12">
+          <div className="min-w-0 lg:col-span-8">
+            <SkyMap targets={targets} />
+          </div>
+          <aside className="flex min-w-0 flex-col gap-6 lg:col-span-4">
+            <div className="panel rounded-2xl p-5 sm:p-6">
+              <h3 className="font-display text-2xl text-mist-50">From {fmtNum(selection.overlap_targets)} stars to {nStars}</h3>
+              <ol className="mt-4 space-y-3 text-sm">
+                <li className="flex items-baseline justify-between gap-3 border-b hairline pb-3">
+                  <span className="text-mist-400">Observed in both sectors</span>
+                  <span className="tnum text-mist-100">{fmtNum(selection.overlap_targets)}</span>
+                </li>
+                <li className="flex items-baseline justify-between gap-3 border-b hairline pb-3">
+                  <span className="text-mist-400">After brightness and known-object cuts</span>
+                  <span className="tnum text-mist-100">{fmtNum(selection.after_tmag_and_known_cuts)}</span>
+                </li>
+                <li className="flex items-baseline justify-between gap-3 border-b hairline pb-3">
+                  <span className="text-mist-400">FGK dwarfs in FITS headers</span>
+                  <span className="tnum text-mist-100">{fmtNum(selection.dwarf_parent_sample)}</span>
+                </li>
+                <li className="flex items-baseline justify-between gap-3">
+                  <span className="text-mist-200">Searched in this run</span>
+                  <span className="tnum font-semibold text-signal-300">{nStars}</span>
+                </li>
+              </ol>
+              <p className="mt-4 text-xs leading-relaxed text-mist-500">
+                Header cuts: T<sub>eff</sub> 4300&ndash;6800 K, log g &ge; 3.9, radius 0.4&ndash;1.8 R<sub>☉</sub>.
+              </p>
+            </div>
+
+            <div className="panel rounded-2xl p-5 sm:p-6">
+              <h3 className="font-display text-2xl text-mist-50">Vetted signals by class</h3>
+              <ul className="mt-4 space-y-3.5">
+                {labelRows.map((row) => (
+                  <li key={row.key}>
+                    <div className="flex items-baseline justify-between gap-3 text-sm">
+                      <span className="flex items-center gap-2 text-mist-200">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: row.color }}
+                          aria-hidden="true"
+                        />
+                        {row.name}
+                      </span>
+                      <span className="tnum text-mist-100">{row.count}</span>
+                    </div>
+                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-mist-100/8">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${Math.max(3, (row.count / maxLabel) * 100)}%`, backgroundColor: row.color }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-5 border-t hairline pt-4 text-xs leading-relaxed text-mist-400">
+                <span className="font-semibold text-mist-200">What &ldquo;new&rdquo; means here:</span> not found in
+                the TOI and confirmed-planet lists, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP-TESS
+                TOI/CTOI/planet pages when checked. Unpublished work can still exist.{" "}
+                <Link href="/methods" className="link-underline">
+                  How vetting works
+                </Link>
+              </p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      {/* Candidate explorer */}
+      <section id="candidates" className="mx-auto max-w-7xl scroll-mt-20 px-5 py-12 sm:px-8">
+        <div className="max-w-3xl">
+          <h2 className="font-display text-4xl text-mist-50 sm:text-[2.9rem] sm:leading-tight">
+            What the pipeline found
+          </h2>
+          <p className="mt-4 text-base leading-relaxed text-mist-300">
+            {fmtNum(search.n_with_bls_peak_ge_followup ?? search.n_with_bls_peak_ge_threshold)} stars had a
+            box-least-squares peak at SNR ≥ 7.0 and {fmtNum(search.n_with_ls_strong_power ?? search.n_with_ls_strong)}{" "}
+            had strong periodic variability. Together, {fmtNum(search.n_flagged_for_followup)} unique stars were
+            flagged, and all of them received two-sector follow-up, catalogue checks and the extended-baseline
+            re-test. These are the {nVetted} vetted results.
+          </p>
+        </div>
+        <div className="mt-8">
+          <CandidateExplorer candidates={slim} />
+        </div>
+      </section>
+
+      {/* Validation summary */}
+      <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8">
+        <div className="panel rounded-2xl p-6 sm:p-8">
+          <div className="grid gap-8 lg:grid-cols-12">
+            <div className="lg:col-span-4">
+              <h2 className="font-display text-3xl text-mist-50 sm:text-4xl">Does the search work?</h2>
+              <p className="mt-3 text-sm leading-relaxed text-mist-400">
+                Before trusting the list, we ran the same search code on known planets and on real light curves
+                with fake transits added. Recovery means finding the right period within 2% at the detection
+                threshold.
+              </p>
+              <Link href="/methods#validation" className="link-underline mt-4 inline-block text-sm font-semibold text-mist-100">
+                See the validation detail
+              </Link>
+            </div>
+
+            <div className="grid gap-5 sm:col-span-2 sm:grid-cols-2 lg:col-span-8">
+              <div className="rounded-xl border hairline bg-night-950/40 p-5">
+                <p className="text-xs text-mist-400">Known TOIs recovered</p>
+                {pc ? (
+                  <>
+                    <p className="tnum mt-1 font-display text-4xl text-mist-50">
+                      {pc.recovered} <span className="text-2xl text-mist-400">of {pc.total}</span>
+                    </p>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-mist-500">
+                      The one miss, TOI 880.02, had a stronger 6.4-day signal in the same aperture that took the top
+                      peaks.
+                    </p>
+                    <ul className="mt-3 space-y-1.5">
+                      {pcCases.map((c) => (
+                        <li key={c.tic} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="tnum text-mist-300">
+                            TIC {c.tic} <span className="text-mist-500">· TOI {c.toi ?? "—"}</span>
+                          </span>
+                          <span
+                            className={
+                              c.recovered ? "font-semibold text-mint-300" : "font-semibold text-coral-300"
+                            }
+                          >
+                            {c.recovered ? "recovered" : "missed"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="mt-2 text-sm text-mist-400">Validation run pending.</p>
+                )}
+              </div>
+
+              <div className="rounded-xl border hairline bg-night-950/40 p-5">
+                <p className="text-xs text-mist-400">Fake transits recovered</p>
+                {inj && inj.length > 0 ? (
+                  <>
+                    <ul className="mt-3 space-y-3.5">
+                      {inj.map((row) => (
+                        <li key={row.depth_ppm}>
+                          <div className="flex items-baseline justify-between gap-2 text-sm">
+                            <span className="tnum text-mist-200">{fmtNum(row.depth_ppm)} ppm</span>
+                            <span className="tnum text-xs text-mist-400">
+                              {row.recovered} / {row.n}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-100/8">
+                            <div
+                              className="h-full rounded-full bg-signal-400"
+                              style={{ width: `${Math.round((row.rate ?? 0) * 100)}%` }}
+                            />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-4 text-xs leading-relaxed text-mist-500">
+                      Synthetic transits injected into real survey light curves. Shallower transits are harder, as
+                      expected.
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-2 text-sm text-mist-400">Validation run pending.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* New worlds teaser on a pale atlas leaf */}
+      {recent && recentTop.length > 0 && (
+        <section className="paper-section border-y border-night-950/15">
+          <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
+            <div className="grid gap-8 lg:grid-cols-12">
+              <div className="min-w-0 lg:col-span-5">
+                <p className="text-[13px] font-semibold text-[#8a4d00]">
+                  Confirmed by other teams, not by this project
+                </p>
+                <h2 className="mt-3 font-display text-4xl leading-tight text-paper-ink sm:text-[2.9rem]">
+                  While we searched, others confirmed {recent.count} planets.
+                </h2>
+                <p className="mt-4 max-w-lg text-[0.98rem] leading-relaxed text-paper-muted">
+                  These are confirmed planets with discovery year 2025 or 2026 in the NASA Exoplanet Archive. They
+                  come from TESS, Gaia, JWST, ground-based surveys and other facilities. We list them for context —
+                  they are not OSO discoveries.
+                </p>
+                <div className="mt-6 flex flex-wrap gap-x-8 gap-y-3">
+                  {byYear.map((y) => (
+                    <div key={y.year}>
+                      <p className="tnum font-display text-3xl leading-none text-paper-ink">{fmtNum(y.count)}</p>
+                      <p className="mt-1 text-xs text-paper-muted">confirmed in {y.year}</p>
+                    </div>
+                  ))}
+                </div>
+                <Link
+                  href="/worlds"
+                  className="mt-7 inline-flex items-center gap-2 rounded-full bg-paper-ink px-5 py-2.5 text-sm font-bold text-paper-50 transition-colors hover:bg-[#1b3458]"
+                >
+                  Open the 2025&ndash;2026 catalogue
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+
+              <div className="min-w-0 lg:col-span-7">
+                <div className="overflow-hidden rounded-2xl border border-paper-ink/15 bg-paper-50/70">
+                  <div className="overflow-x-auto thin-scroll">
+                    <table className="w-full min-w-[560px] border-collapse text-left">
+                      <caption className="sr-only">
+                        The six most recently published confirmed planets in the archive snapshot.
+                      </caption>
+                      <thead>
+                        <tr className="text-[11px] font-semibold text-paper-muted">
+                          <th scope="col" className="px-4 py-3 sm:px-5">Planet</th>
+                          <th scope="col" className="px-3 py-3">Published</th>
+                          <th scope="col" className="px-3 py-3">Method</th>
+                          <th scope="col" className="px-3 py-3">Facility</th>
+                          <th scope="col" className="px-4 py-3 sm:px-5">Radius</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {recentTop.map((p) => (
+                          <tr key={`${p.pl_name}-${p.disc_pubdate}`} className="border-t border-paper-ink/10">
+                            <td className="px-4 py-3 sm:px-5">
+                              <a
+                                href={p.archive_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-paper-ink underline decoration-paper-ink/25 underline-offset-4 hover:decoration-paper-ink"
+                              >
+                                {p.pl_name}
+                              </a>
+                              <p className="mt-0.5 text-xs text-paper-muted">{p.hostname ?? "—"}</p>
+                            </td>
+                            <td className="tnum whitespace-nowrap px-3 py-3 text-sm text-paper-ink">{p.disc_pubdate ?? "—"}</td>
+                            <td className="px-3 py-3 text-sm text-paper-ink">{p.discoverymethod ?? "—"}</td>
+                            <td className="px-3 py-3 text-sm text-paper-ink">{p.disc_facility ?? "—"}</td>
+                            <td className="tnum whitespace-nowrap px-4 py-3 text-sm text-paper-ink sm:px-5">
+                              {fmtRadius(p.pl_rade)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-paper-muted">
+                  Source: NASA Exoplanet Archive, <span className="font-medium">pscomppars</span> table, snapshot of{" "}
+                  {recent.generated_at.slice(0, 10)}. Distances are in parsecs in the full catalogue.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Limits strip */}
+      <section className="mx-auto max-w-7xl px-5 py-14 sm:px-8">
+        <div className="grid gap-8 sm:grid-cols-3">
+          <div>
+            <h3 className="font-display text-2xl text-mist-50">What we can say</h3>
+            <p className="mt-2 text-sm leading-relaxed text-mist-400">
+              After the two-sector search and the multi-year re-test, {nPlanets ? `${nPlanets} signal${nPlanets === 1 ? "" : "s"}` : "no signal"} passed
+              every automatic planet check, and {nVetted} stars show something worth a closer look. We also list
+              signals that look like binaries, variable stars or blends, because they are useful either way.
+            </p>
+          </div>
+          <div>
+            <h3 className="font-display text-2xl text-mist-50">What we cannot say</h3>
+            <p className="mt-2 text-sm leading-relaxed text-mist-400">
+              We cannot call any of them a planet. Confirmation needs a check that the dip is on the target star, a
+              measured mass, and a published orbit. We did not use full-frame-image light curves, Kepler or K2
+              data. TESS sectors are separated by gaps, so a long-baseline check only covers predicted transits
+              that fall in observed sectors.
+            </p>
+          </div>
+          <div>
+            <h3 className="font-display text-2xl text-mist-50">What comes next</h3>
+            <p className="mt-2 text-sm leading-relaxed text-mist-400">
+              The strongest planet candidates are the ones to watch. A difference image and radial-velocity
+              measurements would settle them. All light-curve data, flags and catalogue checks are on each
+              candidate page.{" "}
+              <Link href="/methods" className="link-underline">
+                Method and caveats
+              </Link>
+            </p>
+          </div>
+        </div>
+      </section>
+    </>
+  );
+}
