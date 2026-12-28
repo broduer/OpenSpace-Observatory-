@@ -1,0 +1,657 @@
+{
+ "generated_at": "2026-12-28T03:46:35Z",
+ "survey": {
+  "name": "OSO-TESS-S109-v1",
+  "primary_sector": 109,
+  "companion_sector": 108,
+  "selection": {
+   "created_at": "2026-12-27T23:46:27Z",
+   "primary_sector": 109,
+   "companion_sector": 108,
+   "target_list_primary": 11067,
+   "lc_files_primary": 11062,
+   "target_list_companion": 10802,
+   "lc_files_companion": 10798,
+   "overlap_targets": 5578,
+   "excluded_known_toi_hosts_present": 189,
+   "excluded_known_planet_hosts_present": 73,
+   "after_tmag_and_known_cuts": 1515,
+   "headers_fetched": 1515,
+   "dwarf_parent_sample": 356,
+   "selected_sample": 356,
+   "selection_seed": 20261227,
+   "cuts": {
+    "tmag_range": [
+     7.0,
+     11.5
+    ],
+    "teff_range_k": [
+     4300.0,
+     6800.0
+    ],
+    "logg_min": 3.9,
+    "radius_rsun_range": [
+     0.4,
+     1.8
+    ]
+   },
+   "catalogues": {
+    "fetched_at": "2026-12-27T23:37:44Z",
+    "source": "NASA Exoplanet Archive TAP (exoplanetarchive.ipac.caltech.edu)",
+    "toi_count": 8183,
+    "planet_count": 6488,
+    "toi_max_release_date": "2026-12-13 12:45:25"
+   }
+  },
+  "search": {
+   "n_targets": 356,
+   "n_ok": 356,
+   "n_failed": 0,
+   "n_with_bls_peak_ge_threshold": 139,
+   "n_with_bls_peak_ge_followup": 154,
+   "n_with_ls_strong": 114,
+   "n_with_ls_strong_power": 114,
+   "n_flagged_for_followup": 163,
+   "max_bls_snr": 3789.583318685761,
+   "median_bls_snr": 18.121611486851695,
+   "median_clean_cadences": 14023.0,
+   "median_raw_scatter_ppm": 1119.3708287509326,
+   "median_flat_scatter_ppm": 843.885834630842,
+   "errors": []
+  },
+  "followup": {
+   "n_vetted": 163,
+   "n_vetted_ok": 163,
+   "label_counts": {
+    "planet_candidate": 6,
+    "eclipsing_binary_candidate": 25,
+    "variable_candidate": 5,
+    "blend_candidate": 2,
+    "inconsistent_signal": 29,
+    "known_object": 85,
+    "weak_signal": 11
+   },
+   "confidence_counts": {
+    "strong": 3,
+    "low": 57,
+    "moderate": 7,
+    "known": 85,
+    "none": 11
+   },
+   "n_planet_candidates": 6,
+   "n_eclipsing_binary_candidates": 25,
+   "n_variable_candidates": 5,
+   "extension": {
+    "survey_sectors": [
+     108,
+     109
+    ],
+    "extra_sector_range": [
+     1,
+     107
+    ],
+    "n_targets": 163,
+    "n_with_extra_sectors": 152,
+    "n_without_extra_sectors": 11,
+    "n_extra_light_curves": 473,
+    "n_extra_light_curves_expected": 473,
+    "n_extra_light_curves_failed": 0,
+    "status_counts": {
+     "ok": 145,
+     "no_extra_sectors": 11,
+     "no_transit_candidate": 7
+    },
+    "n_revetted_extended": 145,
+    "n_not_covered": 0,
+    "n_no_transit_candidate": 7,
+    "n_targets_more_transits": 125,
+    "n_targets_fewer_transits": 7,
+    "n_new_transits": 6070,
+    "n_lost_transits": 63,
+    "n_net_transits": 6007,
+    "n_ephemerides_refined": 145,
+    "n_candidates_checked": 924,
+    "n_periods_changed": 110,
+    "n_labels_changed": 33,
+    "label_changes": [
+     {
+      "id": "OSO-001",
+      "tic": 121589312,
+      "from": "inconsistent_signal",
+      "to": "planet_candidate",
+      "confidence": "strong"
+     },
+     {
+      "id": "OSO-002",
+      "tic": 33552799,
+      "from": "eclipsing_binary_candidate",
+      "to": "planet_candidate",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-004",
+      "tic": 441507299,
+      "from": "inconsistent_signal",
+      "to": "planet_candidate",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-031",
+      "tic": 206712210,
+      "from": "weak_signal",
+      "to": "eclipsing_binary_candidate",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-032",
+      "tic": 51926419,
+      "from": "planet_candidate",
+      "to": "variable_candidate",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-039",
+      "tic": 139758317,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-040",
+      "tic": 92880889,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-041",
+      "tic": 112236473,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-042",
+      "tic": 150418533,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-043",
+      "tic": 139827347,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-044",
+      "tic": 24449149,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-045",
+      "tic": 78055898,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-047",
+      "tic": 188989135,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-048",
+      "tic": 71108915,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-049",
+      "tic": 178350442,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-050",
+      "tic": 682491,
+      "from": "planet_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-052",
+      "tic": 70597572,
+      "from": "weak_signal",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-053",
+      "tic": 425178414,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-054",
+      "tic": 93240259,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-055",
+      "tic": 146380072,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-056",
+      "tic": 255752747,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-058",
+      "tic": 179049597,
+      "from": "weak_signal",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-059",
+      "tic": 121090655,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-060",
+      "tic": 229080275,
+      "from": "planet_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-061",
+      "tic": 149075809,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-062",
+      "tic": 49614743,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-065",
+      "tic": 126110862,
+      "from": "weak_signal",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-066",
+      "tic": 121092790,
+      "from": "eclipsing_binary_candidate",
+      "to": "inconsistent_signal",
+      "confidence": "low"
+     },
+     {
+      "id": "OSO-153",
+      "tic": 98827724,
+      "from": "inconsistent_signal",
+      "to": "weak_signal",
+      "confidence": "none"
+     },
+     {
+      "id": "OSO-154",
+      "tic": 93050443,
+      "from": "inconsistent_signal",
+      "to": "weak_signal",
+      "confidence": "none"
+     },
+     {
+      "id": "OSO-156",
+      "tic": 30927998,
+      "from": "eclipsing_binary_candidate",
+      "to": "weak_signal",
+      "confidence": "none"
+     },
+     {
+      "id": "OSO-159",
+      "tic": 49614495,
+      "from": "planet_candidate",
+      "to": "weak_signal",
+      "confidence": "none"
+     },
+     {
+      "id": "OSO-161",
+      "tic": 121104034,
+      "from": "inconsistent_signal",
+      "to": "weak_signal",
+      "confidence": "none"
+     }
+    ],
+    "extra_sectors": [
+     4,
+     5,
+     6,
+     7,
+     8,
+     31,
+     32,
+     33,
+     34,
+     61,
+     87,
+     88,
+     98,
+     106,
+     107
+    ],
+    "all_sectors": [
+     4,
+     5,
+     6,
+     7,
+     8,
+     31,
+     32,
+     33,
+     34,
+     61,
+     87,
+     88,
+     98,
+     106,
+     107,
+     108,
+     109
+    ],
+    "median_baseline_years": 7.88,
+    "max_baseline_years": 8.03,
+    "n_targets_multi_year": 129,
+    "total_light_curves": 1185
+   }
+  }
+ },
+ "config": {
+  "name": "OSO-TESS-S109-v1",
+  "primary_sector": 109,
+  "companion_sector": 108,
+  "latest_sector": 109,
+  "tmag_min": 7.0,
+  "tmag_max": 11.5,
+  "teff_min": 4300.0,
+  "teff_max": 6800.0,
+  "logg_min": 3.9,
+  "radius_min": 0.4,
+  "radius_max": 1.8,
+  "sample_size": 600,
+  "selection_seed": 20261227,
+  "exclude_known_toi": true,
+  "exclude_known_planets": true,
+  "pmin": 0.5,
+  "pmax": 13.0,
+  "pmax_followup": 20.0,
+  "followup_min_snr": 7.0,
+  "max_vet_workers": 6,
+  "durations": [
+   0.03,
+   0.045,
+   0.065,
+   0.09,
+   0.125,
+   0.17,
+   0.23,
+   0.3
+  ],
+  "frequency_factor": 2.0,
+  "followup_durations": [
+   0.08,
+   0.15,
+   0.27
+  ],
+  "followup_frequency_factor": 2.0,
+  "oversample": 5,
+  "peak_min_snr": 6.5,
+  "flatten_window_days": 0.75,
+  "min_clean_points": 3000,
+  "detection_snr": 7.5,
+  "strong_snr": 10.0,
+  "moderate_snr": 8.5,
+  "max_planet_depth": 0.03,
+  "max_planet_radius_rjup": 2.5,
+  "odd_even_sigma_max": 3.5,
+  "odd_even_frac_max": 0.15,
+  "secondary_snr_max": 4.0,
+  "secondary_ratio_max": 0.05,
+  "secondary_scan_snr_hard": 8.0,
+  "centroid_sigma_max": 4.0,
+  "ingress_frac_max": 0.38,
+  "neighbor_flux_ratio_max": 0.05,
+  "max_workers": 2
+ },
+ "catalogues": {
+  "snapshot": {
+   "fetched_at": "2026-12-27T23:37:44Z",
+   "source": "NASA Exoplanet Archive TAP (exoplanetarchive.ipac.caltech.edu)",
+   "toi_count": 8183,
+   "planet_count": 6488,
+   "toi_max_release_date": "2026-12-13 12:45:25"
+  },
+  "toi_dispositions": {
+   "FP": 1354,
+   "KP": 609,
+   "FA": 98,
+   "CP": 828,
+   "PC": 4787,
+   "APC": 497,
+   "UNKNOWN": 10
+  },
+  "confirmed_planets_total": 6488,
+  "confirmed_planets_2025_2026": 645,
+  "confirmed_planets_by_year_2025_2026": [
+   {
+    "year": 2025,
+    "count": 246
+   },
+   {
+    "year": 2026,
+    "count": 399
+   }
+  ]
+ },
+ "recent_planets_summary": {
+  "count": 645,
+  "by_year": [
+   {
+    "year": 2025,
+    "count": 246
+   },
+   {
+    "year": 2026,
+    "count": 399
+   }
+  ],
+  "by_facility": [
+   {
+    "facility": "Transiting Exoplanet Survey Satellite (TESS)",
+    "count": 421
+   },
+   {
+    "facility": "KMTNet",
+    "count": 45
+   },
+   {
+    "facility": "Multiple Observatories",
+    "count": 37
+   },
+   {
+    "facility": "La Silla Observatory",
+    "count": 26
+   },
+   {
+    "facility": "European Space Agency (ESA) Gaia Satellite",
+    "count": 15
+   },
+   {
+    "facility": "Multiple Facilities",
+    "count": 13
+   },
+   {
+    "facility": "Paranal Observatory",
+    "count": 12
+   },
+   {
+    "facility": "Calar Alto Observatory",
+    "count": 9
+   }
+  ],
+  "by_method": [
+   {
+    "method": "Transit",
+    "count": 441
+   },
+   {
+    "method": "Radial Velocity",
+    "count": 110
+   },
+   {
+    "method": "Microlensing",
+    "count": 56
+   },
+   {
+    "method": "Imaging",
+    "count": 16
+   },
+   {
+    "method": "Astrometry",
+    "count": 14
+   },
+   {
+    "method": "Transit Timing Variations",
+    "count": 8
+   }
+  ]
+ },
+ "validation": {
+  "positive_control": {
+   "total": 5,
+   "recovered": 4
+  },
+  "injection_recovery": [
+   {
+    "depth_ppm": 300.0,
+    "n": 8,
+    "recovered": 5,
+    "rate": 0.625
+   },
+   {
+    "depth_ppm": 600.0,
+    "n": 8,
+    "recovered": 8,
+    "rate": 1.0
+   },
+   {
+    "depth_ppm": 1200.0,
+    "n": 8,
+    "recovered": 8,
+    "rate": 1.0
+   }
+  ],
+  "generated_at": "2026-12-28T00:21:45Z"
+ },
+ "data_sources": [
+  {
+   "name": "TESS SPOC 2-minute PDCSAP light curves",
+   "archive": "MAST (bulk scripts + public S3 bucket)",
+   "url": "https://archive.stsci.edu/missions/tess/download_scripts/sector/",
+   "use": "Primary survey data: TESS sectors 108 and 109"
+  },
+  {
+   "name": "TESS SPOC 2-minute light curves, other sectors",
+   "archive": "MAST public S3 bucket",
+   "url": "https://archive.stsci.edu/missions/tess/download_scripts/sector/",
+   "use": "Extended baseline: every other public sector from 1 to 107 for each flagged star"
+  },
+  {
+   "name": "TESS Objects of Interest",
+   "archive": "NASA Exoplanet Archive",
+   "url": "https://exoplanetarchive.ipac.caltech.edu/",
+   "use": "Exclusion of known TOI hosts and cross-match"
+  },
+  {
+   "name": "Confirmed exoplanets (pscomppars)",
+   "archive": "NASA Exoplanet Archive",
+   "url": "https://exoplanetarchive.ipac.caltech.edu/",
+   "use": "Known-planet exclusion and 2025-2026 confirmed-planet catalogue (discovery year 2025-2026)"
+  },
+  {
+   "name": "TESS 2-minute target lists",
+   "archive": "MIT TESS Science Office",
+   "url": "https://tess.mit.edu/public/target_lists/target_lists.html",
+   "use": "Sector target lists (TIC, Tmag, RA, Dec)"
+  },
+  {
+   "name": "Gaia DR3",
+   "archive": "VizieR I/355 + I/358 (CfA mirror); ESA Gaia archive",
+   "url": "https://vizier.cfa.harvard.edu/",
+   "use": "Neighbour/crowding analysis (I/355/gaiadr3), variability classes (I/358/vclassre) and eclipsing-binary catalogue (I/358/veb)"
+  },
+  {
+   "name": "AAVSO VSX",
+   "archive": "VizieR (CfA mirror)",
+   "url": "https://vizier.cfa.harvard.edu/",
+   "use": "Known variable-star cross-match"
+  },
+  {
+   "name": "ASAS-SN Variable Stars Catalogue",
+   "archive": "VizieR II/366/catv2021",
+   "url": "https://vizier.cfa.harvard.edu/",
+   "use": "Known variable-star cross-match"
+  },
+  {
+   "name": "ExoFOP-TESS",
+   "archive": "NASA Exoplanet Archive / IPAC",
+   "url": "https://exofop.ipac.caltech.edu/tess/",
+   "use": "TOI/CTOI/planet-parameter check on target pages"
+  }
+ ],
+ "methods": [
+  "Sample: TIC targets observed at 2-minute cadence in both TESS sectors 108 and 109, not listed as TOI or confirmed-planet hosts, with Tmag 7-11.5; FITS headers are read with HTTP Range requests and filtered to FGK dwarfs (Teff 4300-6800 K, logg >= 3.9, radius 0.4-1.8 R_sun).",
+  "Cleaning: SPOC QUALITY = 0 cadences, finite PDCSAP flux and error, normalized to the median; positive outliers above 6 robust sigma and catastrophic dips below 20% flux are removed.",
+  "Detrending: per-sector robust Savitzky-Golay filter (0.75 d window, order 2) with iterative masking of transits and flares.",
+  "Search: Box Least Squares (astropy) over 0.5-13 d in the primary sector (0.5-20 d on stitched sectors 108+109 for flagged targets), 8 durations from 0.03 to 0.30 d in the survey and 3 durations (0.08, 0.15, 0.27 d) in the follow-up re-search on the 54-day baseline, SNR objective, with local refinement of the strongest peaks. A star is flagged for follow-up when its strongest primary-sector BLS peak reaches SNR 7.0, or when it shows strong periodic variability (Lomb-Scargle FAP < 1e-6, power > 0.1, amplitude > 1200 ppm). Variability-only stars are capped at the 40 strongest; all flagged stars in this run were followed up.",
+  "Follow-up: transit and variability metrics are recomputed on the stitched two-sector light curve (sectors 108+109): per-transit local depths (with fractional RMS scatter and number of individually detected epochs), odd/even test, secondary-eclipse search at phase 0.5 and over up to 71 phases from 0.15 to 0.85 (boxes and local baselines kept at least 2.5 transit durations clear of the primary), out-of-transit folded-curve modulation, trapezoid shape fit, photocenter shift, Keplerian duration check and per-sector depth consistency.",
+  "Extended baseline: every flagged star was searched on MAST for all other public SPOC 2-minute sectors (sectors 1-107), giving 473 extra light curves (0-6 per star; 152 of 163 stars have at least one). Extra sectors were cleaned and flattened in the same way and stitched with sectors 108+109 into one light curve of up to about 8 years.",
+  "Period re-check: each 54-day candidate period (primary, 2x primary, alternates and top follow-up BLS peaks) is refined with a local BLS search within +/-1.5% in frequency on the extended baseline (grid step 1/(5T) with a finer zoom around the peak, three durations around the 54-day duration). The candidate with at least two individually detected epochs (depth >= 2.5 sigma) and the highest mean-depth significance is re-vetted with all the same tests on the extended light curve, including the up-to-71-phase secondary scan, shape fit, centroid and per-sector checks. A robust epoch-depth scatter rule is used on long baselines: reduced chi2 > 5 is a hard inconsistency flag only when the epoch-to-epoch RMS scatter also exceeds 25% of the mean depth. If no periodic signal is detected, the refined old-primary ephemeris is still tested when at least two predicted transits have data; candidates whose dips do not repeat are downgraded to inconsistent signals. When the extra sectors add no data at the predicted transit times, the 54-day result is kept marked 'not covered'; stars with no data outside sectors 108-109 keep their 54-day result.",
+  "Catalogues: target matched to TOI/planet lists by TIC and coordinates; VSX within 30 arcsec and ASAS-SN within 45 arcsec; Gaia DR3 neighbours within 40 arcsec (crowding and bright-neighbour risk) and Gaia variability classes from VizieR (with ESA TAP as fallback); and ExoFOP-TESS TOI/CTOI/planet counts.",
+  "Classification: explicit rule-based labels with recorded flags in priority order: known object, reported candidate, eclipsing-binary candidate, blend candidate, inconsistent signal, planet candidate, variable candidate, weak signal. A planet candidate needs no known-object match, SNR >= 7.5, >= 2 transits, depth <= 3%, implied radius <= 2.5 R_jup, no secondary eclipse (phase 0.5 deeper than 5% of the transit at >4 sigma, or an off-phase scan dip >= 8 sigma and >= 5% deep), no odd/even mismatch, no V-shaped fit at depth > 0.3%, no centroid shift, no close bright Gaia neighbour, and consistent depths across epochs/sectors. 'Strong' further needs SNR >= 10, >= 3 transits, at least two sectors, and no warnings other than crowding, RUWE or duration anomaly. 'Moderate' needs SNR >= 8.5, >= 3 transits, and no two-transit, off-phase-dip, VSX/ASAS-SN neighbour, centroid-significance, out-of-transit-modulation or depth-scatter warning. An odd/even mismatch is hard EB evidence only when the signal is coherent; if depths differ between sectors (>3 sigma and >30%) or the folded out-of-transit curve is modulated (>25% of the transit depth at >5 sigma), the odd/even mismatch is recorded as a warning. Epoch-depth scatter with reduced chi2 > 5 and fractional RMS > 25% of the mean depth is a hard inconsistency flag; chi2 > 3 alone is a warning. Eclipsing-binary candidates are 'strong' with SNR >= 15 and two or more EB indicators, 'moderate' with SNR >= 10; both need >= 2 transits, and confidence is capped at low when the depth or shape is inconsistent across epochs or sectors or when only one transit is observed. Weak signals are below SNR 7.5 or a single transit with no hard flag; stars with strong variability and no stronger transit label become variable candidates.",
+  "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (injection-recovery)."
+ ],
+ "caveats": [
+  "No candidate is a confirmed planet. A planet candidate is a signal that survived automated checks and needs independent follow-up (pixel-level centroid/difference imaging, spectroscopy for radius and mass, and radial-velocity confirmation).",
+  "'New' means not found in the TOI and confirmed-planet snapshots, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP TOI/CTOI listings checked at the time of the run. It cannot rule out unpublished analyses, theses or very recent papers.",
+  "Only 2-minute SPOC light curves were used: sectors 108 and 109 for the full sample, plus all other public SPOC 2-minute sectors for the flagged stars. TESS full-frame-image (QLP) light curves, Kepler/K2 data and a dedicated single-transit search were not used (single events are reported only when the periodic search catches them). Extended periods are refined only within +/-1.5% in frequency of each 54-day candidate period, so a period alias farther away from the 54-day estimate would not be recovered.",
+  "On the extended baseline some stars show rare deep eclipse-like dips at several epochs with no single period that fits all of them (e.g. TIC 78055898). These are reported as inconsistent signals, not as periodic eclipsing binaries; their true periods remain unresolved.",
+  "PDCSAP depths are crowding-corrected, but implied radii still assume the transit occurs on the target star and use the TIC stellar radius. Unresolved companions can bias both.",
+  "The secondary-eclipse phase scan tests up to 71 orbital phases (fewer for very short periods where the box is wide compared with the orbit; boxes and baselines kept at least 2.5 durations clear of the primary are excluded), so it carries a look-elsewhere penalty. Dimmer off-phase dips stay a warning; only a dip reaching 8 sigma with at least 5% of the transit depth (too deep for a planet's TESS-band thermal emission) is treated as hard eclipsing-binary evidence.",
+  "Catalogue lookups can fail transiently; when a lookup fails the candidate page says so. Missing catalogue data lowers the chance of flagging a known object, so each planet candidate's check list should be inspected."
+ ],
+ "disclaimer": "OSO (OpenSpace Observatory) is a public-data research and education project. It does not claim planet discoveries. Any real new world must be confirmed by professional astronomers and announced through the proper channels."
+}

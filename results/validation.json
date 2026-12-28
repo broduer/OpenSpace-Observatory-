@@ -1,0 +1,744 @@
+{
+ "generated_at": "2026-12-28T00:21:45Z",
+ "pipeline": "OSO transit search (same functions as the survey)",
+ "survey_name": "OSO-TESS-S109-v1",
+ "positive_control": {
+  "method": "Known confirmed/known TOIs (CP/KP) with periods 1-10 d and depths 500-30000 ppm are run through the identical primary-sector search; recovery requires a BLS peak within 2% of the TOI period at SNR >= the detection threshold.",
+  "summary": {
+   "total": 5,
+   "recovered": 4
+  },
+  "cases": [
+   {
+    "tic": 22529346,
+    "toi": "495.01",
+    "disposition": "KP",
+    "tmag": 10.056,
+    "toi_period_days": 1.2749246,
+    "toi_depth_ppm": 18699.0,
+    "sector": 109,
+    "peaks": [
+     {
+      "period": 1.2748510777126036,
+      "t0": 4319.783510484223,
+      "duration": 0.09,
+      "depth": 0.014626627657922922,
+      "depth_snr": 327.3960921780308,
+      "power": 327.3960921780308
+     },
+     {
+      "period": 2.5489968843119186,
+      "t0": 4319.786510484224,
+      "duration": 0.09,
+      "depth": 0.014078275085280093,
+      "depth_snr": 236.13251188228014,
+      "power": 236.13251188228014
+     },
+     {
+      "period": 0.6373733048207254,
+      "t0": 4319.147510484224,
+      "duration": 0.09,
+      "depth": 0.007290358181778915,
+      "depth_snr": 226.7242699781137,
+      "power": 226.7242699781137
+     }
+    ],
+    "survey_flat_scatter_ppm": 1435.6886402054208,
+    "matched_period_days": 1.2748510777126036,
+    "period_rel_error": 5.766794945868369e-05,
+    "matched_snr": 327.3960921780308,
+    "matched_depth_ppm": 16143.97327056331,
+    "depth_ratio": 0.8633602476369491,
+    "recovered": true
+   },
+   {
+    "tic": 443556801,
+    "toi": "2768.01",
+    "disposition": "CP",
+    "tmag": 11.3676,
+    "toi_period_days": 1.5080197,
+    "toi_depth_ppm": 1790.0,
+    "sector": 109,
+    "peaks": [
+     {
+      "period": 1.5082727541019896,
+      "t0": 4318.767330949423,
+      "duration": 0.048,
+      "depth": 0.0012056356240412545,
+      "depth_snr": 11.113351366499725,
+      "power": 11.113351366499725
+     },
+     {
+      "period": 3.0174075275698304,
+      "t0": 4320.267330949423,
+      "duration": 0.048,
+      "depth": 0.0014622665935614982,
+      "depth_snr": 9.337967966891824,
+      "power": 9.337967966891824
+     },
+     {
+      "period": 0.7548419880678274,
+      "t0": 4318.758330949423,
+      "duration": 0.03,
+      "depth": 0.0007974363906608617,
+      "depth_snr": 8.189676204700552,
+      "power": 8.189676204700552
+     }
+    ],
+    "survey_flat_scatter_ppm": 2452.0284681377298,
+    "matched_period_days": 1.5082727541019896,
+    "period_rel_error": 0.0001678055677850984,
+    "matched_snr": 11.113351366499725,
+    "matched_depth_ppm": 1144.0000348347285,
+    "depth_ratio": 0.6391061647121388,
+    "recovered": true
+   },
+   {
+    "tic": 178284730,
+    "toi": "418.01",
+    "disposition": "KP",
+    "tmag": 10.3074,
+    "toi_period_days": 2.2359865,
+    "toi_depth_ppm": 19058.0137423,
+    "sector": 109,
+    "peaks": [
+     {
+      "period": 2.2357296740418464,
+      "t0": 4319.478671081381,
+      "duration": 0.048,
+      "depth": 0.014598546636683711,
+      "depth_snr": 192.03168156701543,
+      "power": 192.03168156701543
+     },
+     {
+      "period": 4.471368952790242,
+      "t0": 4319.478671081381,
+      "duration": 0.048,
+      "depth": 0.014366306403023056,
+      "depth_snr": 141.9992805054874,
+      "power": 141.9992805054874
+     },
+     {
+      "period": 1.117876139035384,
+      "t0": 4319.478671081381,
+      "duration": 0.048,
+      "depth": 0.00738576402630766,
+      "depth_snr": 135.4701688168655,
+      "power": 135.4701688168655
+     }
+    ],
+    "survey_flat_scatter_ppm": 1291.90500312225,
+    "matched_period_days": 2.2357296740418464,
+    "period_rel_error": 0.00011486024542352271,
+    "matched_snr": 192.03168156701543,
+    "matched_depth_ppm": 16815.100388379684,
+    "depth_ratio": 0.8823112741837265,
+    "recovered": true
+   },
+   {
+    "tic": 34077285,
+    "toi": "880.02",
+    "disposition": "CP",
+    "tmag": 9.2563,
+    "toi_period_days": 2.5735943,
+    "toi_depth_ppm": 739.6008283,
+    "sector": 109,
+    "peaks": [
+     {
+      "period": 6.3878015423621894,
+      "t0": 4319.859847910145,
+      "duration": 0.09,
+      "depth": 0.00266191812774649,
+      "depth_snr": 46.52190487282035,
+      "power": 46.52190487282035
+     },
+     {
+      "period": 12.773589038899946,
+      "t0": 4326.249847910144,
+      "duration": 0.09,
+      "depth": 0.002801810533618911,
+      "depth_snr": 39.798888558353624,
+      "power": 39.798888558353624
+     },
+     {
+      "period": 3.1955603697720454,
+      "t0": 4319.850847910145,
+      "duration": 0.09,
+      "depth": 0.0010935179677419406,
+      "depth_snr": 29.021939947212314,
+      "power": 29.021939947212314
+     }
+    ],
+    "survey_flat_scatter_ppm": 790.4067593495594,
+    "matched_period_days": 3.1955603697720454,
+    "period_rel_error": 0.24167215080171942,
+    "matched_snr": 29.021939947212314,
+    "matched_depth_ppm": 1242.1079861473747,
+    "depth_ratio": 1.6794302258995655,
+    "recovered": false
+   },
+   {
+    "tic": 43647325,
+    "toi": "423.01",
+    "disposition": "KP",
+    "tmag": 10.4408,
+    "toi_period_days": 3.1615697,
+    "toi_depth_ppm": 17482.2328085,
+    "sector": 109,
+    "peaks": [
+     {
+      "period": 3.160618836435033,
+      "t0": 4320.317067506754,
+      "duration": 0.126,
+      "depth": 0.013048960360156492,
+      "depth_snr": 199.37706760725365,
+      "power": 199.37706760725365
+     },
+     {
+      "period": 6.325854543122756,
+      "t0": 4323.470667506754,
+      "duration": 0.09,
+      "depth": 0.014978854637214833,
+      "depth_snr": 160.18155774112458,
+      "power": 160.18155774112458
+     },
+     {
+      "period": 1.5802624488708115,
+      "t0": 4318.736667506754,
+      "duration": 0.126,
+      "depth": 0.006222615504868874,
+      "depth_snr": 135.34802672544356,
+      "power": 135.34802672544356
+     }
+    ],
+    "survey_flat_scatter_ppm": 1493.6288788740342,
+    "matched_period_days": 3.160618836435033,
+    "period_rel_error": 0.00030075679336332616,
+    "matched_snr": 199.37706760725365,
+    "matched_depth_ppm": 15924.823485637386,
+    "depth_ratio": 0.9109147361253884,
+    "recovered": true
+   }
+  ]
+ },
+ "injection_recovery": {
+  "method": "Real cleaned TESS light curves have synthetic trapezoidal transits injected at depths of 300, 600 and 1200 ppm (P = 1.5-8 d, physically scaled durations). Recovery requires a BLS peak within 2% of the injected period at SNR >= the detection threshold.",
+  "summary": [
+   {
+    "depth_ppm": 300.0,
+    "n": 8,
+    "recovered": 5,
+    "rate": 0.625
+   },
+   {
+    "depth_ppm": 600.0,
+    "n": 8,
+    "recovered": 8,
+    "rate": 1.0
+   },
+   {
+    "depth_ppm": 1200.0,
+    "n": 8,
+    "recovered": 8,
+    "rate": 1.0
+   }
+  ],
+  "cases": [
+   {
+    "tic": 590274,
+    "tmag": 7.47240019,
+    "injected_period_days": 6.584634589167583,
+    "injected_t0": 4322.987133445155,
+    "injected_duration_hours": 3.634840285243281,
+    "injected_depth_ppm": 300.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 1.2850670844491359,
+     "t0": 4318.817638830305,
+     "duration": 0.16800000000000004,
+     "depth": 0.00013740740566556522,
+     "depth_snr": 16.43551861048332,
+     "power": 16.43551861048332
+    },
+    "period_rel_error": 0.00029188133859042454,
+    "depth_ratio": 0.7564189256682363,
+    "snr": 14.578609769088807,
+    "flat_scatter_ppm": 339.48304945910814
+   },
+   {
+    "tic": 590274,
+    "tmag": 7.47240019,
+    "injected_period_days": 3.0429758725621294,
+    "injected_t0": 4319.111735317256,
+    "injected_duration_hours": 2.8102240274768935,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 3.0431225190270648,
+     "t0": 4319.114638830305,
+     "duration": 0.09,
+     "depth": 0.000540825982875896,
+     "depth_snr": 32.44883984224606,
+     "power": 32.44883984224606
+    },
+    "period_rel_error": 4.819179351950198e-05,
+    "depth_ratio": 0.9013766381264934,
+    "snr": 32.44883984224606,
+    "flat_scatter_ppm": 352.10646646308305
+   },
+   {
+    "tic": 590274,
+    "tmag": 7.47240019,
+    "injected_period_days": 3.753053826519008,
+    "injected_t0": 4319.136515809089,
+    "injected_duration_hours": 3.013720952080229,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 3.751322941537803,
+     "t0": 4319.138638830305,
+     "duration": 0.126,
+     "depth": 0.0007582448312489354,
+     "depth_snr": 49.01164487935051,
+     "power": 49.01164487935051
+    },
+    "period_rel_error": 0.00046119375346407064,
+    "depth_ratio": 0.6318706927074462,
+    "snr": 49.01164487935051,
+    "flat_scatter_ppm": 377.13234018935236
+   },
+   {
+    "tic": 32816844,
+    "tmag": 7.01819992,
+    "injected_period_days": 3.524291897741931,
+    "injected_t0": 4319.406653992621,
+    "injected_duration_hours": 2.893093211716887,
+    "injected_depth_ppm": 300.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 3.5248517624762314,
+     "t0": 4319.401325251487,
+     "duration": 0.09,
+     "depth": 0.00023700079485064615,
+     "depth_snr": 21.975130474651106,
+     "power": 21.975130474651106
+    },
+    "period_rel_error": 0.0001588587865435607,
+    "depth_ratio": 0.7900026495021539,
+    "snr": 21.975130474651106,
+    "flat_scatter_ppm": 240.51666475731346
+   },
+   {
+    "tic": 32816844,
+    "tmag": 7.01819992,
+    "injected_period_days": 5.033122484684036,
+    "injected_t0": 4323.18326460305,
+    "injected_duration_hours": 3.2579991669490544,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 5.036480115020959,
+     "t0": 4323.175925251487,
+     "duration": 0.126,
+     "depth": 0.0004007413244861783,
+     "depth_snr": 33.57490354535968,
+     "power": 33.57490354535968
+    },
+    "period_rel_error": 0.0006671068202970945,
+    "depth_ratio": 0.6679022074769639,
+    "snr": 33.57490354535968,
+    "flat_scatter_ppm": 246.86021972764635
+   },
+   {
+    "tic": 32816844,
+    "tmag": 7.01819992,
+    "injected_period_days": 4.387720700980473,
+    "injected_t0": 4321.900239474765,
+    "injected_duration_hours": 3.1123239453943943,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 4.388716955354114,
+     "t0": 4321.897325251486,
+     "duration": 0.126,
+     "depth": 0.0008232371374232527,
+     "depth_snr": 75.11416393605009,
+     "power": 75.11416393605009
+    },
+    "period_rel_error": 0.0002270551025315753,
+    "depth_ratio": 0.6860309478527106,
+    "snr": 75.11416393605009,
+    "flat_scatter_ppm": 286.78912043476964
+   },
+   {
+    "tic": 65142573,
+    "tmag": 7.7026,
+    "injected_period_days": 5.239324986179994,
+    "injected_t0": 4321.2444170393555,
+    "injected_duration_hours": 3.893967441150507,
+    "injected_depth_ppm": 300.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 5.240053623082793,
+     "t0": 4321.241489779516,
+     "duration": 0.126,
+     "depth": 0.0001853519323009327,
+     "depth_snr": 9.622473200486688,
+     "power": 9.622473200486688
+    },
+    "period_rel_error": 0.00013907075906161988,
+    "depth_ratio": 0.6178397743364424,
+    "snr": 9.622473200486688,
+    "flat_scatter_ppm": 379.7168419152244
+   },
+   {
+    "tic": 65142573,
+    "tmag": 7.7026,
+    "injected_period_days": 5.771541728004725,
+    "injected_t0": 4324.026581713064,
+    "injected_duration_hours": 4.021590225044433,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 5.771346347456161,
+     "t0": 4324.019489779516,
+     "duration": 0.126,
+     "depth": 0.000356491909796256,
+     "depth_snr": 17.758691262046437,
+     "power": 17.758691262046437
+    },
+    "period_rel_error": 3.38524016236272e-05,
+    "depth_ratio": 0.59415318299376,
+    "snr": 17.758691262046437,
+    "flat_scatter_ppm": 383.35649060463254
+   },
+   {
+    "tic": 65142573,
+    "tmag": 7.7026,
+    "injected_period_days": 7.449473989519557,
+    "injected_t0": 4323.92785916793,
+    "injected_duration_hours": 4.378671919057569,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 7.447831314965497,
+     "t0": 4323.932489779516,
+     "duration": 0.168,
+     "depth": 0.0006510036704967104,
+     "depth_snr": 25.344293804436763,
+     "power": 25.344293804436763
+    },
+    "period_rel_error": 0.00022050879785218608,
+    "depth_ratio": 0.5425030587472587,
+    "snr": 25.344293804436763,
+    "flat_scatter_ppm": 388.886265438251
+   },
+   {
+    "tic": 99086567,
+    "tmag": 7.50159979,
+    "injected_period_days": 2.297904098496228,
+    "injected_t0": 4320.652095551477,
+    "injected_duration_hours": 2.0537149795280145,
+    "injected_depth_ppm": 300.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 2.296798643542205,
+     "t0": 4320.653516142639,
+     "duration": 0.066,
+     "depth": 0.0002726682320479385,
+     "depth_snr": 18.664806144312298,
+     "power": 18.664806144312298
+    },
+    "period_rel_error": 0.0004810709701707012,
+    "depth_ratio": 0.9088941068264617,
+    "snr": 18.664806144312298,
+    "flat_scatter_ppm": 328.6736817852195
+   },
+   {
+    "tic": 99086567,
+    "tmag": 7.50159979,
+    "injected_period_days": 6.1363333750024704,
+    "injected_t0": 4320.730500644025,
+    "injected_duration_hours": 2.849262875926358,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 6.139478185679106,
+     "t0": 4320.725516142638,
+     "duration": 0.09,
+     "depth": 0.0004767888839193605,
+     "depth_snr": 23.917278634523676,
+     "power": 23.917278634523676
+    },
+    "period_rel_error": 0.0005124901931578302,
+    "depth_ratio": 0.7946481398656009,
+    "snr": 23.917278634523676,
+    "flat_scatter_ppm": 332.02728675816223
+   },
+   {
+    "tic": 99086567,
+    "tmag": 7.50159979,
+    "injected_period_days": 2.9388846752175692,
+    "injected_t0": 4321.248886859666,
+    "injected_duration_hours": 2.2292411557825624,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 2.9379463951892126,
+     "t0": 4321.253516142639,
+     "duration": 0.09,
+     "depth": 0.0008569892712655639,
+     "depth_snr": 55.94421132641501,
+     "power": 55.94421132641501
+    },
+    "period_rel_error": 0.00031926398346581814,
+    "depth_ratio": 0.7141577260546367,
+    "snr": 55.94421132641501,
+    "flat_scatter_ppm": 360.5725047376301
+   },
+   {
+    "tic": 140280887,
+    "tmag": 9.01049042,
+    "injected_period_days": 6.801965838901096,
+    "injected_t0": 4320.879211256568,
+    "injected_duration_hours": 4.300190860970618,
+    "injected_depth_ppm": 300.0,
+    "recovered": false,
+    "top_peak": null,
+    "period_rel_error": null,
+    "depth_ratio": null,
+    "snr": null,
+    "flat_scatter_ppm": 580.2525544367503
+   },
+   {
+    "tic": 140280887,
+    "tmag": 9.01049042,
+    "injected_period_days": 7.758317577695528,
+    "injected_t0": 4323.869448503968,
+    "injected_duration_hours": 4.492955329361325,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 7.755632830757163,
+     "t0": 4323.873211273445,
+     "duration": 0.16800000000000004,
+     "depth": 0.00038849140429551485,
+     "depth_snr": 12.1897059870704,
+     "power": 12.1897059870704
+    },
+    "period_rel_error": 0.000346047569138347,
+    "depth_ratio": 0.6474856738258581,
+    "snr": 12.1897059870704,
+    "flat_scatter_ppm": 583.2238352634686
+   },
+   {
+    "tic": 140280887,
+    "tmag": 9.01049042,
+    "injected_period_days": 1.7365919425019682,
+    "injected_t0": 4319.232805286738,
+    "injected_duration_hours": 2.7279862495318667,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 1.736788226686513,
+     "t0": 4319.2304112734455,
+     "duration": 0.09,
+     "depth": 0.0009482300725760752,
+     "depth_snr": 44.54319303190792,
+     "power": 44.54319303190792
+    },
+    "period_rel_error": 0.00011302838608237172,
+    "depth_ratio": 0.7901917271467295,
+    "snr": 44.54319303190792,
+    "flat_scatter_ppm": 625.0343621519411
+   },
+   {
+    "tic": 172078153,
+    "tmag": 8.46819973,
+    "injected_period_days": 2.4235628922821757,
+    "injected_t0": 4319.421806776482,
+    "injected_duration_hours": 2.3564892159649244,
+    "injected_depth_ppm": 300.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 2.422417013836767,
+     "t0": 4319.430370130042,
+     "duration": 0.09,
+     "depth": 0.00022129561692619187,
+     "depth_snr": 10.911961636981854,
+     "power": 10.911961636981854
+    },
+    "period_rel_error": 0.00047280738992069583,
+    "depth_ratio": 0.7376520564206396,
+    "snr": 10.911961636981854,
+    "flat_scatter_ppm": 485.2724245286015
+   },
+   {
+    "tic": 172078153,
+    "tmag": 8.46819973,
+    "injected_period_days": 7.790173396392624,
+    "injected_t0": 4323.203096876366,
+    "injected_duration_hours": 3.477734310582788,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 7.792208515991419,
+     "t0": 4323.200170130042,
+     "duration": 0.126,
+     "depth": 0.00039535908217254044,
+     "depth_snr": 11.27436233420978,
+     "power": 11.27436233420978
+    },
+    "period_rel_error": 0.0002612418870852729,
+    "depth_ratio": 0.6589318036209008,
+    "snr": 11.27436233420978,
+    "flat_scatter_ppm": 485.9680591975674
+   },
+   {
+    "tic": 172078153,
+    "tmag": 8.46819973,
+    "injected_period_days": 4.072631595524465,
+    "injected_t0": 4319.312239987916,
+    "injected_duration_hours": 2.8015974531424406,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 4.072742667456813,
+     "t0": 4319.310370130042,
+     "duration": 0.09,
+     "depth": 0.0009062194159081826,
+     "depth_snr": 38.180651423406246,
+     "power": 38.180651423406246
+    },
+    "period_rel_error": 2.7272766942768542e-05,
+    "depth_ratio": 0.7551828465901522,
+    "snr": 38.180651423406246,
+    "flat_scatter_ppm": 511.5483617704749
+   },
+   {
+    "tic": 320216614,
+    "tmag": 9.36559963,
+    "injected_period_days": 3.3032628276596823,
+    "injected_t0": 4320.934858785687,
+    "injected_duration_hours": 3.1323507148585095,
+    "injected_depth_ppm": 300.0,
+    "recovered": false,
+    "top_peak": null,
+    "period_rel_error": null,
+    "depth_ratio": null,
+    "snr": null,
+    "flat_scatter_ppm": 726.2879879515272
+   },
+   {
+    "tic": 320216614,
+    "tmag": 9.36559963,
+    "injected_period_days": 7.46056284039289,
+    "injected_t0": 4321.717542474654,
+    "injected_duration_hours": 4.109729169952445,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 7.448714702898727,
+     "t0": 4321.737508381113,
+     "duration": 0.126,
+     "depth": 0.0003970500403298443,
+     "depth_snr": 10.135999457087467,
+     "power": 10.135999457087467
+    },
+    "period_rel_error": 0.0015881023654160786,
+    "depth_ratio": 0.6617500672164073,
+    "snr": 10.135999457087467,
+    "flat_scatter_ppm": 728.421758873959
+   },
+   {
+    "tic": 320216614,
+    "tmag": 9.36559963,
+    "injected_period_days": 2.692905770023433,
+    "injected_t0": 4319.910775614754,
+    "injected_duration_hours": 2.9261486918004294,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 2.692945193514613,
+     "t0": 4319.912308381114,
+     "duration": 0.09,
+     "depth": 0.0008901328985729768,
+     "depth_snr": 26.96348417489328,
+     "power": 26.96348417489328
+    },
+    "period_rel_error": 1.463975888754582e-05,
+    "depth_ratio": 0.7417774154774808,
+    "snr": 26.96348417489328,
+    "flat_scatter_ppm": 744.9829739901668
+   },
+   {
+    "tic": 461720392,
+    "tmag": 8.03777027,
+    "injected_period_days": 6.853020849990861,
+    "injected_t0": 4321.057253369945,
+    "injected_duration_hours": 4.025606953369978,
+    "injected_depth_ppm": 300.0,
+    "recovered": false,
+    "top_peak": {
+     "period": 6.848134933743659,
+     "t0": 4321.074185247089,
+     "duration": 0.126,
+     "depth": 0.00018631199198951623,
+     "depth_snr": 6.617349606003279,
+     "power": 6.617349606003279
+    },
+    "period_rel_error": 0.0007129580303564942,
+    "depth_ratio": 0.6210399732983874,
+    "snr": 6.617349606003279,
+    "flat_scatter_ppm": 380.7198884393059
+   },
+   {
+    "tic": 461720392,
+    "tmag": 8.03777027,
+    "injected_period_days": 4.677374457738578,
+    "injected_t0": 4321.24067549139,
+    "injected_duration_hours": 3.5443619459615596,
+    "injected_depth_ppm": 600.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 4.677940333585668,
+     "t0": 4321.239785247089,
+     "duration": 0.126,
+     "depth": 0.0004251939613635957,
+     "depth_snr": 20.080330854612242,
+     "power": 20.080330854612242
+    },
+    "period_rel_error": 0.00012098151477987117,
+    "depth_ratio": 0.7086566022726596,
+    "snr": 20.080330854612242,
+    "flat_scatter_ppm": 387.95737520897427
+   },
+   {
+    "tic": 461720392,
+    "tmag": 8.03777027,
+    "injected_period_days": 7.176237765522603,
+    "injected_t0": 4323.564681641517,
+    "injected_duration_hours": 4.087925367410779,
+    "injected_depth_ppm": 1200.0,
+    "recovered": true,
+    "top_peak": {
+     "period": 7.1749117153055435,
+     "t0": 4323.567785247089,
+     "duration": 0.126,
+     "depth": 0.0008156575578894632,
+     "depth_snr": 36.97515268185062,
+     "power": 36.97515268185062
+    },
+    "period_rel_error": 0.00018478348410227064,
+    "depth_ratio": 0.6797146315745527,
+    "snr": 36.97515268185062,
+    "flat_scatter_ppm": 408.8631458515011
+   }
+  ],
+  "runtime_s": 257.0388915538788
+ },
+ "notes": [
+  "These tests check that the search and vetting code recover signals it should find; they do not validate individual new candidates.",
+  "Single-sector injection tests use the same primary sector and BLS grid as the first-pass survey."
+ ]
+}
