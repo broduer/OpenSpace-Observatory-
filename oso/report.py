@@ -1,0 +1,342 @@
+"""Export survey results, candidate tables, and new-planet catalogues for the web UI."""
+
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+import urllib.parse
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from . import catalog, config
+from .utils import json_clean, utc_now_iso
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(json_clean(obj), indent=1))
+
+
+def _candidate_row(rec: dict[str, Any]) -> dict[str, Any]:
+    sig = rec.get("signal") or {}
+    stellar = rec.get("stellar") or {}
+    shape = rec.get("shape") or {}
+    sec = rec.get("secondary") or {}
+    cent = rec.get("centroid") or {}
+    rp = rec.get("planet_if_on_target") or {}
+    flags = rec.get("flags") or []
+    known = rec.get("known") or {}
+    exo = known.get("exofop") or {}
+    ext = rec.get("extension") or {}
+    ext_initial = ext.get("initial") or {}
+    ext_refined = ext.get("refined") or {}
+    return {
+        "id": rec.get("id"),
+        "label": rec.get("label"),
+        "confidence": rec.get("confidence"),
+        "tic": rec.get("tic"),
+        "ra_deg": stellar.get("ra", rec.get("ra")),
+        "dec_deg": stellar.get("dec", rec.get("dec")),
+        "tmag": stellar.get("tmag"),
+        "teff_k": stellar.get("teff"),
+        "logg": stellar.get("logg"),
+        "radius_rsun": stellar.get("radius_rsun"),
+        "period_days": sig.get("period_days"),
+        "t0_btjd": sig.get("t0"),
+        "duration_hours": sig.get("duration_hours"),
+        "depth_ppm": sig.get("depth_ppm"),
+        "bls_depth_ppm": sig.get("bls_depth_ppm"),
+        "snr": sig.get("snr"),
+        "n_transits": sig.get("n_transits"),
+        "odd_even_sigma": sig.get("odd_even_sigma"),
+        "secondary_snr_half": sec.get("snr_half"),
+        "ingress_frac": shape.get("ingress_frac"),
+        "centroid_sigma": cent.get("significance"),
+        "radius_rearth_if_on_target": rp.get("radius_rearth"),
+        "radius_rjup_if_on_target": rp.get("radius_rjup"),
+        "sectors": ",".join(str(s) for s in (rec.get("sectors_used") or [])),
+        "n_sectors": len(rec.get("sectors_used") or []),
+        "n_extra_sectors": ext.get("n_extra_sectors"),
+        "baseline_days": rec.get("baseline_days"),
+        "baseline_years": (rec.get("baseline_days") or 0.0) / 365.25 if rec.get("baseline_days") else None,
+        "extended_status": ext.get("status"),
+        "initial_period_days": ext_initial.get("period_days"),
+        "refined_period_days": ext_refined.get("period_days"),
+        "initial_transits": ext_initial.get("n_transits"),
+        "extended_transits": ext_refined.get("n_transits"),
+        "exofop_tois": exo.get("tois"), "exofop_ctois": exo.get("ctois"),
+        "flag_codes": ";".join(f.get("code", "") for f in flags),
+        "reason": rec.get("reason"),
+    }
+
+
+def _recent_planets_payload(planets: list[dict[str, Any]], year_from: int = 2025) -> dict[str, Any]:
+    rows = catalog.recent_planets(planets, year_from=year_from)
+    keep = [
+        "pl_name", "hostname", "tic", "tic_id", "gaia_dr3_id", "ra", "dec", "disc_year",
+        "disc_facility", "disc_instrument", "discoverymethod", "pl_orbper", "pl_rade",
+        "pl_bmasse", "pl_trandep", "sy_dist", "sy_tmag", "sy_vmag", "st_teff", "st_rad",
+        "st_logg", "disc_pubdate", "disc_refname",
+    ]
+    out_rows = []
+    for r in rows:
+        row = {k: r.get(k) for k in keep}
+        host = r.get("hostname") or r.get("pl_name")
+        row["archive_url"] = "https://exoplanetarchive.ipac.caltech.edu/overview/" + urllib.parse.quote(str(host))
+        out_rows.append(row)
+    years = Counter(int(r["disc_year"]) for r in rows if r.get("disc_year"))
+    facilities = Counter(str(r.get("disc_facility") or "Unknown") for r in rows)
+    methods = Counter(str(r.get("discoverymethod") or "Unknown") for r in rows)
+    return {
+        "generated_at": utc_now_iso(),
+        "source": "NASA Exoplanet Archive, pscomppars table (confirmed planets only)",
+        "note": ("Confirmed planets with discovery year 2025 or 2026 (archive disc_year) present in the public "
+                 "NASA Exoplanet Archive when this survey was built. They were discovered by other teams with "
+                 "TESS, Gaia, JWST, ground-based facilities and other telescopes; they are not discoveries of "
+                 "this project."),
+        "year_from": year_from,
+        "count": len(out_rows),
+        "by_year": [{"year": y, "count": c} for y, c in sorted(years.items())],
+        "by_facility": [{"facility": f, "count": c} for f, c in facilities.most_common(15)],
+        "by_method": [{"method": m, "count": c} for m, c in methods.most_common()],
+        "planets": out_rows,
+    }
+
+
+def write_report(
+    cfg: config.SurveyConfig,
+    selection: dict[str, Any],
+    records: list[dict[str, Any]],
+    stats: dict[str, Any],
+    vetted: list[dict[str, Any]],
+    validation: dict[str, Any] | None,
+    cats: dict[str, Any],
+) -> dict[str, Any]:
+    """Write results/*.json|csv and copy the web payloads into web/public/data."""
+    config.ensure_dirs()
+    web_data = config.WEB_DATA_DIR
+    web_data.mkdir(parents=True, exist_ok=True)
+
+    vetted_ok = [v for v in vetted if v.get("status") == "ok"]
+    label_counts = Counter(v.get("label") for v in vetted_ok)
+    conf_counts = Counter(v.get("confidence") for v in vetted_ok)
+    planet_candidates = [v for v in vetted_ok if v.get("label") == "planet_candidate"]
+    eb_candidates = [v for v in vetted_ok if v.get("label") == "eclipsing_binary_candidate"]
+    var_candidates = [v for v in vetted_ok if v.get("label") == "variable_candidate"]
+
+    recent = _recent_planets_payload(cats["planets"], year_from=2025)
+
+    # ---- Extended-baseline summary -----------------------------------------
+    exts = [v.get("extension") or {} for v in vetted_ok]
+    ext_status = Counter(e.get("status", "missing") for e in exts)
+    ext_ok = [e for e in exts if e.get("status") == "ok"]
+    baseline_years = sorted((v.get("baseline_days") or 0.0) / 365.25 for v in vetted_ok)
+    median_baseline = baseline_years[len(baseline_years) // 2] if baseline_years else 0.0
+    label_changes = []
+    for v, e in zip(vetted_ok, exts):
+        before = (e.get("initial") or {}).get("label")
+        if before and before != v.get("label"):
+            label_changes.append({"id": v.get("id"), "tic": v.get("tic"), "from": before,
+                                  "to": v.get("label"), "confidence": v.get("confidence")})
+    extension_block = {
+        "survey_sectors": [cfg.companion_sector, cfg.primary_sector],
+        "extra_sector_range": [1, cfg.latest_sector - 2],
+        "n_targets": len(exts),
+        "n_with_extra_sectors": sum(1 for e in exts if (e.get("n_extra_sectors") or 0) > 0),
+        "n_without_extra_sectors": ext_status.get("no_extra_sectors", 0),
+        "n_extra_light_curves": sum(int(e.get("n_extra_sectors") or 0) for e in exts),
+        "n_extra_light_curves_expected": sum(int(e.get("n_extra_sectors_expected") or 0) for e in exts),
+        "n_extra_light_curves_failed": sum(len(e.get("extra_failed") or []) for e in exts if e.get("status") != "no_extra_sectors"),
+        "status_counts": dict(ext_status),
+        "n_revetted_extended": len(ext_ok),
+        "n_not_covered": ext_status.get("not_covered", 0),
+        "n_no_transit_candidate": ext_status.get("no_transit_candidate", 0),
+        "n_targets_more_transits": sum(1 for e in ext_ok if (e.get("new_transits") or 0) > 0),
+        "n_targets_fewer_transits": sum(1 for e in ext_ok if (e.get("new_transits") or 0) < 0),
+        "n_new_transits": sum(int(e.get("new_transits") or 0) for e in ext_ok if (e.get("new_transits") or 0) > 0),
+        "n_lost_transits": sum(-int(e.get("new_transits") or 0) for e in ext_ok if (e.get("new_transits") or 0) < 0),
+        "n_net_transits": sum(int(e.get("new_transits") or 0) for e in ext_ok),
+        "n_ephemerides_refined": sum(1 for e in ext_ok if e.get("refined")),
+        "n_candidates_checked": sum(len(e.get("candidates_evaluated") or []) for e in exts),
+        "n_periods_changed": sum(1 for e in ext_ok
+                                 if abs(((e.get("refined") or {}).get("period_change_fraction") or 0.0)) > 0.001),
+        "n_labels_changed": len(label_changes),
+        "label_changes": label_changes,
+        "extra_sectors": sorted({int(s) for e in exts for s in (e.get("extra_sectors") or [])}),
+        "all_sectors": sorted({int(s) for v in vetted_ok for s in (v.get("sectors_used") or [])}),
+        "median_baseline_years": round(median_baseline, 2),
+        "max_baseline_years": round(max(baseline_years), 2) if baseline_years else None,
+        "n_targets_multi_year": sum(1 for b in baseline_years if b >= 1.0),
+        "total_light_curves": 2 * len(records) + sum(int(e.get("n_extra_sectors") or 0) for e in exts),
+    }
+
+    survey_block = {
+        "name": cfg.name,
+        "primary_sector": cfg.primary_sector,
+        "companion_sector": cfg.companion_sector,
+        "selection": selection,
+        "search": stats,
+        "followup": {
+            "n_vetted": len(vetted),
+            "n_vetted_ok": len(vetted_ok),
+            "label_counts": dict(label_counts),
+            "confidence_counts": dict(conf_counts),
+            "n_planet_candidates": len(planet_candidates),
+            "n_eclipsing_binary_candidates": len(eb_candidates),
+            "n_variable_candidates": len(var_candidates),
+            "extension": extension_block,
+        },
+    }
+
+    summary = {
+        "generated_at": utc_now_iso(),
+        "survey": survey_block,
+        "config": cfg.as_dict(),
+        "catalogues": {
+            "snapshot": cats["meta"],
+            "toi_dispositions": catalog.CatalogIndex(cats["toi"], cats["planets"]).toi_summary(),
+            "confirmed_planets_total": len(cats["planets"]),
+            "confirmed_planets_2025_2026": recent["count"],
+            "confirmed_planets_by_year_2025_2026": recent["by_year"],
+        },
+        "recent_planets_summary": {
+            "count": recent["count"], "by_year": recent["by_year"],
+            "by_facility": recent["by_facility"][:8], "by_method": recent["by_method"],
+        },
+        "validation": (
+            {
+                "positive_control": validation.get("positive_control", {}).get("summary"),
+                "injection_recovery": validation.get("injection_recovery", {}).get("summary"),
+                "generated_at": validation.get("generated_at"),
+            } if validation else None
+        ),
+        "data_sources": [
+            {"name": "TESS SPOC 2-minute PDCSAP light curves", "archive": "MAST (bulk scripts + public S3 bucket)",
+             "url": "https://archive.stsci.edu/missions/tess/download_scripts/sector/",
+             "use": f"Primary survey data: TESS sectors {cfg.companion_sector} and {cfg.primary_sector}"},
+            {"name": "TESS SPOC 2-minute light curves, other sectors", "archive": "MAST public S3 bucket",
+             "url": "https://archive.stsci.edu/missions/tess/download_scripts/sector/",
+             "use": f"Extended baseline: every other public sector from 1 to {cfg.latest_sector - 2} for each flagged star"},
+            {"name": "TESS Objects of Interest", "archive": "NASA Exoplanet Archive",
+             "url": "https://exoplanetarchive.ipac.caltech.edu/", "use": "Exclusion of known TOI hosts and cross-match"},
+            {"name": "Confirmed exoplanets (pscomppars)", "archive": "NASA Exoplanet Archive",
+             "url": "https://exoplanetarchive.ipac.caltech.edu/", "use": "Known-planet exclusion and 2025-2026 confirmed-planet catalogue (discovery year 2025-2026)"},
+            {"name": "TESS 2-minute target lists", "archive": "MIT TESS Science Office",
+             "url": "https://tess.mit.edu/public/target_lists/target_lists.html", "use": "Sector target lists (TIC, Tmag, RA, Dec)"},
+            {"name": "Gaia DR3", "archive": "VizieR I/355 + I/358 (CfA mirror); ESA Gaia archive",
+             "url": "https://vizier.cfa.harvard.edu/",
+             "use": "Neighbour/crowding analysis (I/355/gaiadr3), variability classes (I/358/vclassre) and eclipsing-binary catalogue (I/358/veb)"},
+            {"name": "AAVSO VSX", "archive": "VizieR (CfA mirror)", "url": "https://vizier.cfa.harvard.edu/",
+             "use": "Known variable-star cross-match"},
+            {"name": "ASAS-SN Variable Stars Catalogue", "archive": "VizieR II/366/catv2021",
+             "url": "https://vizier.cfa.harvard.edu/", "use": "Known variable-star cross-match"},
+            {"name": "ExoFOP-TESS", "archive": "NASA Exoplanet Archive / IPAC",
+             "url": "https://exofop.ipac.caltech.edu/tess/", "use": "TOI/CTOI/planet-parameter check on target pages"},
+        ],
+        "methods": [
+            "Sample: TIC targets observed at 2-minute cadence in both TESS sectors 108 and 109, not listed as TOI or confirmed-planet hosts, with Tmag 7-11.5; FITS headers are read with HTTP Range requests and filtered to FGK dwarfs (Teff 4300-6800 K, logg >= 3.9, radius 0.4-1.8 R_sun).",
+            "Cleaning: SPOC QUALITY = 0 cadences, finite PDCSAP flux and error, normalized to the median; positive outliers above 6 robust sigma and catastrophic dips below 20% flux are removed.",
+            "Detrending: per-sector robust Savitzky-Golay filter (0.75 d window, order 2) with iterative masking of transits and flares.",
+            "Search: Box Least Squares (astropy) over 0.5-13 d in the primary sector (0.5-20 d on stitched sectors 108+109 for flagged targets), 8 durations from 0.03 to 0.30 d in the survey and 3 durations (0.08, 0.15, 0.27 d) in the follow-up re-search on the 54-day baseline, SNR objective, with local refinement of the strongest peaks. A star is flagged for follow-up when its strongest primary-sector BLS peak reaches SNR 7.0, or when it shows strong periodic variability (Lomb-Scargle FAP < 1e-6, power > 0.1, amplitude > 1200 ppm). Variability-only stars are capped at the 40 strongest; all flagged stars in this run were followed up.",
+            "Follow-up: transit and variability metrics are recomputed on the stitched two-sector light curve (sectors 108+109): per-transit local depths (with fractional RMS scatter and number of individually detected epochs), odd/even test, secondary-eclipse search at phase 0.5 and over up to 71 phases from 0.15 to 0.85 (boxes and local baselines kept at least 2.5 transit durations clear of the primary), out-of-transit folded-curve modulation, trapezoid shape fit, photocenter shift, Keplerian duration check and per-sector depth consistency.",
+            f"Extended baseline: every flagged star was searched on MAST for all other public SPOC 2-minute sectors (sectors 1-{cfg.latest_sector - 2}), giving {extension_block['n_extra_light_curves']} extra light curves (0-6 per star; {extension_block['n_with_extra_sectors']} of {extension_block['n_targets']} stars have at least one). Extra sectors were cleaned and flattened in the same way and stitched with sectors 108+109 into one light curve of up to about 8 years.",
+            "Period re-check: each 54-day candidate period (primary, 2x primary, alternates and top follow-up BLS peaks) is refined with a local BLS search within +/-1.5% in frequency on the extended baseline (grid step 1/(5T) with a finer zoom around the peak, three durations around the 54-day duration). The candidate with at least two individually detected epochs (depth >= 2.5 sigma) and the highest mean-depth significance is re-vetted with all the same tests on the extended light curve, including the up-to-71-phase secondary scan, shape fit, centroid and per-sector checks. A robust epoch-depth scatter rule is used on long baselines: reduced chi2 > 5 is a hard inconsistency flag only when the epoch-to-epoch RMS scatter also exceeds 25% of the mean depth. If no periodic signal is detected, the refined old-primary ephemeris is still tested when at least two predicted transits have data; candidates whose dips do not repeat are downgraded to inconsistent signals. When the extra sectors add no data at the predicted transit times, the 54-day result is kept marked 'not covered'; stars with no data outside sectors 108-109 keep their 54-day result.",
+            "Catalogues: target matched to TOI/planet lists by TIC and coordinates; VSX within 30 arcsec and ASAS-SN within 45 arcsec; Gaia DR3 neighbours within 40 arcsec (crowding and bright-neighbour risk) and Gaia variability classes from VizieR (with ESA TAP as fallback); and ExoFOP-TESS TOI/CTOI/planet counts.",
+            "Classification: explicit rule-based labels with recorded flags in priority order: known object, reported candidate, eclipsing-binary candidate, blend candidate, inconsistent signal, planet candidate, variable candidate, weak signal. A planet candidate needs no known-object match, SNR >= 7.5, >= 2 transits, depth <= 3%, implied radius <= 2.5 R_jup, no secondary eclipse (phase 0.5 deeper than 5% of the transit at >4 sigma, or an off-phase scan dip >= 8 sigma and >= 5% deep), no odd/even mismatch, no V-shaped fit at depth > 0.3%, no centroid shift, no close bright Gaia neighbour, and consistent depths across epochs/sectors. 'Strong' further needs SNR >= 10, >= 3 transits, at least two sectors, and no warnings other than crowding, RUWE or duration anomaly. 'Moderate' needs SNR >= 8.5, >= 3 transits, and no two-transit, off-phase-dip, VSX/ASAS-SN neighbour, centroid-significance, out-of-transit-modulation or depth-scatter warning. An odd/even mismatch is hard EB evidence only when the signal is coherent; if depths differ between sectors (>3 sigma and >30%) or the folded out-of-transit curve is modulated (>25% of the transit depth at >5 sigma), the odd/even mismatch is recorded as a warning. Epoch-depth scatter with reduced chi2 > 5 and fractional RMS > 25% of the mean depth is a hard inconsistency flag; chi2 > 3 alone is a warning. Eclipsing-binary candidates are 'strong' with SNR >= 15 and two or more EB indicators, 'moderate' with SNR >= 10; both need >= 2 transits, and confidence is capped at low when the depth or shape is inconsistent across epochs or sectors or when only one transit is observed. Weak signals are below SNR 7.5 or a single transit with no hard flag; stars with strong variability and no stronger transit label become variable candidates.",
+            "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (injection-recovery).",
+        ],
+        "caveats": [
+            "No candidate is a confirmed planet. A planet candidate is a signal that survived automated checks and needs independent follow-up (pixel-level centroid/difference imaging, spectroscopy for radius and mass, and radial-velocity confirmation).",
+            "'New' means not found in the TOI and confirmed-planet snapshots, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP TOI/CTOI listings checked at the time of the run. It cannot rule out unpublished analyses, theses or very recent papers.",
+            "Only 2-minute SPOC light curves were used: sectors 108 and 109 for the full sample, plus all other public SPOC 2-minute sectors for the flagged stars. TESS full-frame-image (QLP) light curves, Kepler/K2 data and a dedicated single-transit search were not used (single events are reported only when the periodic search catches them). Extended periods are refined only within +/-1.5% in frequency of each 54-day candidate period, so a period alias farther away from the 54-day estimate would not be recovered.",
+            "On the extended baseline some stars show rare deep eclipse-like dips at several epochs with no single period that fits all of them (e.g. TIC 78055898). These are reported as inconsistent signals, not as periodic eclipsing binaries; their true periods remain unresolved.",
+            "PDCSAP depths are crowding-corrected, but implied radii still assume the transit occurs on the target star and use the TIC stellar radius. Unresolved companions can bias both.",
+            "The secondary-eclipse phase scan tests up to 71 orbital phases (fewer for very short periods where the box is wide compared with the orbit; boxes and baselines kept at least 2.5 durations clear of the primary are excluded), so it carries a look-elsewhere penalty. Dimmer off-phase dips stay a warning; only a dip reaching 8 sigma with at least 5% of the transit depth (too deep for a planet's TESS-band thermal emission) is treated as hard eclipsing-binary evidence.",
+            "Catalogue lookups can fail transiently; when a lookup fails the candidate page says so. Missing catalogue data lowers the chance of flagging a known object, so each planet candidate's check list should be inspected.",
+        ],
+        "disclaimer": "OSO (OpenSpace Observatory) is a public-data research and education project. It does not claim planet discoveries. Any real new world must be confirmed by professional astronomers and announced through the proper channels.",
+    }
+
+    candidates_payload = {
+        "generated_at": utc_now_iso(),
+        "survey_name": cfg.name,
+        "counts": dict(label_counts),
+        "candidates": vetted,
+        "survey_targets": [
+            {
+                "tic": v.get("tic"), "label": v.get("label"), "confidence": v.get("confidence"),
+                "id": v.get("id"),
+            } for v in vetted_ok
+        ],
+    }
+
+    # Write primary result files.
+    _write_json(config.RESULTS_DIR / "summary.json", summary)
+    _write_json(config.RESULTS_DIR / "candidates.json", candidates_payload)
+    _write_json(config.RESULTS_DIR / "recent_planets.json", recent)
+    if validation:
+        _write_json(config.RESULTS_DIR / "validation.json", validation)
+    rows = [_candidate_row(v) for v in vetted_ok]
+    if rows:
+        with (config.RESULTS_DIR / "candidates.csv").open("w", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(rows)
+
+    # Web payloads.
+    _write_json(web_data / "summary.json", summary)
+    _write_json(web_data / "candidates.json", candidates_payload)
+    _write_json(web_data / "recent_planets.json", recent)
+    if validation:
+        _write_json(web_data / "validation.json", validation)
+    if rows:
+        with (web_data / "candidates.csv").open("w", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(rows)
+
+    # Compact target table for transparency and the field map.
+    vetted_by_tic = {int(v["tic"]): v for v in vetted_ok}
+    target_rows = []
+    map_rows = []
+    for r in records:
+        if r.get("status") != "ok":
+            continue
+        peaks = (r.get("bls") or {}).get("peaks") or []
+        top = peaks[0] if peaks else {}
+        ls = r.get("ls") or {}
+        stellar = r.get("stellar") or {}
+        v = vetted_by_tic.get(int(r.get("tic")))
+        target_rows.append({
+            "tic": r.get("tic"), "ra": r.get("ra"), "dec": r.get("dec"),
+            "tmag": stellar.get("tmag"), "teff_k": stellar.get("teff"), "logg": stellar.get("logg"),
+            "radius_rsun": stellar.get("radius_rsun"),
+            "n_clean": r.get("n_clean"), "flat_scatter_ppm": r.get("flat_scatter_ppm"),
+            "top_bls_period_days": top.get("period"), "top_bls_snr": top.get("depth_snr"),
+            "top_bls_depth_ppm": (top.get("depth") * 1e6) if top.get("depth") is not None else None,
+            "ls_period_days": ls.get("period"), "ls_power": ls.get("power"),
+            "ls_amplitude_ppm": ls.get("amplitude_ppm"),
+        })
+        map_rows.append({
+            "tic": r.get("tic"), "ra": r.get("ra"), "dec": r.get("dec"),
+            "tmag": stellar.get("tmag"), "teff": stellar.get("teff"),
+            "radius_rsun": stellar.get("radius_rsun"),
+            "top_snr": top.get("depth_snr"), "top_period_days": top.get("period"),
+            "top_depth_ppm": (top.get("depth") * 1e6) if top.get("depth") is not None else None,
+            "ls_amplitude_ppm": ls.get("amplitude_ppm"), "ls_period_days": ls.get("period"),
+            "vetted": bool(v), "id": v.get("id") if v else None,
+            "label": v.get("label") if v else None, "confidence": v.get("confidence") if v else None,
+            "survey_reason": (v.get("survey_reason") if v else None),
+        })
+    _write_json(web_data / "targets.json", map_rows)
+    _write_json(config.RESULTS_DIR / "targets.json", map_rows)
+    if target_rows:
+        for dest in (config.RESULTS_DIR / "survey_targets_results.csv", web_data / "survey_targets_results.csv"):
+            with dest.open("w", newline="") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(target_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(target_rows)
+
+    return summary

@@ -1,0 +1,127 @@
+"""Command-line interface for the OSO pipeline."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+
+from . import config, extension, pipeline, report, validate
+
+log = logging.getLogger("oso")
+
+
+def _load_raw():
+    import json
+    if not pipeline.RAW_PATH.exists():
+        raise SystemExit("No survey results found. Run `python -m oso survey` first.")
+    return json.loads(pipeline.RAW_PATH.read_text())
+
+
+def cmd_prepare(args: argparse.Namespace) -> None:
+    pipeline.prepare_survey(config.DEFAULT_CONFIG, refresh_catalogs=args.refresh_catalogs)
+
+
+def cmd_survey(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    records = pipeline.run_survey(config.DEFAULT_CONFIG, limit=args.limit, force=args.force, workers=args.workers)
+    stats = pipeline.survey_stats(records, config.DEFAULT_CONFIG)
+    log.info("Survey finished in %.0f s: %s", time.time() - t0, stats)
+
+
+def cmd_vet(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    records = _load_raw()
+    vetted = pipeline.vet_followup(config.DEFAULT_CONFIG, records, limit=args.limit,
+                                   force=args.force, workers=args.workers)
+    ok = [v for v in vetted if v.get("status") == "ok"]
+    counts: dict[str, int] = {}
+    for v in ok:
+        counts[v.get("label", "?")] = counts.get(v.get("label", "?"), 0) + 1
+    log.info("Follow-up finished in %.0f s: %d ok; labels=%s", time.time() - t0, len(ok), counts)
+
+
+def cmd_extend(args: argparse.Namespace) -> None:
+    extension.extend_followup(
+        config.DEFAULT_CONFIG, limit=args.limit, force=args.force, workers=args.workers,
+    )
+
+
+def cmd_validate(args: argparse.Namespace) -> None:
+    result = validate.run_validation(config.DEFAULT_CONFIG, force=args.force)
+    log.info("Validation: positive control %s; injection %s",
+             result.get("positive_control", {}).get("summary"),
+             result.get("injection_recovery", {}).get("summary"))
+
+
+def cmd_report(_: argparse.Namespace) -> None:
+    summary = pipeline.build_and_write_report(config.DEFAULT_CONFIG)
+    log.info("Report written: %s", summary["survey"]["followup"])
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="oso", description="OpenSpace Observatory exoplanet search pipeline")
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("prepare", help="fetch catalogues and select the survey sample")
+    p.add_argument("--refresh-catalogs", action="store_true")
+    p.set_defaults(func=cmd_prepare)
+
+    p = sub.add_parser("survey", help="run transit/variability search on the sample")
+    p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_survey)
+
+    p = sub.add_parser("vet", help="follow up flagged targets across both sectors and catalogues")
+    p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_vet)
+
+    p = sub.add_parser("validate", help="positive-control and injection-recovery tests")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("extend", help="extend the baseline with other TESS sectors and re-vet")
+    p.add_argument("--limit", type=int, default=None, help="limit targets (debugging)")
+    p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=cmd_extend)
+
+    p = sub.add_parser("report", help="export results and web data")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report")
+    p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(func=None)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    if args.command == "all":
+        pipeline.prepare_survey(config.DEFAULT_CONFIG)
+        records = pipeline.run_survey(config.DEFAULT_CONFIG, limit=args.limit, force=args.force)
+        vetted = pipeline.vet_followup(config.DEFAULT_CONFIG, records, force=args.force)
+        extension.extend_followup(config.DEFAULT_CONFIG, force=args.force)
+        validate.run_validation(config.DEFAULT_CONFIG)
+        pipeline.build_and_write_report(config.DEFAULT_CONFIG)
+        ok = [v for v in vetted if v.get("status") == "ok"]
+        log.info("All done: %d survey records, %d vetted", len(records), len(ok))
+        return 0
+    args.func(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
