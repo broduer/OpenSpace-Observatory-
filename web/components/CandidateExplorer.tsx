@@ -183,7 +183,8 @@ export function CandidateExplorer({ candidates }: { candidates: CandidateSlim[] 
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto thin-scroll">
+          <>
+          <div className="hidden overflow-x-auto thin-scroll lg:block">
             <table className="w-full min-w-[720px] border-collapse text-left">
               <caption className="sr-only">
                 Vetted signals. Each row links to a full candidate report.
@@ -238,13 +239,6 @@ export function CandidateExplorer({ candidates }: { candidates: CandidateSlim[] 
                             {c.n_sectors} sectors · {fmtNum(c.baseline_years, 1)} yr
                           </p>
                         )}
-                        <p className="mt-1 text-[11px] text-mist-400 md:hidden">
-                          {c.hard_flag_count > 0
-                            ? `${c.hard_flag_count} flag${c.hard_flag_count > 1 ? "s" : ""}`
-                            : c.warning_flag_count > 0
-                              ? `${c.warning_flag_count} warning${c.warning_flag_count > 1 ? "s" : ""}`
-                              : "No flags"}
-                        </p>
                       </td>
                       <td className="px-3 py-3.5">
                         <span
@@ -276,6 +270,63 @@ export function CandidateExplorer({ candidates }: { candidates: CandidateSlim[] 
               </tbody>
             </table>
           </div>
+          <ul className="lg:hidden">
+            {filtered.slice(0, limit).map((c) => {
+              const meta = labelMeta(c.label);
+              const conf = confidenceMeta(c.confidence);
+              const period = c.signal.period_days ?? c.ls_period;
+              const depth = depthText(c);
+              const isVariable = c.label === "variable_candidate";
+              return (
+                <li key={c.id} className="border-t hairline first:border-t-0">
+                  <Link href={`/candidates/${c.id}`} className="block px-4 py-4 transition-colors hover:bg-mist-100/[0.035]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span
+                        className={cx(
+                          "inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+                          meta.chip,
+                        )}
+                      >
+                        {meta.name}
+                      </span>
+                      <span className={cx("text-[11px] font-semibold", conf.className)}>{conf.label}</span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <span className="font-display text-[1.25rem] leading-none text-mist-50">{c.id}</span>
+                      <span className="tnum text-[11px] text-mist-500">TIC {c.tic}</span>
+                    </div>
+                    {c.n_sectors > 2 && c.baseline_years != null && (
+                      <p className="tnum mt-1.5 text-[11px] text-mist-500">
+                        {c.n_sectors} sectors · {fmtNum(c.baseline_years, 1)} yr
+                      </p>
+                    )}
+                    <dl className="mt-3 grid grid-cols-3 gap-2 border-t hairline pt-2.5">
+                      <div>
+                        <dt className="text-[10px] text-mist-500">Period</dt>
+                        <dd className="tnum mt-0.5 text-sm text-mist-100">{fmtPeriod(period)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-mist-500">Depth</dt>
+                        <dd className="tnum mt-0.5 text-sm text-mist-100" title={depth.hint}>
+                          {depth.text}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-mist-500">BLS SNR</dt>
+                        <dd className="tnum mt-0.5 text-sm text-mist-100">
+                          {isVariable || c.signal.snr == null ? "—" : fmtNum(c.signal.snr, 1)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div className="mt-2.5 text-[11px] leading-relaxed">
+                      <FlagSummary c={c} />
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          </>
         )}
         {filtered.length > limit && (
           <div className="border-t hairline px-5 py-4 text-center">

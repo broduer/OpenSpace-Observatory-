@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { MapTarget } from "@/lib/types";
 import { LABEL_ORDER, fmtNum, fmtPeriod, fmtPpm, labelMeta } from "@/lib/format";
 import { formatDecTick, formatRaTick, niceTicks } from "@/lib/plot";
@@ -14,6 +14,18 @@ const PH = H - M.top - M.bottom;
 export function SkyMap({ targets }: { targets: MapTarget[] }) {
   const [onlyVetted, setOnlyVetted] = useState(false);
   const [active, setActive] = useState<MapTarget | null>(null);
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const [canPan, setCanPan] = useState(false);
+
+  useEffect(() => {
+    const el = mapRef.current;
+    if (!el) return;
+    const update = () => setCanPan(el.scrollWidth > el.clientWidth + 1);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const prepared = useMemo(() => {
     if (!targets.length) return null;
@@ -88,6 +100,7 @@ export function SkyMap({ targets }: { targets: MapTarget[] }) {
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-mist-400">
             Sky positions of the {targets.length} stars in the sample. North is up and east is left. Larger dots
             are brighter stars. Stars with a vetted signal are highlighted; hover or focus one to see its numbers.
+            {canPan && <span> Swipe the map sideways to see the full field.</span>}
           </p>
         </div>
         <div role="group" aria-label="Stars shown" className="flex shrink-0 rounded-full border hairline p-0.5 text-xs">
@@ -114,7 +127,7 @@ export function SkyMap({ targets }: { targets: MapTarget[] }) {
         </div>
       </div>
 
-      <div className="relative overflow-x-auto thin-scroll">
+      <div ref={mapRef} className="relative overflow-x-auto thin-scroll">
         <div className="relative min-w-[680px]">
           <svg
             viewBox={`0 0 ${W} ${H}`}
@@ -200,7 +213,7 @@ export function SkyMap({ targets }: { targets: MapTarget[] }) {
                   onFocus={() => setActive(p.t)}
                   onBlur={() => setActive(null)}
                 >
-                  <circle cx={p.x} cy={p.y} r={isActive ? 14 : 11} fill={meta.color} opacity={isActive ? 0.3 : 0.15} />
+                  <circle cx={p.x} cy={p.y} r={isActive ? 17 : 15} fill={meta.color} opacity={isActive ? 0.28 : 0.1} />
                   <circle
                     cx={p.x}
                     cy={p.y}

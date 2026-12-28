@@ -195,12 +195,12 @@ export default function HomePage() {
               <div className="lg:col-span-7">
                 <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border hairline bg-mist-200/10 sm:grid-cols-4">
                   {[
-                    { label: "Extra light curves", value: fmtNum(nExtraLc), sub: `across ${ext.extra_sectors.length} extra sectors` },
-                    { label: "Stars re-vetted", value: String(ext.n_revetted_extended), sub: `${nExtStars} had extra sectors; ${nVetted - nExtStars} none` },
+                    { label: "Extra light curves", value: fmtNum(nExtraLc), sub: `${ext.extra_sectors.length} extra sectors` },
+                    { label: "Stars re-vetted", value: String(ext.n_revetted_extended), sub: `${nExtStars} had extra sectors` },
                     { label: "Extra transits", value: fmtNum(nNewTr), sub: `${ext.n_targets_more_transits} stars gained transits` },
                     { label: "Longest baseline", value: `${fmtNum(maxBase, 1)} yr`, sub: `${ext.n_targets_multi_year} stars span 1+ yr` },
                   ].map((s) => (
-                    <div key={s.label} className="bg-night-900/80 px-4 py-4">
+                    <div key={s.label} className="bg-night-900/80 px-3.5 py-4 sm:px-4">
                       <dt className="text-[11px] text-mist-400">{s.label}</dt>
                       <dd className="tnum mt-1 font-display text-[1.9rem] leading-none text-mist-50">{s.value}</dd>
                       <p className="tnum mt-1.5 text-[10.5px] text-mist-500">{s.sub}</p>
@@ -459,7 +459,28 @@ export default function HomePage() {
 
               <div className="min-w-0 lg:col-span-7">
                 <div className="overflow-hidden rounded-2xl border border-paper-ink/15 bg-paper-50/70">
-                  <div className="overflow-x-auto thin-scroll">
+                  <ul className="divide-y divide-paper-ink/10 xl:hidden">
+                    {recentTop.map((p) => (
+                      <li key={`${p.pl_name}-${p.disc_pubdate}`} className="px-4 py-3.5">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                          <a
+                            href={p.archive_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-paper-ink underline decoration-paper-ink/25 underline-offset-4 hover:decoration-paper-ink"
+                          >
+                            {p.pl_name}
+                          </a>
+                          <span className="tnum text-xs text-paper-ink">{p.disc_pubdate ?? "—"}</span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-paper-muted">{p.hostname ?? "—"}</p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-paper-ink">
+                          {p.discoverymethod ?? "—"} · {p.disc_facility ?? "—"} · {fmtRadius(p.pl_rade)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="hidden overflow-x-auto thin-scroll xl:block">
                     <table className="w-full min-w-[560px] border-collapse text-left">
                       <caption className="sr-only">
                         The six most recently published confirmed planets in the archive snapshot.

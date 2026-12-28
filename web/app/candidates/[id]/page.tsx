@@ -483,7 +483,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
   return (
     <article className="mx-auto max-w-7xl px-5 pb-20 pt-8 sm:px-8 sm:pt-10">
       <nav aria-label="Breadcrumb" className="text-sm">
-        <Link href="/#candidates" className="text-mist-400 transition-colors hover:text-signal-300">
+        <Link href="/#candidates" className="inline-flex min-h-8 items-center gap-1 text-mist-400 transition-colors hover:text-signal-300">
           <span aria-hidden="true">←</span> All candidates
         </Link>
       </nav>
@@ -539,9 +539,11 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
         )}
       >
         {headline.map((h) => (
-          <div key={h.label} className="bg-night-900/80 px-4 py-4">
+          <div key={h.label} className="bg-night-900/80 px-3.5 py-4 sm:px-4">
             <dt className="text-[11px] text-mist-400">{h.label}</dt>
-            <dd className="tnum mt-1 font-display text-[1.65rem] leading-none text-mist-50">{h.value}</dd>
+            <dd className="tnum mt-1 whitespace-nowrap font-display text-[1.3rem] leading-none text-mist-50 sm:text-[1.65rem]">
+              {h.value}
+            </dd>
             {h.sub && <p className="tnum mt-1.5 text-[11px] text-mist-500">{h.sub}</p>}
           </div>
         ))}
@@ -689,7 +691,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                       <p className="text-[11px] font-semibold text-mist-400">
                         Candidate periods refined on the extended baseline
                       </p>
-                      <div className="mt-2 overflow-x-auto thin-scroll">
+                      <div className="mt-2 hidden overflow-x-auto thin-scroll xl:block">
                         <table className="w-full min-w-[640px] border-collapse text-left text-sm">
                           <thead>
                             <tr className="text-[11px] text-mist-400">
@@ -732,6 +734,43 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                           </tbody>
                         </table>
                       </div>
+                      <ul className="mt-2 space-y-2.5 xl:hidden">
+                        {extCandidates.map((cand, i) => (
+                          <li key={`${cand.base_period_days}-${i}`} className="rounded-xl border hairline p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                              <span className="text-xs text-mist-400">{cand.source}</span>
+                              {cand.chosen ? (
+                                <span className="rounded-full border border-mint-300/35 bg-mint-300/10 px-2 py-0.5 text-[10px] font-semibold text-mint-300">
+                                  Used
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="tnum mt-1 text-sm text-mist-100">
+                              {fmtPeriod(cand.base_period_days)} <span className="text-mist-500">→</span>{" "}
+                              {fmtPeriod(cand.period_days)}
+                            </p>
+                            <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t hairline pt-2">
+                              <div>
+                                <dt className="text-[10px] text-mist-500">BLS SNR</dt>
+                                <dd className="tnum mt-0.5 text-xs text-mist-100">{fmtNum(cand.bls_snr, 1)}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-[10px] text-mist-500">Mean depth</dt>
+                                <dd className="tnum mt-0.5 text-xs text-mist-100">{fmtPpm(cand.depth_ppm)}</dd>
+                                {cand.depth_err_ppm != null && (
+                                  <dd className="tnum text-[10px] text-mist-500">± {fmtNum(cand.depth_err_ppm)} ppm</dd>
+                                )}
+                              </div>
+                              <div>
+                                <dt className="text-[10px] text-mist-500">Transits (det.)</dt>
+                                <dd className="tnum mt-0.5 text-xs text-mist-100">
+                                  {cand.n_transits ?? "—"} ({cand.n_detections ?? 0})
+                                </dd>
+                              </div>
+                            </dl>
+                          </li>
+                        ))}
+                      </ul>
                       <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
                         A candidate can be used only when at least two individual epochs reach 2.5σ. Transits
                         (detected) lists covered transits with usable data and how many pass that threshold. Mean
@@ -763,7 +802,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                 sectors were available. SNR and depth here are measured from the individual events at each period;
                 the headline numbers above are for the chosen ephemeris.
               </p>
-              <div className="mt-4 overflow-x-auto thin-scroll">
+              <div className="mt-4 hidden overflow-x-auto thin-scroll md:block">
                 <table className="w-full min-w-[560px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="text-[11px] text-mist-400">
@@ -789,6 +828,38 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                   </tbody>
                 </table>
               </div>
+              <ul className="mt-4 space-y-2.5 md:hidden">
+                {c.alternates.map((a, i) => (
+                  <li key={`${a.period_days}-${i}`} className="rounded-xl border hairline p-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-b hairline pb-2">
+                      <span className="tnum text-sm font-semibold text-mist-100">{fmtPeriod(a.period_days)}</span>
+                      <span className="tnum text-xs text-mist-300">SNR {fmtNum(a.snr, 1)}</span>
+                    </div>
+                    <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2">
+                      <div>
+                        <dt className="text-[10px] text-mist-500">Depth</dt>
+                        <dd className="tnum mt-0.5 text-[11px] text-mist-100 sm:text-xs">{fmtPpm(a.depth_ppm)}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-mist-500">Transits</dt>
+                        <dd className="tnum mt-0.5 text-[11px] text-mist-100 sm:text-xs">{a.n_transits ?? "—"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-mist-500">Odd/even</dt>
+                        <dd className="tnum mt-0.5 text-[11px] text-mist-100 sm:text-xs">
+                          {a.odd_even_sigma != null ? `${fmtNum(a.odd_even_sigma, 1)}σ` : "—"}
+                        </dd>
+                      </div>
+                      <div className="col-span-3">
+                        <dt className="text-[10px] text-mist-500">Phase-0.5 secondary</dt>
+                        <dd className="tnum mt-0.5 text-[11px] text-mist-100 sm:text-xs">
+                          {a.secondary_snr_half != null ? `${fmtNum(a.secondary_snr_half, 1)}σ` : "—"}
+                        </dd>
+                      </div>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
         </div>

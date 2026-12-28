@@ -98,13 +98,13 @@ export default function MethodsPage() {
           each stage, the exact rules behind each label, the tests that check the code, and the limits you should
           keep in mind.
         </p>
-        <nav aria-label="On this page" className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-          <a href="#pipeline" className="link-underline font-semibold text-mist-100">Pipeline</a>
-          <a href="#validation" className="link-underline font-semibold text-mist-100">Validation</a>
-          <a href="#classification" className="link-underline font-semibold text-mist-100">Classification rules</a>
-          <a href="#sources" className="link-underline font-semibold text-mist-100">Data sources</a>
-          <a href="#caveats" className="link-underline font-semibold text-mist-100">Caveats</a>
-          <a href="#reproduce" className="link-underline font-semibold text-mist-100">Reproduce</a>
+        <nav aria-label="On this page" className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <a href="#pipeline" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pipeline</a>
+          <a href="#validation" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Validation</a>
+          <a href="#classification" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Classification rules</a>
+          <a href="#sources" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Data sources</a>
+          <a href="#caveats" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Caveats</a>
+          <a href="#reproduce" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Reproduce</a>
         </nav>
       </header>
 
@@ -222,7 +222,8 @@ export default function MethodsPage() {
               {pc?.method ?? "Known TOIs are run through the identical primary-sector search."}
             </p>
             {pc && pc.cases.length > 0 ? (
-              <div className="mt-4 overflow-x-auto thin-scroll">
+              <>
+              <div className="mt-4 hidden overflow-x-auto thin-scroll xl:block">
                 <table className="w-full min-w-[520px] border-collapse text-left text-sm">
                   <thead>
                     <tr className="text-[11px] text-mist-400">
@@ -254,6 +255,38 @@ export default function MethodsPage() {
                   </tbody>
                 </table>
               </div>
+              <ul className="mt-4 space-y-2.5 xl:hidden">
+                {pc.cases.map((cs) => (
+                  <li key={cs.tic} className="rounded-xl border hairline p-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                      <span className="text-sm font-semibold text-mist-100">TOI {cs.toi ?? "—"}</span>
+                      <span className={cs.recovered ? "text-xs font-semibold text-mint-300" : "text-xs font-semibold text-coral-300"}>
+                        {cs.recovered ? "Recovered" : "Missed"}
+                      </span>
+                    </div>
+                    <p className="tnum mt-0.5 text-[11px] text-mist-500">TIC {cs.tic}</p>
+                    <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t hairline pt-2">
+                      <div>
+                        <dt className="text-[10px] text-mist-500">TOI period</dt>
+                        <dd className="tnum mt-0.5 text-xs text-mist-100">{fmtNum(cs.toi_period_days, 3)} d</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-mist-500">Found</dt>
+                        <dd className="tnum mt-0.5 text-xs text-mist-100">
+                          {cs.matched_period_days != null ? `${fmtNum(cs.matched_period_days, 3)} d` : "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-mist-500">SNR</dt>
+                        <dd className="tnum mt-0.5 text-xs text-mist-100">
+                          {cs.matched_snr != null ? fmtNum(cs.matched_snr, 1) : "—"}
+                        </dd>
+                      </div>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+              </>
             ) : (
               <p className="mt-4 text-sm text-mist-400">The validation run has not produced results yet.</p>
             )}
@@ -330,7 +363,7 @@ export default function MethodsPage() {
 
           <div className="min-w-0 lg:col-span-7">
             <h3 className="font-display text-2xl text-mist-50">Quantitative thresholds</h3>
-            <div className="mt-4 overflow-x-auto thin-scroll">
+            <div className="mt-4 hidden overflow-x-auto thin-scroll xl:block">
               <table className="w-full min-w-[560px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="text-[11px] text-mist-400">
@@ -350,6 +383,15 @@ export default function MethodsPage() {
                 </tbody>
               </table>
             </div>
+            <ul className="mt-4 space-y-2.5 xl:hidden">
+              {RULES.map((r) => (
+                <li key={r.test} className="rounded-xl border hairline p-3">
+                  <p className="text-sm font-semibold text-mist-100">{r.test}</p>
+                  <p className="tnum mt-1 text-xs text-signal-300">{r.limit}</p>
+                  <p className="mt-1.5 border-t hairline pt-2 text-xs leading-relaxed text-mist-400">{r.why}</p>
+                </li>
+              ))}
+            </ul>
             <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
               Thresholds live in <code className="text-mist-300">oso/config.py</code> and are covered by unit tests in{" "}
               <code className="text-mist-300">tests/test_oso.py</code>.
@@ -367,7 +409,7 @@ export default function MethodsPage() {
               All inputs are public. No proprietary data or credentials were used.
             </p>
           </div>
-          <div className="mt-5 overflow-x-auto thin-scroll">
+          <div className="mt-5 hidden overflow-x-auto thin-scroll md:block">
             <table className="w-full min-w-[640px] border-collapse text-left text-sm">
               <thead>
                 <tr className="text-[11px] text-mist-400">
@@ -396,6 +438,22 @@ export default function MethodsPage() {
               </tbody>
             </table>
           </div>
+          <ul className="mt-5 space-y-2.5 md:hidden">
+            {summary.data_sources.map((src) => (
+              <li key={src.name} className="rounded-xl border hairline p-3">
+                <a
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="link-underline inline-block py-1 text-sm font-semibold text-mist-100"
+                >
+                  {src.name}
+                </a>
+                <p className="mt-1 text-xs text-mist-300">{src.archive}</p>
+                <p className="mt-1.5 border-t hairline pt-2 text-xs leading-relaxed text-mist-400">{src.use}</p>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -449,7 +507,7 @@ export default function MethodsPage() {
         </div>
         <div className="mt-6 grid gap-6 lg:grid-cols-12">
           <div className="panel min-w-0 overflow-x-auto rounded-2xl p-5 thin-scroll sm:p-6 lg:col-span-7">
-            <pre className="min-w-[420px] text-xs leading-relaxed text-mist-200">
+            <pre className="min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed text-mist-200 sm:min-w-[420px] sm:whitespace-pre sm:break-normal">
               <code>{`# 1. Python environment
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt

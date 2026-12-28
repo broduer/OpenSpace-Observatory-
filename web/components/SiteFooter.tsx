@@ -25,14 +25,14 @@ export function SiteFooter() {
         </div>
         <div>
           <p className="text-sm font-semibold text-mist-200">Data archives</p>
-          <ul className="mt-3 space-y-2 text-sm">
+          <ul className="mt-3 space-y-1 text-sm">
             {SOURCES.map((s) => (
               <li key={s.href}>
                 <a
                   href={s.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-mist-400 underline decoration-mist-500/40 underline-offset-4 transition-colors hover:text-signal-300 hover:decoration-signal-400/70"
+                  className="inline-block py-1 text-mist-400 underline decoration-mist-500/40 underline-offset-4 transition-colors hover:text-signal-300 hover:decoration-signal-400/70"
                 >
                   {s.label}
                 </a>
@@ -42,29 +42,29 @@ export function SiteFooter() {
         </div>
         <div>
           <p className="text-sm font-semibold text-mist-200">On this site</p>
-          <ul className="mt-3 space-y-2 text-sm text-mist-400">
+          <ul className="mt-3 space-y-1 text-sm text-mist-400">
             <li>
-              <Link href="/#candidates" className="transition-colors hover:text-signal-300">
+              <Link href="/#candidates" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Candidate list
               </Link>
             </li>
             <li>
-              <Link href="/#field" className="transition-colors hover:text-signal-300">
+              <Link href="/#field" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Sector field map
               </Link>
             </li>
             <li>
-              <Link href="/worlds" className="transition-colors hover:text-signal-300">
+              <Link href="/worlds" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Worlds confirmed in 2025–2026
               </Link>
             </li>
             <li>
-              <Link href="/methods" className="transition-colors hover:text-signal-300">
+              <Link href="/methods" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Method, validation and caveats
               </Link>
             </li>
             <li>
-              <a href="/data/candidates.csv" className="transition-colors hover:text-signal-300">
+              <a href="/data/candidates.csv" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Download candidate table (CSV)
               </a>
             </li>

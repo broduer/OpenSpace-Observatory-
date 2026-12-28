@@ -14,8 +14,8 @@ export function SiteHeader() {
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-50 border-b border-mist-200/10 bg-night-950/80 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3 sm:px-8">
-        <Link href="/" className="group flex items-center gap-2.5" aria-label="OpenSpace Observatory home">
+      <div className="mx-auto flex max-w-7xl flex-col gap-1.5 px-5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6 sm:gap-y-2 sm:px-8">
+        <Link href="/" className="group flex items-center gap-2.5 self-center sm:self-auto" aria-label="OpenSpace Observatory home">
           <svg viewBox="0 0 32 32" className="h-8 w-8 shrink-0" aria-hidden="true">
             <circle cx="16" cy="16" r="11.2" fill="none" stroke="#EEF3FB" strokeWidth="1.5" opacity="0.85" />
             <path
@@ -31,7 +31,7 @@ export function SiteHeader() {
             OpenSpace <span className="italic text-mist-300 group-hover:text-mist-100">Observatory</span>
           </span>
         </Link>
-        <nav aria-label="Main" className="ml-auto flex items-center gap-1 text-[0.84rem] sm:gap-2">
+        <nav aria-label="Main" className="flex w-full items-center justify-between text-xs sm:ml-auto sm:w-auto sm:justify-end sm:gap-2 sm:text-[0.84rem]">
           {NAV.map((item) => {
             const active = item.match.startsWith("/") && !item.match.includes("#") && pathname.startsWith(item.match);
             return (
@@ -39,7 +39,7 @@ export function SiteHeader() {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`rounded-full px-3 py-1.5 transition-colors ${
+                className={`whitespace-nowrap rounded-full px-1.5 py-2 transition-colors sm:px-3 sm:py-1.5 ${
                   active ? "bg-mist-100/10 text-signal-300" : "text-mist-300 hover:bg-mist-100/5 hover:text-mist-50"
                 }`}
               >

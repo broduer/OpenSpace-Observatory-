@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Candidate } from "@/lib/types";
 import { niceDomain, niceTicks, quantile, tickLabel } from "@/lib/plot";
 
@@ -24,6 +24,35 @@ export function LightCurveChart({ candidate }: { candidate: Candidate }) {
     return out;
   }, [lc]);
   const [tab, setTab] = useState<TabKey>("zoom");
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const wasPanning = useRef(false);
+  const [canPan, setCanPan] = useState(false);
+  const activeMode: TabKey = tabs.includes(tab) ? tab : "zoom";
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const pan = el.scrollWidth > el.clientWidth + 1;
+    setCanPan(pan);
+    if (pan) {
+      // On narrow layouts the chart pans sideways: start centred on the transit
+      // for the folded views and at the start for the time series.
+      el.scrollLeft = activeMode === "time" ? 0 : (el.scrollWidth - el.clientWidth) / 2;
+    }
+    wasPanning.current = pan;
+    const ro = new ResizeObserver(() => {
+      const node = scrollRef.current;
+      if (!node) return;
+      const over = node.scrollWidth > node.clientWidth + 1;
+      // If the layout just became narrower than the chart, bring the transit back into view.
+      if (over && !wasPanning.current && activeMode !== "time") {
+        node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2;
+      }
+      wasPanning.current = over;
+      setCanPan(over);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tab, activeMode, candidate.id]);
 
   const chart = useMemo(() => {
     if (!lc || !tabs.length) return null;
@@ -160,7 +189,7 @@ export function LightCurveChart({ candidate }: { candidate: Candidate }) {
         <div
           role="tablist"
           aria-label="Light curve view"
-          className="flex rounded-full border hairline p-0.5 text-xs"
+          className="flex max-w-full rounded-full border hairline p-0.5 text-xs"
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
@@ -180,11 +209,14 @@ export function LightCurveChart({ candidate }: { candidate: Candidate }) {
               aria-controls="lc-panel"
               tabIndex={tab === t ? 0 : -1}
               onClick={() => setTab(t)}
-              className={`rounded-full px-3 py-1.5 transition-colors ${
+              className={`whitespace-nowrap rounded-full px-2.5 py-2 transition-colors sm:px-3 sm:py-1.5 ${
                 tab === t ? "bg-mist-100/12 text-mist-50" : "text-mist-400 hover:text-mist-100"
               }`}
             >
-              {t === "zoom" ? "Transit zoom" : t === "orbit" ? "Full orbit" : "Time series"}
+              <span className="sm:hidden">{t === "zoom" ? "Transit" : t === "orbit" ? "Orbit" : "Time"}</span>
+              <span className="hidden sm:inline">
+                {t === "zoom" ? "Transit zoom" : t === "orbit" ? "Full orbit" : "Time series"}
+              </span>
             </button>
           ))}
         </div>
@@ -192,6 +224,7 @@ export function LightCurveChart({ candidate }: { candidate: Candidate }) {
 
       <div
         id="lc-panel"
+        ref={scrollRef}
         role="tabpanel"
         aria-labelledby={`lc-tab-${tab === "time" && !tabs.includes("time") ? "zoom" : tab}`}
         className="mt-2 overflow-x-auto px-1 thin-scroll sm:px-2"
@@ -354,7 +387,10 @@ export function LightCurveChart({ candidate }: { candidate: Candidate }) {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-4 pt-1 sm:px-6">
-        <p className="max-w-2xl text-[11px] leading-relaxed text-mist-500">{captions[tab]}</p>
+        <p className="max-w-2xl text-[11px] leading-relaxed text-mist-500">
+          {captions[tab]}
+          {canPan && <span> Swipe the chart sideways to pan.</span>}
+        </p>
         <div className="flex shrink-0 items-center gap-4 text-[11px] text-mist-400">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accent }} aria-hidden="true" />
