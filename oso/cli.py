@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import config, extension, pipeline, report, validate
+from . import config, extension, pixel, pipeline, report, validate
 
 log = logging.getLogger("oso")
 
@@ -60,6 +60,15 @@ def cmd_report(_: argparse.Namespace) -> None:
     log.info("Report written: %s", summary["survey"]["followup"])
 
 
+def cmd_pixel(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = pixel.run_pixel_checks(ids=args.id, limit=args.limit, force=args.force)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    log.info("Pixel check finished in %.0f s: %s", time.time() - t0, payload["counts"])
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="oso", description="OpenSpace Observatory exoplanet search pipeline")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -93,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("report", help="export results and web data")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("pixel", help="pixel-level TPF difference-image check for planet candidates")
+    p.add_argument("--id", default=None, help="only this OSO id (e.g. OSO-001); comma-separated ids allowed")
+    p.add_argument("--limit", type=int, default=None, help="limit candidates (debugging)")
+    p.add_argument("--force", action="store_true", help="replace the existing pixel-check file instead of merging")
+    p.set_defaults(func=cmd_pixel)
 
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")

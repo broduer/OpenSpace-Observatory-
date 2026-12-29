@@ -30,6 +30,9 @@ Survey thresholds live in `oso/config.py`; classification thresholds are in
 * **Processing cache:** cleaned, detrended light curves are cached as compressed
   NumPy files under `data/cache/proc/` so that re-vetting does not re-download FITS
   files.
+* **Target pixel files:** the pixel-level check in §4c uses the public SPOC 2-minute
+  target pixel files (TPFs) for the 6 planet candidates (28 sector files), cached
+  under `data/cache/pixel/raw/`.
 
 ## 2. Cleaning and detrending
 
@@ -137,6 +140,106 @@ For every flagged star with extra public SPOC 2-minute sectors:
    label, confidence and SNR on the extended results. `results/vetted_54d.json` keeps the
    complete pre-extension records.
 
+### 4c. Pixel-level difference-image check (planet candidates)
+
+`python -m oso pixel` asks whether the light-curve dimming of a planet candidate
+comes from the target star, using the SPOC 2-minute target pixel files (TPFs) for
+every sector in `sectors_used`. It runs after classification and does not change
+labels. It is a first-pass localisation screen (one TESS pixel is about 21″,
+19.4–21.1″ across these TPFs; angular offsets use each TPF's WCS pixel scale
+`CDELT1`), not a point-response-function (PRF) fit and not a confirmation.
+
+* **Cadence filter:** `QUALITY == 0`, finite TIME, FLUX and POS_CORR1/2, and
+  positive aperture flux. The aperture is the bit-2 optimal aperture from the TPF
+  `APERTURE` image. TPF SAP fluxes include spacecraft systematics and background
+  changes, so each pixel is detrended locally rather than using the SAP column.
+* **Per-transit difference image:** for a transit at time `tc` with duration `D`,
+  in-transit cadences are `|t − tc| ≤ 0.45 D` and the local baseline is
+  `0.65 D ≤ |t − tc| ≤ 2.0 D`, clipped at `0.5 P` and kept at least `0.65 D` from
+  neighbouring transits. At least 20 in-transit and 40 out-of-transit cadences are
+  required. Each pixel is modelled on the out-of-transit cadences as
+  `c0 + c1 (t − tc) + c2 POS_CORR1 + c3 POS_CORR2`. The difference image is the
+  mean in-transit model minus the mean observed in-transit image, divided by the
+  out-of-transit aperture flux `F_ap`; the PSF template `P` is the normalized
+  model image at the in-transit times.
+* **PSF fit:** on the stamp without its outer 1-pixel border, the difference
+  image `d` is fitted with
+
+      d = A P + B ∂P/∂x + C ∂P/∂y + U
+
+  `A` is the fractional dimming at the target relative to the aperture flux, `U`
+  a uniform background, and `(dx, dy) = (−B/A, −C/A)` is a first-order estimate
+  of the offset of the dimming source from the target in pixels. The gradient
+  terms absorb a shifted PSF; for large offsets (near or above 1 px) the linear
+  estimate over-shoots, so it shows the direction and flags off-target dimming
+  rather than measuring a precise position.
+* **Per-transit uncertainty and clipping:** a formal covariance of `(A, B, C)`
+  comes from the out-of-transit residuals and the leverage of the in-transit
+  mean prediction; it captures a bad local baseline at that specific transit.
+  In a sector with at least four transits, a transit whose formal `σ_A` is above
+  6× the sector median is dropped (if at least three remain).
+* **Per-sector uncertainty:** with fewer than four usable transits, the
+  covariance is measured at 400 random control epochs in the same TPF (centres
+  kept at least 2.5 durations from real transits, with the same period-clipped
+  window as real transits) and clipped at 4 MAD per coefficient. With four or more transits, the covariance is the
+  transit-to-transit scatter of `(A, B, C)` divided by the number of transits
+  (also 4-MAD clipped). The formal covariance of the mean is added to this
+  empirical covariance; centroid errors are propagated from the full covariance
+  by the delta method.
+* **Combining sectors:** sector amplitudes and centroid components are combined
+  by inverse variance. A sector whose amplitude disagrees with the other sectors
+  by more than 5σ (leave-one-out) is excluded and reported; with only two sectors
+  the less precise one is dropped only when its error is more than 3× the other's
+  (otherwise both are kept and the error inflation below applies). When the
+  remaining inputs disagree (`χ²_red > 1`), errors are inflated by `√χ²_red`
+  (Birge ratio), including the centroid errors. The radial offset and its error
+  use the combined `dx`, `dy`; the error treats `dx` and `dy` as uncorrelated,
+  a small approximation (a few per cent for these candidates).
+* **Verdict:** `inconclusive` when the amplitude SNR < 3 or the centroid is
+  unconstrained; `off_target` when the offset is ≥ 1 px (about 20–21″) at ≥ 3σ;
+  `on_target` otherwise; `no_data` when no sector gives a usable measurement.
+  A sector is `not_covered` when no predicted transit falls inside its TPF
+  coverage, and `no_data` when predicted transits have too few clean in- or
+  out-of-transit cadences. Warnings: `partial_transit_coverage` (at least 25%
+  of a sector's transits have < 80% of the expected in-transit cadences, or one
+  transit is incomplete), `sector_shift_inconsistent` (per-sector centroid
+  `χ²_red > 4`; the centroid error is inflated as above), `sector_outlier_excluded`
+  and `low_pixel_snr`.
+
+**Results (run of 2026-12-29; 28 sector TPFs for the 6 planet candidates):**
+
+| OSO ID | Verdict | Amplitude (ppm) | Offset (px) | Offset (″) | Sectors used | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| OSO-001 | inconclusive | 658 ± 404 (1.6σ) | 0.70 ± 0.44 | 14.5 ± 9.1 | 3/3 | S108/S109 transits 51%/55% covered; shift χ²_red in y = 9.5 |
+| OSO-002 | on_target | 393 ± 35 (11.3σ) | 0.15 ± 0.31 | 3.2 ± 6.3 | 4/4 | 8/31 transits partial in S107; shift χ²_red in x = 18.4 |
+| OSO-003 | on_target | 229 ± 41 (5.6σ) | 0.35 ± 0.17 | 7.0 ± 3.5 | 7/7 | 11/39 transits partial in S108 |
+| OSO-004 | inconclusive | 355 ± 168 (2.1σ) | 0.23 ± 0.33 | 4.6 ± 6.6 | 1/4 | S4 excluded (−37,510 ± 2,241 ppm, 16.8σ); S31/S109 not covered |
+| OSO-005 | inconclusive | −141 ± 156 (−0.9σ) | 1.29 ± 0.89 | 25.7 ± 17.8 | 2/4 | S4/S31 transits in gaps; S109 30% covered |
+| OSO-006 | inconclusive | 376 ± 318 (1.2σ) | 0.22 ± 0.19 | 4.4 ± 3.8 | 4/6 | S5/S109 not covered |
+
+**OSO-001:** the three transits give per-sector amplitudes of 1756 ± 476 ppm
+(Sector 5), 181 ± 270 ppm (Sector 108) and 854 ± 340 ppm (Sector 109), and a
+combined 658 ± 404 ppm (SNR 1.6) with `dx = −0.33 ± 0.15 px`,
+`dy = +0.62 ± 0.49 px`, offset `0.70 ± 0.44 px` (`14.5″ ± 9.1″`, 1.6σ). The
+pixel amplitude agrees with the light-curve depth (724 ± 73 ppm) and the offset
+is consistent with the target, so there is no evidence for an off-target blend;
+but the standalone pixel-level detection is below 3σ and the verdict is
+inconclusive. The two 2026 transits lose 49% (Sector 108) and 45% (Sector 109)
+of their in-transit cadences to data gaps, the per-sector centroid shifts
+disagree (reduced χ² 9.5 in y), and the control-epoch error is conservative.
+Gaia DR3 lists no neighbour within 40″. A full PRF/centroid analysis is still
+needed to confirm the transit is on target; OSO-001 remains a candidate, not a
+discovery.
+
+**OSO-002 and OSO-003** are detected at pixel level and their dimming centroids
+agree with the target within this test's precision (0.15 ± 0.31 px and
+0.35 ± 0.17 px). **OSO-004, OSO-005 and OSO-006** are inconclusive: OSO-004 has
+only one usable sector after Sector 4 is excluded as a baseline outlier, and
+Sectors 31 and 109 contain no predicted transit; OSO-005 loses two sectors to
+transit gaps and gives a negative amplitude in the other two; OSO-006 has
+four of six sectors measured and a low stacked SNR. No candidate is confirmed,
+and an `on_target` verdict does not establish that a signal is planetary.
+
 ## 5. Classification rules
 
 Labels are applied in this priority order; the first match wins. Every test that fires
@@ -220,12 +323,16 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso vet        # full follow-up of flagged stars (network, resumable)
 .venv/bin/python -m oso extend     # re-vet flagged stars on all other public TESS sectors
 .venv/bin/python -m oso report     # results/ and web/public/data/
+.venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (network)
 cd web && npm install && npm run build && npm run start
 ```
 
-The pipeline caches downloads, processed light curves, Gaia lookups, survey results
-and vetting results under `data/cache/`. Re-running `vet` without `--force` reuses
-successful cached targets; delete `data/cache/vet/` to recompute everything.
+The pipeline caches downloads, processed light curves, Gaia lookups, survey results,
+vetting results and target pixel files under `data/cache/`. Re-running `vet` without
+`--force` reuses successful cached targets; delete `data/cache/vet/` to recompute
+everything. `oso pixel` writes `results/pixel_check.json` and copies it to
+`web/public/data/`; without `--force` it merges new candidates into an existing
+file, and `--id OSO-001` restricts the run to one candidate.
 
 ## 8. Known limitations
 
@@ -259,5 +366,15 @@ successful cached targets; delete `data/cache/vet/` to recompute everything.
   deep and highly significant are treated as hard eclipsing-binary evidence.
 * Catalogue lookups can fail transiently. Missing catalogue data lowers the chance of
   flagging a known object, so each candidate page lists every check that was tried.
-* No candidate is a confirmed planet. Follow-up requires pixel-level centroid/difference
-  imaging, spectroscopy and radial-velocity confirmation by professional astronomers.
+* The pixel-level check (§4c) is a first-pass localisation screen based on SPOC
+  2-minute TPFs for the planet candidates only: it fits the target PSF plus
+  gradients to a local difference image, uses first-order centroid offsets (which
+  over-shoot for offsets near a pixel), calibrates errors from at most 400 control
+  epochs or the scatter of a few transits, and depends on data coverage (several
+  transits fall in gaps or outside a sector's TPF window). It is not a full PRF or
+  multi-source fit, and an `on_target` verdict does not confirm a signal. OSO-001 is
+  inconclusive at pixel level; the other five candidates are either `on_target` at
+  the same precision or inconclusive.
+* No candidate is a confirmed planet. Follow-up requires full pixel-level PRF/centroid
+  analysis (the first-pass TPF screen here is not sufficient), spectroscopy and
+  radial-velocity confirmation by professional astronomers.
