@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   getCandidatePayload,
+  getPixelCheck,
   getRecentPlanets,
   getSummary,
   getTargets,
@@ -10,6 +11,7 @@ import {
 import { SkyMap } from "@/components/SkyMap";
 import { SignalCard } from "@/components/SignalCard";
 import { CandidateExplorer } from "@/components/CandidateExplorer";
+import { PixelCheckCard } from "@/components/PixelCheck";
 import {
   LABEL_ORDER,
   fmtCompact,
@@ -31,6 +33,7 @@ export default function HomePage() {
   const targets = getTargets();
   const validation = getValidation();
   const recent = getRecentPlanets();
+  const pixelCheck = getPixelCheck();
 
   if (!summary || !payload) {
     return (
@@ -45,6 +48,9 @@ export default function HomePage() {
 
   const vetted = payload.candidates.filter((c) => c.status === "ok");
   const slim = vetted.map(slimCandidate);
+  const pixelCandidates = pixelCheck?.candidates ?? [];
+  const leadPixel = pixelCandidates.find((p) => p.id === "OSO-001");
+  const leadGapSectors = (leadPixel?.sectors ?? []).filter((s) => (s.in_transit_missing ?? 0) > 0).length;
   const selection = summary.survey.selection;
   const search = summary.survey.search;
   const follow = summary.survey.followup;
@@ -337,6 +343,47 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* Pixel-level check */}
+      {pixelCheck && pixelCandidates.length > 0 && (
+        <section id="pixel" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-4 pt-2 sm:px-8">
+          <div className="max-w-3xl">
+            <p className="text-[13px] font-medium text-signal-300">
+              Pixel-level check · {pixelCandidates.length} planet candidates
+            </p>
+            <h2 className="mt-2 font-display text-4xl text-mist-50 sm:text-[2.9rem] sm:leading-tight">
+              Do the dimming signals come from the target stars?
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-mist-300">
+              A light curve cannot show which star in the TESS aperture is dimming. For each planet candidate we used
+              the SPOC 2-minute target pixel files to build a difference image at every transit and fit the target
+              star&rsquo;s point-spread function. The fit gives the dimming amplitude and how far the dimming source
+              sits from the target star (one TESS pixel is about 21″).
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-mist-400">
+              <span className="font-semibold text-mist-200">
+                On target means no off-target source was found within the limits of this test. It is not a confirmed
+                planet.
+              </span>{" "}
+              {pixelCheck.counts.on_target} of {pixelCheck.counts.checked} candidates are on target,{" "}
+              {pixelCheck.counts.off_target} are off target, and{" "}
+              {pixelCheck.counts.inconclusive + pixelCheck.counts.no_data} are inconclusive or lack data.
+              {leadPixel?.verdict === "inconclusive"
+                ? ` OSO-001, the strongest candidate, is inconclusive: data gaps cut ${leadGapSectors} of its transits and the pixel-level signal is below 3σ.`
+                : ""}{" "}
+              <Link href="/methods#pixel" className="link-underline">
+                Method, coverage and limits
+              </Link>
+              .
+            </p>
+          </div>
+          <div className="mt-7 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {pixelCandidates.map((entry) => (
+              <PixelCheckCard key={entry.id} entry={entry} />
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Validation summary */}
       <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8">
         <div className="panel rounded-2xl p-6 sm:p-8">
@@ -544,8 +591,8 @@ export default function HomePage() {
           <div>
             <h3 className="font-display text-2xl text-mist-50">What we cannot say</h3>
             <p className="mt-2 text-sm leading-relaxed text-mist-400">
-              We cannot call any of them a planet. Confirmation needs a check that the dip is on the target star, a
-              measured mass, and a published orbit. We did not use full-frame-image light curves, Kepler or K2
+              We cannot call any of them a planet. Confirmation needs a stronger check that the dip is on the target star,
+              a measured mass, and a published orbit. We did not use full-frame-image light curves, Kepler or K2
               data. TESS sectors are separated by gaps, so a long-baseline check only covers predicted transits
               that fall in observed sectors.
             </p>
@@ -553,9 +600,9 @@ export default function HomePage() {
           <div>
             <h3 className="font-display text-2xl text-mist-50">What comes next</h3>
             <p className="mt-2 text-sm leading-relaxed text-mist-400">
-              The strongest planet candidates are the ones to watch. A difference image and radial-velocity
-              measurements would settle them. All light-curve data, flags and catalogue checks are on each
-              candidate page.{" "}
+              The strongest planet candidates are the ones to watch. A full pixel-level point-spread-function fit and
+              radial-velocity measurements would settle them. All light-curve data, pixel checks, flags and catalogue
+              checks are on each candidate page.{" "}
               <Link href="/methods" className="link-underline">
                 Method and caveats
               </Link>

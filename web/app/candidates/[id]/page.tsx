@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getCandidate, getCandidateIds, getCandidatePayload } from "@/lib/data";
+import { getCandidate, getCandidateIds, getCandidatePayload, getPixelCandidate } from "@/lib/data";
 import { LightCurveChart } from "@/components/LightCurveChart";
+import { PixelCheckDetail } from "@/components/PixelCheck";
 import {
   cx,
   confidenceMeta,
@@ -359,7 +360,7 @@ function buildKnownRows(c: Candidate, hard: Set<string>, warn: Set<string>): Kno
 function nextSteps(c: Candidate): Array<{ title: string; text: string }> {
   if (c.label === "planet_candidate") {
     return [
-      { title: "Difference image and pixel centroid", text: "Show that the dip comes from the target star and not from a fainter star in the TESS aperture." },
+      { title: "Full pixel-level PRF fit", text: "The first-pass pixel check on this page tests whether the dip is on the target star within the limits of a simple PSF fit. A full point-spread-function fit and centroid analysis would measure the source position more tightly and test faint neighbours." },
       { title: "Radial-velocity measurements", text: "Measure the companion's mass. A planet gives a small wobble; a low-mass star gives a large one." },
       { title: "Spectroscopy of the host star", text: "Tighten the effective temperature, surface gravity and radius, which sharpens the planet radius." },
       { title: "More TESS sectors", text: "Check that the period, depth and odd/even balance hold on a longer baseline." },
@@ -429,6 +430,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
   const steps = nextSteps(c);
 
   const payload = getCandidatePayload();
+  const pixel = getPixelCandidate(c.id);
   const all = payload?.candidates ?? [];
   const idx = all.findIndex((x) => x.id === c.id);
   const prev = idx > 0 ? all[idx - 1] : null;
@@ -618,6 +620,17 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
               </ul>
             )}
           </section>
+
+          {/* Pixel-level check */}
+          {pixel && (
+            <section className="panel rounded-2xl p-5 sm:p-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="font-display text-2xl text-mist-50">Pixel-level check</h2>
+                <p className="text-[11px] text-mist-500">TESS SPOC 2-minute target pixel files</p>
+              </div>
+              <PixelCheckDetail entry={pixel} />
+            </section>
+          )}
 
           {/* Extended baseline */}
           {ext && (
@@ -988,6 +1001,13 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
               <li>
                 <a href="/data/candidates.json" className="link-underline">Full report data (JSON)</a>
               </li>
+              {pixel && (
+                <li>
+                  <a href="/data/pixel_check.json" className="link-underline">
+                    Pixel-level check data (JSON)
+                  </a>
+                </li>
+              )}
               <li>
                 <a href={verifyUrl} target="_blank" rel="noopener noreferrer" className="link-underline">
                   TIC {c.tic} on ExoFOP-TESS

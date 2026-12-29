@@ -54,6 +54,11 @@ export function SiteFooter() {
               </Link>
             </li>
             <li>
+              <Link href="/#pixel" className="inline-block py-1 transition-colors hover:text-signal-300">
+                Pixel-level check
+              </Link>
+            </li>
+            <li>
               <Link href="/worlds" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Worlds confirmed in 2025–2026
               </Link>
@@ -66,6 +71,11 @@ export function SiteFooter() {
             <li>
               <a href="/data/candidates.csv" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Download candidate table (CSV)
+              </a>
+            </li>
+            <li>
+              <a href="/data/pixel_check.json" className="inline-block py-1 transition-colors hover:text-signal-300">
+                Download pixel-check data (JSON)
               </a>
             </li>
           </ul>

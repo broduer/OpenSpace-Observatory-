@@ -205,6 +205,47 @@ export function fmtFap(v: number | null | undefined): string {
   return fmtNum(v, 3);
 }
 
+export type PixelVerdictMeta = {
+  label: string;
+  chip: string;
+  dot: string;
+  blurb: string;
+};
+
+export const PIXEL_VERDICTS: Record<string, PixelVerdictMeta> = {
+  on_target: {
+    label: "On target",
+    chip: "border-mint-300/35 bg-mint-300/10 text-mint-300",
+    dot: "bg-mint-300",
+    blurb:
+      "No off-target source found. The dimming centroid agrees with the target star within this test's precision. This does not confirm a transit or a planet.",
+  },
+  off_target: {
+    label: "Off target",
+    chip: "border-coral-400/40 bg-coral-400/10 text-coral-300",
+    dot: "bg-coral-400",
+    blurb:
+      "The dimming centroid is offset from the target star, so the signal likely comes from a nearby source. This is not a confirmed planet.",
+  },
+  inconclusive: {
+    label: "Inconclusive",
+    chip: "border-signal-400/35 bg-signal-400/10 text-signal-300",
+    dot: "bg-signal-400",
+    blurb:
+      "The pixel data do not reach a 3σ detection with a constrained centroid, so this test neither confirms nor rules out an on-target source. This is not a confirmed planet.",
+  },
+  no_data: {
+    label: "No data",
+    chip: "border-mist-300/30 bg-mist-300/10 text-mist-200",
+    dot: "bg-mist-500",
+    blurb: "No target pixel file sector gave a usable measurement. This is not a confirmed planet.",
+  },
+};
+
+export function pixelVerdictMeta(verdict: string | null | undefined): PixelVerdictMeta {
+  return PIXEL_VERDICTS[verdict ?? ""] ?? PIXEL_VERDICTS.no_data;
+}
+
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }

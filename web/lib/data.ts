@@ -5,6 +5,8 @@ import type {
   CandidatePayload,
   CandidateSlim,
   MapTarget,
+  PixelCandidate,
+  PixelCheckPayload,
   RecentPlanetsPayload,
   Summary,
   ValidationPayload,
@@ -50,6 +52,16 @@ export function getTargets(): MapTarget[] {
 
 export function getValidation(): ValidationPayload | null {
   return cached("validation", () => readJson<ValidationPayload>("validation.json"));
+}
+
+export function getPixelCheck(): PixelCheckPayload | null {
+  return cached("pixel_check", () => readJson<PixelCheckPayload>("pixel_check.json"));
+}
+
+export function getPixelCandidate(id: string): PixelCandidate | null {
+  const payload = getPixelCheck();
+  if (!payload) return null;
+  return payload.candidates.find((c) => c.id.toLowerCase() === id.toLowerCase()) ?? null;
 }
 
 export function getCandidate(id: string): Candidate | null {

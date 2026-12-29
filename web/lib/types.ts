@@ -473,6 +473,133 @@ export type ValidationCase = {
   snr?: number | null;
 };
 
+export type PixelFlag = {
+  code: string;
+  severity?: string;
+  sector?: number | null;
+  detail: string;
+};
+
+export type PixelTransit = {
+  epoch: number;
+  tc: number;
+  n_in: number;
+  n_out: number;
+  in_transit_coverage: number | null;
+  amplitude_ppm: number | null;
+  aperture_depth_ppm?: number | null;
+  formal_sigma_a_ppm?: number | null;
+  n_in_expected?: number | null;
+  n_in_used?: number | null;
+  n_in_missing?: number | null;
+  n_in_manual_exclude?: number | null;
+  n_in_other_quality?: number | null;
+  n_in_no_pointing?: number | null;
+  n_in_invalid_flux?: number | null;
+};
+
+export type PixelSector = {
+  sector: number;
+  status: string;
+  n_transits?: number;
+  n_predicted_transits?: number;
+  n_controls?: number;
+  calibration?: string | null;
+  amplitude_ppm?: number | null;
+  amplitude_err_ppm?: number | null;
+  formal_amplitude_err_ppm?: number | null;
+  amplitude_snr?: number | null;
+  dx_px?: number | null;
+  dx_err_px?: number | null;
+  dy_px?: number | null;
+  dy_err_px?: number | null;
+  offset_px?: number | null;
+  offset_arcsec?: number | null;
+  min_in_transit_coverage?: number | null;
+  n_partial_transits?: number | null;
+  partial_coverage?: boolean | null;
+  n_excluded_transits?: number;
+  in_transit_expected?: number | null;
+  in_transit_used?: number | null;
+  in_transit_coverage?: number | null;
+  in_transit_missing?: number | null;
+  in_transit_manual_exclude?: number | null;
+  in_transit_other_quality?: number | null;
+  in_transit_no_pointing?: number | null;
+  in_transit_invalid_flux?: number | null;
+  tpf_file?: string | null;
+  tpf_source?: string | null;
+  note?: string | null;
+  error?: string | null;
+  transits?: PixelTransit[];
+};
+
+export type PixelInTransit = {
+  expected: number;
+  used: number;
+  coverage: number | null;
+  missing_data_gap: number;
+  manual_exclude: number;
+  other_quality: number;
+  no_pointing: number;
+  invalid_flux: number;
+};
+
+export type PixelCandidate = {
+  id: string;
+  tic: number;
+  label?: string | null;
+  confidence?: string | null;
+  verdict: string;
+  amplitude_ppm: number | null;
+  amplitude_err_ppm: number | null;
+  amplitude_snr: number | null;
+  dx_px: number | null;
+  dx_err_px: number | null;
+  dy_px: number | null;
+  dy_err_px: number | null;
+  offset_px: number | null;
+  offset_err_px: number | null;
+  offset_arcsec: number | null;
+  offset_err_arcsec: number | null;
+  offset_snr: number | null;
+  pixel_scale_arcsec?: number | null;
+  n_sectors: number;
+  n_sectors_used: number;
+  n_sectors_not_covered?: number;
+  n_sectors_no_data?: number;
+  n_sectors_error?: number;
+  excluded_sectors?: number[];
+  n_transits: number;
+  quality_policy?: string | null;
+  in_transit?: PixelInTransit | null;
+  flags: PixelFlag[];
+  sectors: PixelSector[];
+};
+
+export type PixelCheckPayload = {
+  generated_at: string;
+  survey_name?: string | null;
+  method?: string;
+  nominal_pixel_scale_arcsec?: number;
+  quality_policy?: string;
+  cache?: {
+    tpf_dir: string;
+    tpfs_from_cache: number;
+    tpfs_downloaded: number;
+    tpfs_unavailable?: number;
+    tpfs_cached_total: number;
+  };
+  counts: {
+    checked: number;
+    on_target: number;
+    off_target: number;
+    inconclusive: number;
+    no_data: number;
+  };
+  candidates: PixelCandidate[];
+};
+
 export type ValidationPayload = {
   generated_at: string;
   pipeline: string;

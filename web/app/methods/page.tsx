@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getSummary, getValidation } from "@/lib/data";
-import { LABEL_ORDER, fmtCompact, fmtNum, fmtPpm, labelMeta } from "@/lib/format";
+import { getPixelCheck, getSummary, getValidation } from "@/lib/data";
+import { PixelCheckCard } from "@/components/PixelCheck";
+import { LABEL_ORDER, PIXEL_VERDICTS, cx, fmtCompact, fmtNum, fmtPpm, labelMeta } from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Method, validation and caveats",
@@ -46,6 +47,10 @@ const STEPS: Array<{ title: string; text: string }> = [
     title: "Label and publish",
     text: "Apply explicit rule-based labels and record every flag. The strongest survivor of each class gets an OSO number. All flags, numbers and catalogue checks are shown on each candidate page, and the full table is available as CSV and JSON.",
   },
+  {
+    title: "Check the pixels for planet candidates",
+    text: "For the 6 planet candidates, fetch the SPOC 2-minute target pixel file of every sector in the candidate's coverage (28 files, cached under data/cache/pixel/raw/). For each predicted transit, detrend every pixel on the out-of-transit cadences with a linear time term plus the pointing corrections POS_CORR1/2, subtract the mean in-transit image from the model prediction, divide by the out-of-transit aperture flux, and fit the target PSF plus two gradients and a constant. The fit gives the dimming amplitude A and the first-order offset (−B/A, −C/A) in pixels. Errors come from 400 random control epochs (fewer than four transits) or transit-to-transit scatter (four or more), plus a formal covariance from the out-of-transit residuals. Sectors are combined by inverse variance with a √χ²_red error inflation when they disagree; an outlier sector more than 5σ away is excluded. Verdicts: on_target (amplitude SNR ≥ 3 and offset < 1 px or < 3σ), off_target (offset ≥ 1 px at ≥ 3σ), inconclusive (linear amplitude SNR < 3 or unconstrained centroid) and no_data. Only QUALITY = 0 cadences with finite pixel flux and pointing are used; the results count missing cadences (data gaps) and manual-exclude cadences (quality bit 8, no pointing solution) separately. This is a localisation screen, not a full PRF fit and not a confirmation.",
+  },
 ];
 
 const RULES: Array<{ test: string; limit: string; why: string }> = [
@@ -79,6 +84,8 @@ const LABEL_RULES: Array<{ label: string; rule: string }> = [
 export default function MethodsPage() {
   const summary = getSummary();
   const validation = getValidation();
+  const pixelCheck = getPixelCheck();
+  const pixelCandidates = pixelCheck?.candidates ?? [];
   const pc = validation?.positive_control;
   const pcSummary = pc?.summary ?? null;
   const inj = validation?.injection_recovery;
@@ -102,6 +109,7 @@ export default function MethodsPage() {
           <a href="#pipeline" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pipeline</a>
           <a href="#validation" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Validation</a>
           <a href="#classification" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Classification rules</a>
+          <a href="#pixel" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pixel check</a>
           <a href="#sources" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Data sources</a>
           <a href="#caveats" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Caveats</a>
           <a href="#reproduce" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Reproduce</a>
@@ -197,6 +205,84 @@ export default function MethodsPage() {
           </div>
         )}
       </section>
+
+      {/* Pixel-level check */}
+      {pixelCheck && pixelCandidates.length > 0 && (
+        <section id="pixel" className="mt-16 scroll-mt-24">
+          <div className="border-b rule-strong pb-4">
+            <h2 className="font-display text-4xl text-mist-50">Pixel-level check of the planet candidates</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+              The light-curve tests cannot tell which star in the TESS aperture is dimming. This check builds a local
+              difference image at each transit from the SPOC 2-minute target pixel files and asks whether the dimming
+              centroid sits on the target star. It is a first-pass localisation screen, not a full point-spread-function
+              fit, and it does not change the candidate labels.
+            </p>
+          </div>
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(["on_target", "off_target", "inconclusive", "no_data"] as const).map((key) => {
+              const meta = PIXEL_VERDICTS[key];
+              return (
+                <div key={key} className="min-w-0 rounded-xl border hairline bg-night-950/40 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={cx("h-2 w-2 shrink-0 rounded-full", meta.dot)} aria-hidden="true" />
+                    <p className="text-sm font-semibold text-mist-50">{meta.label}</p>
+                    <code className="text-[10.5px] text-mist-500">{key}</code>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-mist-400">{meta.blurb}</p>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {pixelCandidates.map((entry) => (
+              <PixelCheckCard key={entry.id} entry={entry} />
+            ))}
+          </div>
+          <div className="mt-6 grid gap-4 lg:grid-cols-2">
+            <div className="panel rounded-2xl p-5 text-sm leading-relaxed text-mist-300 sm:p-6">
+              <h3 className="font-display text-2xl text-mist-50">Data gaps and cadence flags</h3>
+              <p className="mt-2">
+                Only <code className="text-xs text-mist-200">QUALITY = 0</code> cadences with finite pixel flux and
+                pointing corrections enter the fit. The two 2026 transits of OSO-001 lose 55 cadences (Sector 108) and 21
+                cadences (Sector 109) to data gaps: the files hold placeholder rows with no time or flux (quality bit 4,
+                Earth point), and the light curve has the same gaps. A further 9 and 38 in-transit cadences are present
+                but flagged manual exclude (quality bit 8, value 128). Those cadences have no pointing correction.
+              </p>
+              <p className="mt-2">
+                No cadences were recovered: the gap rows hold no data in these files, and a test recovery of the
+                manual-exclude rows with interpolated pointing failed validation. The Sector 109 amplitude moved to
+                8161 ± 2895 ppm against a light-curve depth of 724 ± 73 ppm, and the errors grew by an order of
+                magnitude, so the check keeps the strict filter. OSO-001 uses 273 of 396 expected in-transit cadences
+                (68.9%); Sectors 108 and 109 remain 51.5% and 55.3% covered, so both keep their partial-coverage
+                warning.
+              </p>
+            </div>
+            <div className="panel rounded-2xl p-5 text-sm leading-relaxed text-mist-300 sm:p-6">
+              <h3 className="font-display text-2xl text-mist-50">Caching and repeatability</h3>
+              <p className="mt-2">
+                Downloaded target pixel files are cached under{" "}
+                <code className="text-xs text-mist-200">data/cache/pixel/raw/</code> with their original SPOC names
+                (for example <code className="text-xs text-mist-200">tess…-s0108-…-s_tp.fits</code>). A second{" "}
+                <code className="text-xs text-mist-200">python -m oso pixel</code> run reads those files and makes no
+                network request. The JSON records how many files came from the cache and how many were downloaded.
+              </p>
+              {pixelCheck.cache && (
+                <p className="mt-2 text-xs text-mist-400">
+                  This run: {pixelCheck.cache.tpfs_from_cache} from cache, {pixelCheck.cache.tpfs_downloaded}{" "}
+                  downloaded; {pixelCheck.cache.tpfs_cached_total} target pixel files on disk in{" "}
+                  <code className="text-xs text-mist-200">{pixelCheck.cache.tpf_dir}</code>.
+                </p>
+              )}
+              <p className="mt-2">
+                Limits: the PSF fit uses the target PSF plus two gradients, so large offsets over-shoot and the
+                centroid error ignores the dx–dy covariance (a few per cent); several transits fall in gaps or outside
+                the covered sector window; and an <em>on_target</em> verdict only means no off-target source was found
+                within this test&apos;s precision. No candidate is a confirmed planet.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Validation */}
       <section id="validation" className="mt-16 scroll-mt-24">
@@ -512,10 +598,12 @@ export default function MethodsPage() {
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
-# 2. Pipeline: sample -> survey -> vet -> extend -> validate -> report
+# 2. Pipeline: sample -> survey -> vet -> extend -> validate -> report -> pixel
 .venv/bin/python -m oso all
 #    or re-run just the long-baseline stage:
 .venv/bin/python -m oso extend
+#    pixel-level check for the 6 planet candidates (cached in data/cache/pixel/raw):
+.venv/bin/python -m oso pixel
 
 # 3. Dashboard
 cd web
@@ -529,8 +617,9 @@ npm run dev        # http://localhost:3000
           <div className="min-w-0 space-y-4 text-sm leading-relaxed text-mist-300 lg:col-span-5">
             <p>
               <span className="font-semibold text-mist-100">Caches make reruns cheap.</span> Processed light curves,
-              survey results, follow-up results and Gaia neighbour queries are cached under{" "}
-              <code className="text-xs text-mist-300">data/cache/</code>. Delete that folder to start clean, or pass{" "}
+              survey results, follow-up results, Gaia neighbour queries and TESS target pixel files are cached under{" "}
+              <code className="text-xs text-mist-300">data/cache/</code> (target pixel files in{" "}
+              <code className="text-xs text-mist-300">data/cache/pixel/raw/</code>). Delete that folder to start clean, or pass{" "}
               <code className="text-xs text-mist-300">--force</code> to a stage.
             </p>
             <p>
