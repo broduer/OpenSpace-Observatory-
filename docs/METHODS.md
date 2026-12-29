@@ -283,9 +283,12 @@ that dims once or twice in the archive. It reads every cached SPOC 2-minute sect
 163 flagged stars (799 sectors, 12,332,546 cadences, Sectors 4–109) and does not assume a
 period. `oso all` runs it after `oso report`; it needs no network access, writes
 `results/longsearch.json` (copied to `web/public/data/longsearch.json`) and does not change
-any periodic-search label. Without `--force` an existing file is reused; `--limit N`
-restricts the run to the first N vetted stars and `--skip-validation` skips the injection
-test.
+any periodic-search label. Without `--force` an existing file is reused when it satisfies
+the request (a cached file with no validation is not reused when validation is requested);
+`--limit N` restricts the run to the first N vetted stars for debugging and writes only
+`results/longsearch.limitN.json` (canonical results and web copy stay untouched);
+`--skip-validation` skips the injection test. The 193 survey stars that were not flagged
+have no cached extra sectors and are not scanned by this stage.
 
 **Detrending and scan.** Each sector is detrended with a long masked Savitzky–Golay
 filter: 1.8-day window, order 2, 5 passes, masking residuals below −2σ and above +4σ, and
@@ -295,8 +298,8 @@ compared with sidebands from 0.75 to 2 durations on both sides, and its noise is
 of the depth array over valid centres. A centre is a candidate peak when the matched-filter
 SNR is ≥ 4.5, the peak is a local maximum (tested every second cadence) and a box of the
 same duration has positive depth in the standard 0.75-day flattened residual `resid`. Peaks
-are clustered per sector by non-maximum suppression, and the top 6 per sector plus the top
-15 per star are kept for fitting.
+are clustered per sector by non-maximum suppression; the top 6 per sector and the overall
+top 15 are kept, with at most 15 fitted per star.
 
 **Event fit and measurements.** Each peak is fitted in a window of ±max(1.5 × duration,
 0.10 days) with a trapezoid (centre shift, depth, t14, flat fraction) plus a linear
@@ -313,8 +316,9 @@ reported list at local depth SNR ≥ 7 (649 events in this run).
 star labels:
 
 1. `existing_signal` – the event time is within tolerance of primary or secondary phase of
-   any ephemeris the periodic pipeline evaluated: the main signal, the refined extension
-   ephemeris, every extension candidate and every BLS peak. Tolerance is
+   a stored ephemeris: the main signal, the refined extension ephemeris, every extension
+   candidate and every BLS peak (candidate alternates have no independent t0 and are not
+   separate ephemerides). Tolerance is
    max(1.2 × t14, 0.5 × max(ephemeris duration, t14) + 0.01, 0.06) days. 584 of the 649
    events match, on 125 stars.
 2. `common_mode_suspect` – shallow events (depth < 2%) with SNR ≥ 5 on non-known stars form
@@ -340,8 +344,9 @@ star labels:
 label `inconsistent_signal`), Sector 5, BJD 1444.062, 6.94 hours, local depth
 881 ± 37 ppm, SNR 23.6. The standard 0.75-day residual confirms it (462 ppm, ratio 0.52,
 12.6σ), the half ratio is 0.75, the ingress fraction is 0.41 (warning `v_shaped_mild`), the
-centroid offset is 0.0002 px (0.8σ), 2 flagged stars dim within ±0.5 days of the window
-(below the common-mode threshold of 3) and no existing ephemeris predicts it. With
+centroid offset is 0.0002 px (0.8σ), its window contains one other flagged star
+(`n_coincident` = 2: itself plus OSO-008 at BJD 1443.81), below the common-mode threshold
+of 3, and no existing ephemeris predicts it. With
 R = 0.726 R☉ the implied radius is 0.21 R♃ (2.35 R⊕) if the dip is on the target. This is a
 candidate, not a planet.
 
@@ -360,12 +365,16 @@ least one consistent epoch with none missing makes it `supported`; otherwise it 
 one canonical `pair_only` period with up to 12 alias periods. Pair classifications are
 `existing_signal_long_period`, `known_star_long_period_pair`,
 `eclipsing_or_variable_long_period` and `long_period_candidate`. In this run only seven stars
-have two or more clean unmatched events, none of their pairs passes the duration and depth
-consistency cuts, and **no long-period candidate is found**.
+have two or more clean unmatched events. Two pairs pass the duration and depth cuts, and
+both are refuted by covered epochs with no dip: OSO-091 (Δt = 23.03 d, P = 23.025 d,
+duration ratio 1.13) predicts two covered epochs in Sectors 5 and 109 (local depths
+−5960 ppm and −193 ppm), and OSO-136 (Δt = 35.55 d, P = 35.546 d) predicts one covered epoch
+in Sector 109 (−848 ppm). **No long-period candidate is found.**
 
 **Validation.** Box dips are injected at three positions (30%, 50% and 70% of the longest
-segment) in 10 real cached sectors with noise representative of the archive, then processed
-by the same detrending, matched filter, residual veto and trapezoid refinement. Recovery
+segment) in 10 real cached sectors picked evenly through the sorted cache file list (median
+noise near 1000 ppm, close to the archive median of 1059 ppm), then processed by the same
+detrending, matched filter, residual veto and trapezoid refinement. Recovery
 requires the matched-filter peak within 0.5 duration, the refined time within 0.5 duration,
 a fitted duration within 0.5–1.8× the injected duration and local SNR ≥ 7; clean additionally
 requires the residual veto and centroid test to pass. The 30 trials per duration and depth
@@ -373,10 +382,10 @@ give:
 
 | Depth | 1.92 h | 4.08 h | 7.92 h | 12.0 h | All |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 300 ppm | 0/30 | 0/30 | 0/30 | 0/30 | 0/120 (0%) |
-| 600 ppm | 3/30 | 4/30 | 3/30 | 1/30 | 11/120 (9%) |
-| 1200 ppm | 10/30 | 11/30 | 10/30 | 8/30 | 39/120 (32%) |
-| 2400 ppm | 20/30 | 15/30 | 13/30 | 8/30 | 56/120 (47%) |
+| 300 ppm | 0/30 | 0/30 | 0/30 | 0/30 | 0/120 (0.0%) |
+| 600 ppm | 3/30 | 4/30 | 3/30 | 1/30 | 11/120 (9.2%) |
+| 1200 ppm | 10/30 | 11/30 | 10/30 | 8/30 | 39/120 (32.5%) |
+| 2400 ppm | 20/30 | 15/30 | 13/30 | 8/30 | 56/120 (46.7%) |
 
 The clean counts are 0, 11, 37 and 54 of 120. The sampled sectors have median noise near
 1000 ppm per 2-minute cadence (archive median 1059 ppm), and 12-hour dips lose about a third
@@ -463,8 +472,9 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
   2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three positions in
   each of 10 real cached sectors and recovered with the same single-event search. Rates
-  across all durations are 0/120, 11/120, 39/120 and 56/120 (clean 0, 11, 37 and 54);
-  details are in `results/longsearch.json` and §4d. Shallow single dips are largely missed.
+  across all durations are 0/120 (0.0%), 11/120 (9.2%), 39/120 (32.5%) and 56/120 (46.7%)
+  (clean 0, 11, 37 and 54); details are in `results/longsearch.json` and §4d. Shallow single
+  dips are largely missed.
 
 ## 7. Reproduce
 
@@ -492,8 +502,10 @@ and copies it to `web/public/data/`; without `--force` it merges new candidates 
 an existing file, and `--id OSO-001` restricts the run to one candidate. `oso longsearch`
 reads the cached sectors in `data/cache/proc/` (no network), writes
 `results/longsearch.json` and copies it to `web/public/data/`; `--force` recomputes,
-`--limit N` restricts the run to the first N vetted stars and `--skip-validation` skips
-the single-dip injection test. The full run takes about 2.5 minutes on one CPU core
+`--limit N` restricts the run to the first N vetted stars and writes only
+`results/longsearch.limitN.json`; `--skip-validation` skips the single-dip injection test;
+a cached file without validation is not reused when validation is requested. The full run
+takes about 2.5 minutes on one CPU core
 (≈ 92 s scan, a few seconds pairing, ≈ 45 s injection validation in this environment).
 
 ## 8. Known limitations
@@ -502,14 +514,15 @@ the single-dip injection test. The full run takes about 2.5 minutes on one CPU c
   356 stars, plus every other public SPOC 2-minute sector (1–107) for the 163 flagged
   stars. Full-frame image (QLP) light curves, 20-second/200-second cadences and Kepler/K2
   data were not used. The dedicated single-transit search (§4d) covers the same 799
-  cached sectors, but its injection–recovery is low: 0% at 300 ppm, 9% at 600 ppm, 32%
-  at 1200 ppm and 47% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
+  cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not
+  scanned), but its injection–recovery is low: 0.0% at 300 ppm, 9.2% at 600 ppm, 32.5%
+  at 1200 ppm and 46.7% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
   median noise is about 1000 ppm per 2-minute cadence. Individual transits of OSO-001
   (724 ppm) are below its per-event threshold and are found only by the stacked periodic
   pipeline; shallow single transits are still missed. The long-period pairing found no
-  candidate because only seven stars have two or more clean unmatched events. Eleven
-  flagged stars have no public SPOC 2-minute data outside Sectors 108–109 and keep their
-  54-day result. (The separate 2025–2026
+  candidate: only seven stars have two or more clean unmatched events, and the two pairs
+  that pass the cuts are refuted by covered epochs with no dip. Eleven flagged stars have
+  no public SPOC 2-minute data outside Sectors 108–109 and keep their 54-day result. (The separate 2025–2026
   confirmed-planet catalogue page lists confirmed planets with discovery year 2025 or
   2026 from the NASA Exoplanet Archive; it is not part of this survey.)
 * TESS sectors are separated by gaps. A long-baseline check only covers predicted

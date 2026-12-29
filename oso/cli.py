@@ -72,7 +72,7 @@ def cmd_longsearch(args: argparse.Namespace) -> None:
     if counts.get("n_events_snr_ge_7", 0) == 0:
         log.info("Longsearch returned no events; check that cached sectors exist")
     elif args.limit:
-        log.info("Longsearch limited to %d targets in %.0f s", args.limit, time.time() - t0)
+        log.info("Longsearch limited to %d targets in %.0f s; canonical results untouched", args.limit, time.time() - t0)
 
 
 def cmd_pixel(args: argparse.Namespace) -> None:
@@ -127,7 +127,10 @@ def build_parser() -> argparse.ArgumentParser:
         "longsearch",
         help="single-transit and long-period search over all 2-minute sectors",
     )
-    p.add_argument("--limit", type=int, default=None, help="limit targets (debugging)")
+    p.add_argument(
+        "--limit", type=int, default=None,
+        help="limit targets for a debug run (writes results/longsearch.limitN.json only)",
+    )
     p.add_argument("--force", action="store_true", help="recompute even if results/longsearch.json exists")
     p.add_argument("--skip-validation", action="store_true", help="skip injection-recovery validation")
     p.set_defaults(func=cmd_longsearch)

@@ -49,7 +49,7 @@ const STEPS: Array<{ title: string; text: string }> = [
   },
   {
     title: "Search for single transits and long periods",
-    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips. Each event is compared with every ephemeris the periodic pipeline evaluated, checked for common-mode systematics, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This run found one unmatched single-transit candidate (OSO-050 in Sector 5) and no new long-period candidate.",
+    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This stage covers the 163 flagged stars (799 sectors); the other 193 survey stars were not scanned. This run found one unmatched single-transit candidate (OSO-050 in Sector 5) and no new long-period candidate.",
   },
   {
     title: "Check the pixels for planet candidates",
@@ -319,7 +319,7 @@ export default function MethodsPage() {
               {
                 label: "Single-transit candidates",
                 value: fmtNum(longSearch.counts.n_single_transit_candidates),
-                hint: `${longSearch.counts.n_events_common_mode} common-mode, ${longSearch.counts.n_events_trend_suspect} trend suspects, ${longSearch.counts.n_events_known_star_dip} on known stars`,
+                hint: `${longSearch.counts.n_events_common_mode} common-mode suspects, ${longSearch.counts.n_events_trend_suspect} trend suspects, ${longSearch.counts.n_events_known_star_dip} on known stars`,
               },
               {
                 label: "New long-period candidates",
@@ -351,8 +351,9 @@ export default function MethodsPage() {
                 <p className="mt-2">
                   Events are classified in a fixed priority order: already predicted by an existing ephemeris
                   (primary or secondary phase of the main signal, the refined extension ephemeris, every extension
-                  candidate and every BLS peak) → common-mode systematic → trend suspect → off-target blend → dip on
-                  a known object → eclipsing-binary-like dip → single-transit candidate.
+                  candidate and every BLS peak) → common-mode suspect → trend suspect → off-target blend → dip on
+                  a known object → eclipsing-binary-like dip → single-transit candidate. The 193 survey stars that were
+                  not flagged have no cached extra sectors and are not scanned by this stage.
                 </p>
                 <ul className="mt-3 space-y-2">
                   <li><strong className="text-mist-100">Existing ephemeris:</strong> tolerance is max(1.2 × duration, 0.5 × (longer of ephemeris and event duration) + 0.01, 0.06) days. {longSearch.counts.n_events_matched_existing_ephemeris} of {longSearch.counts.n_events_snr_ge_7} events (on {longSearch.validation?.existing_ephemeris.n_stars_matched ?? "many"} stars) are already predicted.</li>
@@ -379,8 +380,9 @@ export default function MethodsPage() {
                         Standard residual depth {fmtNum(cand.resid_depth_ppm ?? 0, 0)} ppm ({fmtNum(cand.resid_ratio ?? 0, 2)}×,{" "}
                         {fmtNum(cand.resid_snr ?? 0, 1)}σ); half ratio {fmtNum(cand.half_ratio, 2)}; ingress fraction{" "}
                         {fmtNum(cand.ingress_frac, 2)}; centroid offset {fmtNum(cand.centroid?.offset_px ?? 0, 3)} px ({" "}
-                        {fmtNum(cand.centroid?.significance ?? 0, 1)}σ); {cand.n_coincident} coincident star
-                        {cand.n_coincident === 1 ? "" : "s"}; implied radius {fmtNum(cand.implied_radius_rjup ?? 0, 2)} R♃ ({" "}
+                        {fmtNum(cand.centroid?.significance ?? 0, 1)}σ); {cand.n_coincident - 1} other flagged star
+                        {cand.n_coincident - 1 === 1 ? "" : "s"} in the window (`n_coincident` = {cand.n_coincident},
+                        including itself); implied radius {fmtNum(cand.implied_radius_rjup ?? 0, 2)} R♃ ({" "}
                         {fmtNum(cand.implied_radius_rearth ?? 0, 2)} R⊕) if the dip is on the target. Star label:{" "}
                         <code>{cand.star_label}</code>; flags: {cand.flags.length ? cand.flags.join(", ") : "none"}. The
                         mild V-shape is a warning, not a rejection at this depth. Follow-up is needed; this is not a
@@ -408,7 +410,7 @@ export default function MethodsPage() {
                 </p>
                 <p className="mt-3 text-sm leading-relaxed text-mist-400">
                   {longSearch.counts.n_long_period_candidates === 0
-                    ? "Result: no long-period candidate. Only seven stars have two or more clean unmatched events, and none of their pairs passes the duration and depth consistency cuts."
+                    ? "Result: no long-period candidate. Only seven stars have two or more clean unmatched events. Two pairs pass the duration and depth cuts (OSO-091 at 23.0 days and OSO-136 at 35.5 days), and both are refuted by covered epochs with no dip."
                     : `Result: ${longSearch.counts.n_long_period_candidates} long-period pairs; ${longSearch.counts.n_new_long_period_candidates} are not predicted by an existing ephemeris.`}{" "}
                   Events already matched to a known ephemeris are not paired, because any long period built from them
                   would be an alias of the known signal.
@@ -438,10 +440,10 @@ export default function MethodsPage() {
                           <tr key={row.depth_ppm} className="border-t hairline">
                             <td className="tnum py-2 pr-3 text-mist-100">{fmtNum(row.depth_ppm, 0)} ppm</td>
                             <td className="tnum px-3 py-2 text-mist-100">
-                              {row.n_recovered} / {row.n} ({Math.round((row.rate ?? 0) * 100)}%)
+                              {row.n_recovered} / {row.n} ({((row.rate ?? 0) * 100).toFixed(1)}%)
                             </td>
                             <td className="tnum py-2 pl-3 text-mist-300">
-                              {row.n_clean} / {row.n} ({Math.round((row.clean_rate ?? 0) * 100)}%)
+                              {row.n_clean} / {row.n} ({((row.clean_rate ?? 0) * 100).toFixed(1)}%)
                             </td>
                           </tr>
                         ))}

@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T18:11:46Z",
+ "generated_at": "2026-12-29T18:37:03Z",
  "survey_name": "OSO-TESS-S109-v1",
  "method": "Event-based single-transit search on every cached SPOC 2-minute sector: 1.8-day masked Savitzky-Golay detrending, box matched filter over 0.96-12 h, trapezoid fit and local linear-baseline depth, standard-flatten dip consistency, common-mode coincidence veto, single-event centroid test, comparison with all existing ephemerides (primary and secondary phase), and pairing of clean events not predicted by an existing ephemeris to test periods P >= 20 d with alias and missed-epoch checks.",
  "settings": {
@@ -50,7 +50,7 @@
    109
   ],
   "n_cadences": 12332546,
-  "search_runtime_s": 141.63401579856873
+  "search_runtime_s": 160.6534411907196
  },
  "counts": {
   "n_stars": 163,
@@ -34504,7 +34504,7 @@
      "clean_rate": 0.45
     }
    ],
-   "runtime_s": 46.64127993583679
+   "runtime_s": 77.43032956123352
   },
   "existing_ephemeris": {
    "n_events_snr_ge_7": 649,

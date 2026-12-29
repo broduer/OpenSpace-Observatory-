@@ -399,22 +399,24 @@ export default function HomePage() {
             <p className="mt-4 text-base leading-relaxed text-mist-300">
               A periodic search misses a star that dims only once or twice in the archive. We scanned all{" "}
               {fmtNum(longSearch.scope.n_sectors_searched)} cached 2-minute sectors of the {longSearch.scope.n_stars}{" "}
-              flagged stars with a long 1.8-day detrending window and a box matched filter, and kept events with local
-              depth SNR ≥ {fmtNum(Number(longSearch.settings.detection_snr), 1)}. Each event was compared with every
-              ephemeris the periodic pipeline evaluated and tested for common-mode systematics, trends in the standard
-              flattened residual, and an off-target centroid shift.
+              flagged stars (the other 193 survey stars were not scanned) with a long 1.8-day detrending window and a
+              box matched filter, and kept events with local depth SNR ≥{" "}
+              {fmtNum(Number(longSearch.settings.detection_snr), 1)}. Each event was compared with the main signal,
+              the refined extension ephemeris, every extension candidate and every BLS peak at primary and secondary
+              phase, and tested for common-mode coincidence, trends in the standard flattened residual, and an
+              off-target centroid shift.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-mist-400">
               {fmtNum(longSearch.counts.n_events_snr_ge_7)} events passed the SNR cut.{" "}
               {fmtNum(longSearch.counts.n_events_matched_existing_ephemeris)} are predicted by an existing ephemeris,{" "}
-              {longSearch.counts.n_events_common_mode} are common-mode systematics, {longSearch.counts.n_events_trend_suspect}{" "}
+              {longSearch.counts.n_events_common_mode} are common-mode suspects, {longSearch.counts.n_events_trend_suspect}{" "}
               are trend suspects, and {longSearch.counts.n_events_known_star_dip} fall on known objects.{" "}
               {longSearch.counts.n_single_transit_candidates === 0
                 ? "No unmatched single-transit candidate survived."
                 : `${longSearch.counts.n_single_transit_candidates} unmatched single-transit candidate survived: ${longSearch.single_transit_candidates.map((s) => s.id).join(", ")}.`}{" "}
               Pairing clean unmatched events for P ≥ {fmtNum(Number(longSearch.settings.long_period_min_days), 0)} days{" "}
               {longSearch.counts.n_long_period_candidates === 0
-                ? "found no pair that passes the duration, depth and missed-epoch checks."
+                ? "found no surviving period: two pairs pass the cuts (OSO-091 and OSO-136) and both are refuted by covered epochs with no dip."
                 : `found ${longSearch.counts.n_long_period_candidates} pairs (${longSearch.counts.n_new_long_period_candidates} not predicted by an existing ephemeris).`}{" "}
               <Link href="/methods#longsearch" className="link-underline">
                 Method, validation and limits
@@ -509,7 +511,7 @@ export default function HomePage() {
                       <div key={row.depth_ppm} className="rounded-xl border hairline bg-night-950/50 p-4">
                         <p className="tnum text-xs text-mist-400">{fmtNum(row.depth_ppm, 0)} ppm · 1.9–12 h</p>
                         <p className="tnum mt-1 font-display text-3xl text-mist-50">
-                          {row.rate != null ? `${Math.round(row.rate * 100)}%` : "—"}
+                          {row.rate != null ? `${(row.rate * 100).toFixed(1)}%` : "—"}
                         </p>
                         <p className="tnum mt-1 text-[11px] text-mist-500">
                           {row.n_recovered} of {row.n} recovered · {row.n_clean} clean

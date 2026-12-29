@@ -1693,12 +1693,14 @@ class TestLongSearch(unittest.TestCase):
         self.assertEqual(only[0]["n_covered_extra"], 0)
         self.assertEqual(only[0]["n_missed_extra"], 0)
         self.assertEqual(only[0]["classification"], "long_period_candidate")
+        self.assertNotIn("aliases_tested", only[0])
+        self.assertEqual(only[0]["n_alias_periods"], len(only[0]["alias_periods"]))
         # events already predicted by an existing ephemeris are never paired
         matched = dict(events[0], ephemeris_match={"kind": "primary", "source": "signal"})
         self.assertEqual(longsearch._search_long_periods(rec, [matched, events[2]], segs_flat), [])
         self.assertFalse(longsearch._pair_duration_ok(events[0], dict(events[2], t14=0.4)))
 
-    def test_cli_longsearch_exports_cache_and_force(self):
+    def test_cli_longsearch_exports_cache_force_and_limit_isolation(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             results_dir, web_dir, proc_dir = root / "results", root / "web", root / "proc"
@@ -1709,11 +1711,28 @@ class TestLongSearch(unittest.TestCase):
             self._write_sector(proc_dir, tic, 5, arrays)
             rec = self._record(oid="OSO-910", tic=tic, signal={})
             (results_dir / "vetted_raw.json").write_text(json.dumps([rec]))
+            stub_validation = {
+                "method": "stub", "n_sectors": 0, "sectors": [], "positions_fraction": [],
+                "durations_hours": [], "depths_ppm": [], "cells": [], "summary": [],
+                "runtime_s": 0.0,
+            }
             with mock.patch.object(config, "RESULTS_DIR", results_dir), \
                  mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
                  mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                # A limited debug run writes only its own file and leaves the
+                # canonical results and web copy untouched.
                 self.assertEqual(cli.main(["longsearch", "--limit", "1", "--skip-validation"]), 0)
                 path = results_dir / "longsearch.json"
+                limit_path = results_dir / "longsearch.limit1.json"
+                self.assertTrue(limit_path.exists())
+                self.assertFalse(path.exists())
+                self.assertFalse((web_dir / "longsearch.json").exists())
+                limited = json.loads(limit_path.read_text())
+                self.assertEqual(limited["scope"]["n_stars"], 1)
+                self.assertIsNone(limited["validation"])
+
+                # Full run writes both canonical copies.
+                self.assertEqual(cli.main(["longsearch", "--skip-validation"]), 0)
                 self.assertTrue(path.exists())
                 payload = json.loads(path.read_text())
                 self.assertEqual(json.loads((web_dir / "longsearch.json").read_text()), payload)
@@ -1726,10 +1745,77 @@ class TestLongSearch(unittest.TestCase):
                                     and s["classification"] == "single_transit_candidate" for s in singles))
                 self.assertTrue(any(s["planet_like"] for s in singles))
                 self.assertEqual(payload["counts"]["n_single_transit_candidates"], len(singles))
+
+                # Without --force a cached payload is reused when it satisfies the request.
                 with mock.patch.object(longsearch, "_search_star", side_effect=AssertionError("cache miss")):
                     self.assertEqual(cli.main(["longsearch", "--skip-validation"]), 0)
-                self.assertEqual(
-                    cli.main(["longsearch", "--limit", "1", "--force", "--skip-validation"]), 0)
+                # A cached payload without validation must NOT be reused when validation is requested.
+                with mock.patch.object(longsearch, "_search_star", side_effect=AssertionError("cache miss")):
+                    with self.assertRaises(AssertionError):
+                        longsearch.run_longsearch(validate=True)
+                with mock.patch.object(longsearch, "_injection_recovery", return_value=stub_validation):
+                    refreshed = longsearch.run_longsearch(validate=True)
+                self.assertIsNotNone(refreshed["validation"])
+                self.assertEqual(refreshed["validation"]["injection_recovery"]["method"], "stub")
+                self.assertEqual(json.loads(path.read_text())["validation"]["injection_recovery"]["method"], "stub")
+
+                # --force recomputes the search even without validation.
+                with mock.patch.object(longsearch, "_search_star", wraps=longsearch._search_star) as spy:
+                    self.assertEqual(
+                        cli.main(["longsearch", "--force", "--skip-validation"]), 0)
+                self.assertEqual(spy.call_count, 1)
+                self.assertIsNone(json.loads(path.read_text())["validation"])
+
+    def test_event_centroid_measures_shift(self):
+        rng = np.random.default_rng(7)
+        t = 100.0 + np.arange(0.0, 2.0, 2.0 / 1440.0)
+        tc, t14 = 101.0, 0.15
+        c1 = rng.normal(0.0, 0.001, len(t))
+        c2 = rng.normal(0.0, 0.001, len(t))
+        out = longsearch._event_centroid(t, c1, c2, tc, t14)
+        self.assertIsNotNone(out)
+        self.assertLess(out["offset_px"], 0.005)
+        in_tr = np.abs(t - tc) <= 0.5 * t14
+        x1, x2 = c1.copy(), c2.copy()
+        x1[in_tr] += 0.05
+        x2[in_tr] += 0.02
+        out = longsearch._event_centroid(t, x1, x2, tc, t14)
+        self.assertIsNotNone(out)
+        self.assertAlmostEqual(out["dx"], 0.05, delta=0.005)
+        self.assertAlmostEqual(out["dy"], 0.02, delta=0.005)
+        self.assertGreater(out["significance"], 20.0)
+        self.assertAlmostEqual(out["offset_px"], math.hypot(out["dx"], out["dy"]), places=9)
+        self.assertAlmostEqual(out["offset_arcsec"], out["offset_px"] * longsearch.TESS_PIXEL_ARCSEC, places=9)
+        self.assertIsNone(longsearch._event_centroid(t, None, c2, tc, t14))
+        self.assertIsNone(longsearch._event_centroid(t, c1, c2, float(t[-1]) + 5.0, t14))
+
+    def test_injection_recovery_on_patched_fixture(self):
+        with tempfile.TemporaryDirectory() as td:
+            proc_dir = pathlib.Path(td)
+            self._write_sector(proc_dir, 501, 5, self._sector_arrays(1010.0, start=1000.0, depth=0.0012, seed=21))
+            self._write_sector(proc_dir, 502, 6, self._sector_arrays(2010.0, start=2000.0, depth=0.0012, seed=22))
+            with mock.patch.object(longsearch, "PROC_DIR", proc_dir), \
+                 mock.patch.object(longsearch, "INJECTION_DURATIONS", (0.17,)), \
+                 mock.patch.object(longsearch, "INJECTION_DEPTHS", (2400e-6, 300e-6)), \
+                 mock.patch.object(longsearch, "INJECTION_POSITIONS", (0.5,)):
+                inj = longsearch._injection_recovery()
+        self.assertEqual(inj["n_sectors"], 2)
+        self.assertEqual(len(inj["cells"]), 2)
+        by_depth = {round(c["depth_ppm"]): c for c in inj["cells"]}
+        for cell in inj["cells"]:
+            self.assertEqual(cell["n"], 2)
+            self.assertGreaterEqual(cell["recovery_rate"], 0.0)
+            self.assertLessEqual(cell["recovery_rate"], 1.0)
+            self.assertLessEqual(cell["n_clean"], cell["n_recovered"])
+            self.assertLessEqual(cell["n_recovered"], cell["n_peak"])
+            self.assertEqual(cell["recovery_rate"], cell["n_recovered"] / cell["n"])
+        self.assertEqual(by_depth[2400]["n_recovered"], 2)
+        self.assertEqual(by_depth[2400]["n_clean"], 2)
+        self.assertAlmostEqual(by_depth[2400]["median_depth_fraction"], 1.0, delta=0.25)
+        self.assertLessEqual(by_depth[300]["n_recovered"], by_depth[2400]["n_recovered"])
+        self.assertEqual(len(inj["summary"]), 2)
+        self.assertEqual([row["depth_ppm"] for row in inj["summary"]], [2400.0, 300.0])
+        self.assertIn("three positions", inj["method"])
 
 
 class TestLongSearchWebData(unittest.TestCase):
@@ -1838,6 +1924,16 @@ class TestLongSearchWebData(unittest.TestCase):
                     self.assertEqual(c["n_missed_extra"], 0)
                 if c["classification"] == "long_period_candidate":
                     self.assertTrue(c["planet_like"])
+
+    def test_summary_caveat_matches_single_transit_search(self):
+        summary = json.loads((config.RESULTS_DIR / "summary.json").read_text())
+        web_summary = json.loads((config.WEB_DATA_DIR / "summary.json").read_text())
+        self.assertEqual(summary["caveats"], web_summary["caveats"])
+        caveats = " ".join(summary["caveats"])
+        self.assertNotIn("single-transit search were not used", caveats)
+        self.assertIn("dedicated single-transit search", caveats)
+        self.assertIn("193 unflagged survey stars were not scanned", caveats)
+        self.assertIn("32.5% at 1200 ppm", caveats)
 
     def test_validation_blocks_are_internally_consistent(self):
         p = self.payload
