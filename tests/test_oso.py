@@ -1067,8 +1067,28 @@ class TestPixelCheck(unittest.TestCase):
             self.assertTrue(sec["partial_coverage"])
             self.assertLess(sec["min_in_transit_coverage"], 0.7)
             self.assertGreater(sec["amplitude_ppm"], 2000.0)
+            tr = sec["transits"][0]
+            self.assertEqual(
+                tr["n_in_expected"],
+                tr["n_in_used"] + tr["n_in_missing"] + tr["n_in_manual_exclude"]
+                + tr["n_in_other_quality"] + tr["n_in_no_pointing"] + tr["n_in_invalid_flux"],
+            )
+            self.assertEqual(sec["in_transit_expected"], tr["n_in_expected"])
+            self.assertEqual(sec["in_transit_used"], tr["n_in_used"])
+            self.assertEqual(sec["in_transit_missing"], tr["n_in_missing"])
+            self.assertGreater(sec["in_transit_missing"], 0)
+            self.assertEqual(sec["in_transit_manual_exclude"], 0)
+            self.assertEqual(sec["quality_policy"], pixel.QUALITY_POLICY)
             comb = pixel.combine_sector_results([sec])
             self.assertTrue(any(f["code"] == "partial_transit_coverage" for f in comb["flags"]))
+            self.assertEqual(comb["quality_policy"], pixel.QUALITY_POLICY)
+            self.assertEqual(comb["in_transit"]["expected"], sec["in_transit_expected"])
+            self.assertEqual(comb["in_transit"]["used"], sec["in_transit_used"])
+            self.assertEqual(comb["in_transit"]["missing_data_gap"], sec["in_transit_missing"])
+            self.assertAlmostEqual(
+                comb["in_transit"]["coverage"],
+                comb["in_transit"]["used"] / comb["in_transit"]["expected"], places=9,
+            )
             self.assertEqual(comb["verdict"], "on_target")
             not_cov = pixel.measure_sector(
                 tpf, period=100.0, t0=50.0, duration=0.2, sector=2, n_controls=20,
@@ -1083,6 +1103,50 @@ class TestPixelCheck(unittest.TestCase):
             )
             self.assertEqual(no_data["status"], "no_data")
             self.assertIn("gaps", no_data["note"])
+
+    def test_manual_exclude_cadences_are_counted_not_used(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "manual.fits"
+            _write_synthetic_tpf(path, depth=0.003, t0=2.5, n_days=6.0)
+            base_clean = pixel.read_tpf(path)["n_clean"]
+            # Flag three in-transit cadences as manual exclude (quality bit 8,
+            # value 128) and drop their pointing corrections, as SPOC does for
+            # anomaly rows. They must be counted, never fitted.
+            with fits.open(path, mode="update") as hdul:
+                data = hdul[1].data
+                in_tr = np.where(np.abs(data["TIME"] - 2.5) <= 0.04)[0]
+                bad = in_tr[:3]
+                self.assertEqual(len(bad), 3)
+                data["QUALITY"][bad] = 128
+                data["POS_CORR1"][bad] = np.nan
+                data["POS_CORR2"][bad] = np.nan
+                hdul.flush()
+            tpf = pixel.read_tpf(path)
+            self.assertEqual(tpf["n_clean"], base_clean - 3)
+            sec = pixel.measure_sector(
+                tpf, period=100.0, t0=2.5, duration=0.2, sector=1,
+                n_controls=120, rng=np.random.default_rng(7),
+            )
+            self.assertEqual(sec["status"], "ok")
+            tr = sec["transits"][0]
+            self.assertEqual(tr["n_in_manual_exclude"], 3)
+            self.assertEqual(tr["n_in_no_pointing"], 0)
+            self.assertEqual(tr["n_in_other_quality"], 0)
+            self.assertEqual(tr["n_in_used"], tr["n_in_expected"] - 3 - tr["n_in_missing"])
+            self.assertEqual(
+                tr["n_in_expected"],
+                tr["n_in_used"] + tr["n_in_missing"] + tr["n_in_manual_exclude"]
+                + tr["n_in_other_quality"] + tr["n_in_no_pointing"] + tr["n_in_invalid_flux"],
+            )
+            self.assertEqual(sec["in_transit_manual_exclude"], 3)
+            self.assertEqual(sec["in_transit_used"], tr["n_in_used"])
+            self.assertEqual(sec["in_transit_expected"], tr["n_in_expected"])
+            self.assertEqual(sec["quality_policy"], pixel.QUALITY_POLICY)
+            self.assertAlmostEqual(sec["amplitude_ppm"], 3000.0, delta=200.0)
+            comb = pixel.combine_sector_results([sec])
+            self.assertEqual(comb["in_transit"]["manual_exclude"], 3)
+            self.assertEqual(comb["in_transit"]["no_pointing"], 0)
+            self.assertEqual(comb["in_transit"]["used"], tr["n_in_used"])
 
     def test_epoch_window_is_clipped_for_short_periods(self):
         t = np.arange(0.0, 2.0, 2.0 / 1440.0)
@@ -1107,6 +1171,89 @@ class TestPixelCheck(unittest.TestCase):
             self.assertGreater(sec["amplitude_snr"], 10.0)
             comb = pixel.combine_sector_results([sec])
             self.assertEqual(comb["verdict"], "on_target")
+
+    def test_check_candidate_uses_cached_tpf_without_network(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            _write_synthetic_tpf(raw / fname, depth=0.003, t0=2.5, n_days=6.0)
+            rec = {"id": "OSO-001", "tic": 42, "label": "planet_candidate", "status": "ok",
+                   "sectors_used": [1, 2],
+                   "signal": {"period_days": 100.0, "t0": 2.5, "duration_hours": 4.8}}
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                out = pixel.check_candidate(rec, n_controls=60)
+            self.assertEqual([s["status"] for s in out["sectors"]], ["ok", "error"])
+            s1, s2 = out["sectors"]
+            self.assertEqual(s1["tpf_source"], "cache")
+            self.assertEqual(s1["tpf_file"], fname)
+            self.assertEqual(s2["tpf_source"], "error")
+            self.assertIsNone(s2["tpf_file"])
+            self.assertEqual(out["sector_errors"][0]["sector"], 2)
+            self.assertIn("no SPOC 2-minute target pixel file", out["sector_errors"][0]["error"])
+            self.assertEqual(out["status"], "ok")
+            self.assertEqual(out["verdict"], "on_target")
+            self.assertAlmostEqual(out["amplitude_ppm"], 3000.0, delta=150.0)
+
+    def test_pixel_check_caches_tpfs_and_reruns_without_network(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results = root / "results"
+            web = root / "web_data"
+            raw = root / "pixel" / "raw"
+            src = root / "source"
+            for d in (results, web, src):
+                d.mkdir(parents=True)
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            _write_synthetic_tpf(src / fname, depth=0.003, t0=2.5, n_days=6.0)
+            blob = (src / fname).read_bytes()
+            key = ("tess/public/tid/s0001/0000/0000/0000/0042/" + fname)
+            listing = f"<ListBucketResult><Contents><Key>{key}</Key></Contents></ListBucketResult>".encode()
+            calls = []
+
+            def fake_get(url, **kwargs):
+                calls.append(url)
+                return listing if "list-type=2" in url else blob
+
+            candidates = {"survey_name": "test", "candidates": [
+                {"id": "OSO-001", "tic": 42, "label": "planet_candidate", "status": "ok",
+                 "confidence": "strong", "sectors_used": [1],
+                 "signal": {"period_days": 100.0, "t0": 2.5, "duration_hours": 4.8}},
+            ]}
+            (results / "candidates.json").write_text(json.dumps(candidates))
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(config, "RESULTS_DIR", results), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web), \
+                 mock.patch.object(pixel, "http_get", side_effect=fake_get):
+                first = pixel.run_pixel_checks(force=True, n_controls=60)
+            self.assertTrue((raw / fname).exists())
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(first["cache"]["tpf_dir"], str(raw))
+            self.assertEqual(first["cache"]["tpfs_from_cache"], 0)
+            self.assertEqual(first["cache"]["tpfs_downloaded"], 1)
+            self.assertEqual(first["cache"]["tpfs_unavailable"], 0)
+            self.assertEqual(first["cache"]["tpfs_cached_total"], 1)
+            sec1 = first["candidates"][0]["sectors"][0]
+            self.assertEqual(sec1["tpf_source"], "download")
+            self.assertEqual(sec1["tpf_file"], fname)
+
+            # Second run: no network at all. The cached file is reused and the
+            # numbers are identical.
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(config, "RESULTS_DIR", results), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web), \
+                 mock.patch.object(pixel, "http_get", side_effect=AssertionError("network used")):
+                second = pixel.run_pixel_checks(force=True, n_controls=60)
+            self.assertEqual(second["cache"]["tpfs_from_cache"], 1)
+            self.assertEqual(second["cache"]["tpfs_downloaded"], 0)
+            self.assertEqual(second["cache"]["tpfs_unavailable"], 0)
+            self.assertEqual(second["cache"]["tpfs_cached_total"], 1)
+            sec2 = second["candidates"][0]["sectors"][0]
+            self.assertEqual(sec2["tpf_source"], "cache")
+            self.assertEqual(sec2["tpf_file"], fname)
+            self.assertEqual(sec2["amplitude_ppm"], sec1["amplitude_ppm"])
+            self.assertEqual(second["candidates"][0]["verdict"], "on_target")
 
     def _mk_sector(self, sector, amp, err, dx=0.0, dy=0.0, dxerr=0.1, dyerr=0.1, n=1,
                    partial=False, partial_cov=0.5):
@@ -1203,6 +1350,14 @@ class TestPixelCheck(unittest.TestCase):
             self.assertEqual(cand["verdict"], "on_target")
             self.assertEqual(cand["sectors_used"], [1])
             self.assertAlmostEqual(cand["amplitude_ppm"], 3000.0, delta=150.0)
+            self.assertEqual(payload["quality_policy"], pixel.QUALITY_POLICY)
+            self.assertEqual(cand["sectors"][0]["tpf_source"], "cache")
+            self.assertEqual(cand["sectors"][0]["tpf_file"],
+                             "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits")
+            self.assertEqual(payload["cache"]["tpfs_from_cache"], 1)
+            self.assertEqual(payload["cache"]["tpfs_downloaded"], 0)
+            self.assertEqual(payload["cache"]["tpfs_unavailable"], 0)
+            self.assertEqual(payload["cache"]["tpfs_cached_total"], 1)
             self.assertEqual((web / "pixel_check.json").read_text(),
                              (results / "pixel_check.json").read_text())
             with mock.patch.object(pixel, "RAW_DIR", raw), \
@@ -1215,6 +1370,92 @@ class TestPixelCheck(unittest.TestCase):
                 self.assertIn("no matching planet candidates", str(ctx.exception))
             payload2 = json.loads((results / "pixel_check.json").read_text())
             self.assertEqual([c["id"] for c in payload2["candidates"]], ["OSO-001"])
+
+
+class TestPixelWebData(unittest.TestCase):
+    """Repo-level checks that the dashboard pixel-check payload is current and complete."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = json.loads((config.RESULTS_DIR / "pixel_check.json").read_text())
+        cls.web = json.loads((config.WEB_DATA_DIR / "pixel_check.json").read_text())
+        cls.candidates = json.loads((config.RESULTS_DIR / "candidates.json").read_text())
+
+    def test_web_pixel_payload_matches_results_and_candidates(self):
+        self.assertEqual(self.results, self.web)
+        planet_ids = sorted(
+            c["id"] for c in self.candidates["candidates"]
+            if c.get("label") == "planet_candidate" and c.get("status") == "ok"
+        )
+        self.assertEqual([c["id"] for c in self.web["candidates"]], planet_ids)
+        self.assertEqual(self.web["counts"]["checked"], len(planet_ids))
+        self.assertEqual(
+            sum(self.web["counts"][k] for k in ("on_target", "off_target", "inconclusive", "no_data")),
+            len(planet_ids),
+        )
+        self.assertEqual(self.web["quality_policy"], pixel.QUALITY_POLICY)
+        for entry in self.web["candidates"]:
+            with self.subTest(candidate=entry["id"]):
+                self.assertIn(entry["verdict"], {"on_target", "off_target", "inconclusive", "no_data"})
+                for key in ("amplitude_ppm", "amplitude_err_ppm", "amplitude_snr",
+                            "offset_px", "offset_err_px", "offset_arcsec", "offset_err_arcsec"):
+                    self.assertIsInstance(entry[key], float)
+                    self.assertTrue(math.isfinite(entry[key]))
+                self.assertGreater(entry["amplitude_err_ppm"], 0)
+                self.assertGreaterEqual(len(entry["sectors"]), 1)
+                self.assertEqual(entry["quality_policy"], pixel.QUALITY_POLICY)
+                it = entry["in_transit"]
+                self.assertEqual(
+                    it["used"] + it["missing_data_gap"] + it["manual_exclude"]
+                    + it["other_quality"] + it["no_pointing"] + it["invalid_flux"],
+                    it["expected"],
+                )
+                self.assertAlmostEqual(it["coverage"], it["used"] / it["expected"], places=9)
+                for sec in entry["sectors"]:
+                    if sec["status"] != "ok":
+                        continue
+                    self.assertIn(sec["tpf_source"], ("cache", "download"))
+                    self.assertTrue(sec["tpf_file"].endswith("-s_tp.fits"))
+                    self.assertEqual(
+                        sec["in_transit_used"] + sec["in_transit_missing"]
+                        + sec["in_transit_manual_exclude"] + sec["in_transit_other_quality"]
+                        + sec["in_transit_no_pointing"] + sec["in_transit_invalid_flux"],
+                        sec["in_transit_expected"],
+                    )
+
+    def test_oso001_gap_accounting(self):
+        entry = next(c for c in self.web["candidates"] if c["id"] == "OSO-001")
+        it = entry["in_transit"]
+        self.assertEqual(
+            (it["expected"], it["used"], it["missing_data_gap"], it["manual_exclude"]),
+            (396, 273, 76, 47),
+        )
+        self.assertEqual((it["other_quality"], it["no_pointing"], it["invalid_flux"]), (0, 0, 0))
+        self.assertAlmostEqual(it["coverage"], 273 / 396, places=9)
+        by_sec = {s["sector"]: s for s in entry["sectors"]}
+        self.assertEqual(
+            (by_sec[5]["in_transit_expected"], by_sec[5]["in_transit_used"],
+             by_sec[5]["in_transit_missing"], by_sec[5]["in_transit_manual_exclude"]),
+            (132, 132, 0, 0),
+        )
+        self.assertEqual(
+            (by_sec[108]["in_transit_expected"], by_sec[108]["in_transit_used"],
+             by_sec[108]["in_transit_missing"], by_sec[108]["in_transit_manual_exclude"]),
+            (132, 68, 55, 9),
+        )
+        self.assertEqual(
+            (by_sec[109]["in_transit_expected"], by_sec[109]["in_transit_used"],
+             by_sec[109]["in_transit_missing"], by_sec[109]["in_transit_manual_exclude"]),
+            (132, 73, 21, 38),
+        )
+
+    def test_cache_block_reports_cached_tpfs(self):
+        cache = self.web["cache"]
+        self.assertEqual(cache["tpf_dir"], "data/cache/pixel/raw")
+        self.assertEqual(cache["tpfs_downloaded"], 0)
+        self.assertEqual(cache["tpfs_from_cache"], cache["tpfs_cached_total"])
+        self.assertEqual(cache["tpfs_unavailable"], 0)
+        self.assertGreaterEqual(cache["tpfs_cached_total"], 28)
 
 
 if __name__ == "__main__":

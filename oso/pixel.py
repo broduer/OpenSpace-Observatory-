@@ -62,6 +62,13 @@ FIT_MARGIN = 1
 DEFAULT_PIXEL_SCALE = 21.0
 CLIP_MAD = 4.0
 
+# TESS SPOC quality bit 8 (value 128): "Manual Exclude. The cadence was excluded
+# because of an anomaly." These cadences stay out of the fit: they have no
+# POS_CORR pointing solution, and an attempted recovery biased the amplitude and
+# inflated the errors (see docs/METHODS.md). They are counted in the audit.
+QUALITY_MANUAL_EXCLUDE = 128
+QUALITY_POLICY = "strict: QUALITY == 0 only"
+
 # Decision thresholds.
 DETECTION_SNR_MIN = 3.0
 OFF_TARGET_SNR_MIN = 3.0
@@ -194,9 +201,10 @@ def read_tpf(path: Path) -> dict[str, Any]:
     if not aperture.any():
         aperture[ny // 2, nx // 2] = True
 
-    good = (quality == 0) & np.isfinite(time) & np.isfinite(pos1) & np.isfinite(pos2)
-    good &= np.isfinite(flux).all(axis=(1, 2))
-    good &= np.sum(flux[:, aperture], axis=1) > 0
+    finite_time = np.isfinite(time)
+    flux_ok = np.isfinite(flux).all(axis=(1, 2))
+    flux_ok &= np.nansum(flux[:, aperture], axis=1) > 0
+    good = finite_time & flux_ok & (quality == 0) & np.isfinite(pos1) & np.isfinite(pos2)
     if int(good.sum()) < 2 * MIN_OUT + MIN_IN:
         raise ValueError(f"TPF has too few clean cadences ({int(good.sum())})")
     order = np.argsort(time[good], kind="mergesort")
@@ -210,6 +218,11 @@ def read_tpf(path: Path) -> dict[str, Any]:
         "aperture": aperture,
         "pixel_scale_arcsec": float(pixel_scale),
         "n_clean": int(keep.sum()),
+        # Raw finite-time rows for the coverage audit: used cadences, manual
+        # exclude, other quality flags, missing pointing, and true gaps.
+        "raw_time": time[finite_time],
+        "raw_quality": quality[finite_time],
+        "raw_flux_ok": flux_ok[finite_time],
     }
 
 
@@ -393,6 +406,10 @@ def measure_sector(
         cadence = 120.0 / 86400.0
     expected_in = (2.0 * IN_FRAC * duration) / cadence
     pixel_scale = float(tpf.get("pixel_scale_arcsec", DEFAULT_PIXEL_SCALE))
+    raw_time = np.asarray(tpf.get("raw_time", []), dtype=float)
+    raw_quality = np.asarray(tpf.get("raw_quality", []), dtype=int)
+    raw_flux_ok = np.asarray(tpf.get("raw_flux_ok", []), dtype=bool)
+    has_raw = len(raw_time) > 0 and len(raw_time) == len(raw_quality) == len(raw_flux_ok)
 
     k_min = int(math.floor((t[0] - t0) / period)) - 1
     k_max = int(math.ceil((t[-1] - t0) / period)) + 1
@@ -415,14 +432,39 @@ def measure_sector(
         )
         if m is None:
             continue
-        coverage = float(m["n_in"] / expected_in) if expected_in > 0 else None
         dx = -m["B"] / m["A"] if abs(m["A"]) > 1e-12 else None
         dy = -m["C"] / m["A"] if abs(m["A"]) > 1e-12 else None
         cf = np.asarray(m["cov_formal"], dtype=float)
         formal_sigma = math.sqrt(float(cf[0, 0])) * 1e6 if np.all(np.isfinite(cf)) and cf[0, 0] > 0 else None
+        n_slots = int(round(expected_in))
+        n_manual = n_other_q = n_invalid_flux = n_no_pointing = n_missing = 0
+        if has_raw:
+            raw_in = np.abs(raw_time - tc) <= IN_FRAC * duration
+            n_raw_rows = int(np.count_nonzero(raw_in))
+            # Inclusive window edges can hold one more cadence than the nominal
+            # slot count; take the larger so the audit parts sum to expected.
+            n_slots = max(n_slots, n_raw_rows)
+            raw_valid = raw_in & raw_flux_ok
+            is_manual = (raw_quality & QUALITY_MANUAL_EXCLUDE) != 0
+            n_manual = int(np.count_nonzero(raw_valid & is_manual))
+            n_other_q = int(np.count_nonzero(raw_valid & (raw_quality != 0) & ~is_manual))
+            n_invalid_flux = int(np.count_nonzero(raw_in & ~raw_flux_ok))
+            n_q0_valid = int(np.count_nonzero(raw_valid & (raw_quality == 0)))
+            n_no_pointing = max(0, n_q0_valid - int(m["n_in"]))
+            n_missing = max(0, n_slots - n_raw_rows)
+        # Coverage uses the same integer slot count as the audit, so the flag and
+        # the reported in_transit totals always agree.
+        coverage = float(min(1.0, m["n_in"] / n_slots)) if n_slots > 0 else None
         transits.append({
             "epoch": int(k), "tc": float(tc),
             "n_in": int(m["n_in"]), "n_out": int(m["n_out"]),
+            "n_in_expected": n_slots,
+            "n_in_used": int(m["n_in"]),
+            "n_in_missing": n_missing,
+            "n_in_manual_exclude": n_manual,
+            "n_in_other_quality": n_other_q,
+            "n_in_no_pointing": n_no_pointing,
+            "n_in_invalid_flux": n_invalid_flux,
             "in_transit_coverage": coverage,
             "amplitude_ppm": float(m["A"] * 1e6),
             "aperture_depth_ppm": float(m["aperture_depth"] * 1e6),
@@ -526,10 +568,25 @@ def measure_sector(
     coverages = [x["in_transit_coverage"] for x in transits if x["in_transit_coverage"] is not None]
     n_partial = int(sum(1 for c in coverages if c < PARTIAL_COVERAGE_FRAC))
     partial_fraction = float(n_partial / len(coverages)) if coverages else None
+
+    def _total(key: str) -> int:
+        return int(sum(int(x.get(key) or 0) for x in transits))
+
+    total_expected = _total("n_in_expected")
+    total_used = _total("n_in_used")
     return {
         "sector": sector,
         "status": "ok",
         "calibration": calibration,
+        "quality_policy": QUALITY_POLICY,
+        "in_transit_expected": total_expected,
+        "in_transit_used": total_used,
+        "in_transit_coverage": float(total_used / total_expected) if total_expected > 0 else None,
+        "in_transit_missing": _total("n_in_missing"),
+        "in_transit_manual_exclude": _total("n_in_manual_exclude"),
+        "in_transit_other_quality": _total("n_in_other_quality"),
+        "in_transit_no_pointing": _total("n_in_no_pointing"),
+        "in_transit_invalid_flux": _total("n_in_invalid_flux"),
         "n_transits": len(transits),
         "n_predicted_transits": len(epochs),
         "n_controls": n_used_controls,
@@ -676,7 +733,7 @@ def combine_sector_results(sectors: Iterable[dict[str, Any]]) -> dict[str, Any]:
             continue
         worst = min(transits, key=lambda tr: tr.get("in_transit_coverage") if tr.get("in_transit_coverage") is not None else 1.0)
         cov = worst.get("in_transit_coverage")
-        cov_txt = f"{cov * 100:.0f}% of expected" if cov is not None else "incomplete"
+        cov_txt = f"{cov * 100:.1f}% of expected" if cov is not None else "incomplete"
         if len(transits) > 1:
             n_partial = int(s.get("n_partial_transits") or 0)
             detail = (f"sector {s.get('sector')}: {n_partial} of {len(transits)} transits have "
@@ -692,10 +749,15 @@ def combine_sector_results(sectors: Iterable[dict[str, Any]]) -> dict[str, Any]:
         })
     chi2_reds = [c for c in (dx.get("chi2_red"), dy.get("chi2_red")) if c is not None]
     if chi2_reds and max(chi2_reds) > SHIFT_CHI2_WARN:
+        dx_chi, dy_chi = dx.get("chi2_red"), dy.get("chi2_red")
+        chi_txt = (
+            (f"dx={dx_chi:.2f}" if isinstance(dx_chi, (int, float)) else "dx=n/a") + ", "
+            + (f"dy={dy_chi:.2f}" if isinstance(dy_chi, (int, float)) else "dy=n/a")
+        )
         flags.append({
             "code": "sector_shift_inconsistent", "severity": "warning",
             "detail": (f"per-sector centroid shifts disagree beyond their errors "
-                       f"(reduced chi2 dx={dx.get('chi2_red')}, dy={dy.get('chi2_red')}); "
+                       f"(reduced chi2 {chi_txt}); "
                        "the combined centroid error was inflated by sqrt(reduced chi2)"),
         })
     if amp_snr is not None and amp_snr < DETECTION_SNR_MIN:
@@ -729,6 +791,22 @@ def combine_sector_results(sectors: Iterable[dict[str, Any]]) -> dict[str, Any]:
     else:
         verdict = "on_target"
 
+    def _sector_total(key: str) -> int:
+        return int(sum(int(s.get(key) or 0) for s in ok))
+
+    in_expected = _sector_total("in_transit_expected")
+    in_used = _sector_total("in_transit_used")
+    in_transit = {
+        "expected": in_expected,
+        "used": in_used,
+        "coverage": float(in_used / in_expected) if in_expected > 0 else None,
+        "missing_data_gap": _sector_total("in_transit_missing"),
+        "manual_exclude": _sector_total("in_transit_manual_exclude"),
+        "other_quality": _sector_total("in_transit_other_quality"),
+        "no_pointing": _sector_total("in_transit_no_pointing"),
+        "invalid_flux": _sector_total("in_transit_invalid_flux"),
+    }
+
     return {
         "verdict": verdict,
         "amplitude_ppm": amp["value"],
@@ -749,6 +827,8 @@ def combine_sector_results(sectors: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "n_sectors_error": int(sum(1 for s in sectors if s.get("status") == "error")),
         "excluded_sectors": [d.get("sector") for d in dropped],
         "n_transits": int(sum(int(s.get("n_transits") or 0) for s in ok)),
+        "quality_policy": QUALITY_POLICY,
+        "in_transit": in_transit,
         "flags": flags,
         "thresholds": {
             "detection_snr_min": DETECTION_SNR_MIN,
@@ -787,17 +867,27 @@ def check_candidate(rec: dict[str, Any], n_controls: int = N_CONTROLS) -> dict[s
         return out
     duration = dur_h / 24.0
     for sec in sectors_used:
+        tpf_source = "cache" if _local_tpf(tic, sec) is not None else "download"
+        tpf_path: Path | None = None
+        tpf_read = False
         try:
-            path = fetch_tpf(tic, sec)
-            tpf = read_tpf(path)
+            tpf_path = fetch_tpf(tic, sec)
+            tpf = read_tpf(tpf_path)
+            tpf_read = True
             rng = np.random.default_rng(20261229 + 97 * tic + 13 * sec)
             sec_res = measure_sector(
                 tpf, period, t0, duration, sector=sec, n_controls=n_controls, rng=rng,
             )
+            sec_res["tpf_file"] = tpf_path.name
+            sec_res["tpf_source"] = tpf_source
         except Exception as exc:
+            # A missing, unreadable or failed TPF counts as unavailable, not as a
+            # cache hit, even if a corrupt local file existed.
             sec_res = {
                 "sector": sec, "status": "error", "error": str(exc),
                 "n_transits": 0, "transits": [],
+                "tpf_file": tpf_path.name if tpf_path is not None else None,
+                "tpf_source": tpf_source if tpf_read else "error",
             }
         out["sectors"].append(sec_res)
     out.update(combine_sector_results(out["sectors"]))
@@ -817,6 +907,20 @@ def check_candidate(rec: dict[str, Any], n_controls: int = N_CONTROLS) -> dict[s
 # ---------------------------------------------------------------------------
 # Batch run and export
 # ---------------------------------------------------------------------------
+
+def _cache_dir_label() -> str:
+    """Cache directory path for display (relative to the project when possible)."""
+    try:
+        return RAW_DIR.resolve().relative_to(config.ROOT.resolve()).as_posix()
+    except Exception:
+        return str(RAW_DIR)
+
+
+def _count_cached_tpfs() -> int:
+    if not RAW_DIR.exists():
+        return 0
+    return int(sum(1 for path in RAW_DIR.glob("*-s_tp.fits") if _TPF_RE.match(path.name)))
+
 
 def _read_candidates() -> dict[str, Any]:
     path = config.RESULTS_DIR / "candidates.json"
@@ -877,11 +981,23 @@ def run_pixel_checks(
         )
     cands = sorted(merged.values(), key=lambda c: str(c.get("id") or ""))
     counts = Counter(c.get("verdict") or "no_data" for c in cands)
+    sectors_all = [
+        s for c in cands for s in (c.get("sectors") or []) if isinstance(s, dict)
+    ]
+    cache_info = {
+        "tpf_dir": _cache_dir_label(),
+        "tpfs_from_cache": int(sum(1 for s in sectors_all if s.get("tpf_source") == "cache")),
+        "tpfs_downloaded": int(sum(1 for s in sectors_all if s.get("tpf_source") == "download")),
+        "tpfs_unavailable": int(sum(1 for s in sectors_all if s.get("tpf_source") not in ("cache", "download"))),
+        "tpfs_cached_total": _count_cached_tpfs(),
+    }
     out_payload = {
         "generated_at": utc_now_iso(),
         "survey_name": payload.get("survey_name"),
         "method": METHOD,
         "nominal_pixel_scale_arcsec": DEFAULT_PIXEL_SCALE,
+        "quality_policy": QUALITY_POLICY,
+        "cache": cache_info,
         "thresholds": {
             "detection_snr_min": DETECTION_SNR_MIN,
             "off_target_snr_min": OFF_TARGET_SNR_MIN,

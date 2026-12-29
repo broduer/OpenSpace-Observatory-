@@ -66,7 +66,12 @@ def cmd_pixel(args: argparse.Namespace) -> None:
         payload = pixel.run_pixel_checks(ids=args.id, limit=args.limit, force=args.force)
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
-    log.info("Pixel check finished in %.0f s: %s", time.time() - t0, payload["counts"])
+    cache = payload.get("cache") or {}
+    log.info(
+        "Pixel check finished in %.0f s: %s; TPF cache %s (%d from cache, %d downloaded, %d on disk)",
+        time.time() - t0, payload["counts"], cache.get("tpf_dir"),
+        cache.get("tpfs_from_cache", 0), cache.get("tpfs_downloaded", 0), cache.get("tpfs_cached_total", 0),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
