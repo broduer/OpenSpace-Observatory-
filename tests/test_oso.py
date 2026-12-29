@@ -8,12 +8,13 @@ import math
 import pathlib
 import tempfile
 import unittest
+from collections import Counter
 from unittest import mock
 
 import numpy as np
 from astropy.io import fits
 
-from oso import classify, cli, config, extension, followup, longsearch, pixel, report, tess, transit
+from oso import aliassearch, classify, cli, config, extension, followup, longsearch, pixel, report, tess, transit
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -1818,6 +1819,403 @@ class TestLongSearch(unittest.TestCase):
         self.assertIn("three positions", inj["method"])
 
 
+class TestAliasSearch(unittest.TestCase):
+    """Unit tests for the global period-alias and harmonic search."""
+
+    def _write_sector(self, proc_dir, tic, sector, t, flux, resid=None):
+        path = pathlib.Path(proc_dir) / f"tic_{tic}_s{sector}.npz"
+        if resid is None:
+            resid = flux - 1.0
+        np.savez_compressed(
+            path, time=t, flux=flux, flux_err=np.full_like(t, 1e-4), cent1=np.zeros_like(t),
+            cent2=np.zeros_like(t), flat=flux, trend=flux, resid=resid, meta="{}",
+            n_clean=len(t), n_raw=len(t), raw_scatter=2e-4, flat_scatter=2e-4,
+            baseline_days=float(t[-1] - t[0]),
+        )
+        return path
+
+    def _transit_sector(self, start, period=10.0, t0=1502.0, depth=0.0015, duration=0.15,
+                        sigma=250e-6, n_days=27.0, seed=1):
+        rng = np.random.default_rng(seed)
+        t = start + np.arange(0.0, n_days, 2.0 / 1440.0)
+        phase = ((t - t0 + 0.5 * period) % period) - 0.5 * period
+        dip = transit._trapezoid(phase, 0.0, depth, duration, 0.75, 0.0, 0.0)
+        noise = rng.normal(0.0, sigma, len(t))
+        return t, 1.0 + dip + noise, dip + noise
+
+    def _inconsistent_record(self, tic, p0=5.0, t0=1502.0, oid="OSO-901"):
+        return {
+            "id": oid, "tic": tic, "label": "inconsistent_signal", "confidence": "low",
+            "status": "ok", "stellar": {"radius_rsun": 1.0, "teff_k": 5800.0},
+            "signal": {
+                "period_days": p0, "t0": t0, "duration_hours": 3.6, "depth_ppm": 1500.0,
+                "depth_err_ppm": 100.0, "snr": 15.0, "n_transits": 18, "depth_chi2_red": 50.0,
+            },
+            "flags": [
+                {"code": "inconsistent_transit_depths", "severity": "hard", "detail": "stub"},
+                {"code": "sector_inconsistent", "severity": "hard", "detail": "stub"},
+                {"code": "odd_even_mismatch", "severity": "warning", "detail": "stub"},
+            ],
+            "ls": None, "bls": {"peaks": []}, "extension": {},
+        }
+
+    def _binned_dips(self, period, t0, duration, depth, extras=(), sigma=200e-6, seed=5):
+        starts = ((1000.0, 27.0), (1050.0, 27.0), (1100.0, 27.0))
+        rng = np.random.default_rng(seed)
+        times = [start + np.arange(0.0, n_days, aliassearch.BIN_WIDTH_DAYS) for start, n_days in starts]
+        t = np.concatenate(times)
+        sec = np.concatenate([np.full(len(x), 100 + i, dtype=int) for i, x in enumerate(times)])
+        y = rng.normal(0.0, sigma, len(t))
+        k_min = int(math.floor((t[0] - t0) / period)) - 1
+        k_max = int(math.ceil((t[-1] - t0) / period)) + 1
+        for phase, extra_depth in ((0.0, depth),) + tuple(extras):
+            for k in range(k_min, k_max + 1):
+                tc = t0 + (k + phase) * period
+                mask = np.abs(t - tc) < 1.2 * duration
+                if np.any(mask):
+                    y[mask] += transit._trapezoid(t[mask] - tc, 0.0, extra_depth, duration, 0.75, 0.0, 0.0)
+        return t, y, sec
+
+    def _summary(self, **overrides):
+        sm = {
+            "n_transits": 6, "n_detections": 5, "mean_depth": 0.0012, "mean_depth_err": 5e-5,
+            "depth_snr": 24.0, "depth_chi2_red": 1.2, "depth_rms_fraction": 0.08,
+            "odd_even_sigma": 1.0, "odd_even_fraction": 0.05,
+            "per_sector": {"5": {"depth": 0.0012, "depth_err": 6e-5},
+                           "6": {"depth": 0.00118, "depth_err": 6e-5}},
+        }
+        sm.update(overrides)
+        return sm
+
+    def test_alias_family_ratios_window_aliases_and_filters(self):
+        fam = aliassearch.alias_family(0.1, [{"period_days": 4.0, "source": "signal"}], 100.0)
+        by_period = {round(item["period_days"], 6): item for item in fam}
+        self.assertEqual(len(by_period), len(fam), "family must not contain duplicates")
+        self.assertEqual(by_period[4.0]["relation"], "base")
+        self.assertEqual(by_period[8.0]["relation"], "harmonic_2x")
+        self.assertEqual(by_period[12.0]["relation"], "harmonic_3x")
+        self.assertEqual(by_period[16.0]["relation"], "harmonic_4x")
+        self.assertEqual(by_period[2.0]["relation"], "subharmonic_2")
+        self.assertEqual(by_period[6.0]["relation"], "ratio_3_2")
+        self.assertEqual(by_period[round(4.0 / 3.0, 6)]["relation"], "subharmonic_3")
+        self.assertEqual(by_period[1.0]["relation"], "subharmonic_4")
+        self.assertEqual(by_period[round(8.0 / 3.0, 6)]["relation"], "ratio_2_3")
+        alias_1d = by_period[round(1.0 / (0.25 + 2.0), 6)]
+        self.assertEqual(alias_1d["relation"], "window_alias_1d_x2_plus")
+        self.assertAlmostEqual(alias_1d["period_days"], 1.0 / 2.25, places=9)
+        alias_year = by_period[round(1.0 / (0.25 + 2.0 / 365.25), 6)]
+        self.assertEqual(alias_year["relation"], "window_alias_365.25d_x2_plus")
+        self.assertEqual(alias_year["source"], "signal")
+        alias_13d = by_period[round(1.0 / abs(0.25 - 1.0 / 13.7), 6)]
+        self.assertEqual(alias_13d["relation"], "window_alias_13.7d_x1_minus")
+        for item in fam:
+            self.assertGreaterEqual(item["period_days"], 0.2)
+            self.assertLessEqual(item["period_days"], 100.0 / 2.05)
+        ordered = sorted(item["period_days"] for item in fam)
+        for a, b in zip(ordered, ordered[1:]):
+            self.assertGreaterEqual((b - a) / a, aliassearch.FAMILY_DEDUP_FRACTION - 1e-12)
+        # Period floor: a 0.25-day base is below max(0.2, 1.3 * 0.2) = 0.26 days.
+        short = aliassearch.alias_family(0.2, [{"period_days": 0.25, "source": "x"}], 100.0)
+        self.assertGreaterEqual(min(item["period_days"] for item in short), 0.26 - 1e-12)
+        self.assertLessEqual(max(item["period_days"] for item in short), 100.0 / 2.05)
+        # Period ceiling: baseline / 2.05 keeps short periods and drops long ones.
+        small = aliassearch.alias_family(0.1, [{"period_days": 4.0, "source": "signal"}], 10.0)
+        periods = [item["period_days"] for item in small]
+        self.assertIn(4.0, periods)
+        self.assertIn(2.0, periods)
+        self.assertNotIn(8.0, periods)
+        self.assertLessEqual(max(periods), 10.0 / 2.05 + 1e-12)
+        self.assertEqual(aliassearch.alias_family(0.1, [{"period_days": -1.0}, {"period_days": 0.0},
+                                                         {"period_days": float("nan")}, {"source": "x"}], 100.0), [])
+
+    def test_bases_for_deduplicates_ls_and_limits_bls_peaks(self):
+        rec = {
+            "signal": {"period_days": 4.0}, "ls": {"period": 4.001},
+            "bls": {"peaks": [{"period": p} for p in (8.0, 12.0, 16.0, 20.0, 24.0, 28.0)]},
+        }
+        bases = aliassearch._bases_for(rec, {"period_days": 4.0})
+        self.assertEqual([b["source"] for b in bases],
+                         ["signal", "bls_peak_1", "bls_peak_2", "bls_peak_3", "bls_peak_4", "bls_peak_5"])
+        self.assertEqual([b["period_days"] for b in bases], [4.0, 8.0, 12.0, 16.0, 20.0, 24.0])
+        self.assertEqual(len(aliassearch._bases_for({}, {})), 0)
+
+    def test_relation_to_signal_names(self):
+        self.assertEqual(aliassearch._relation_to_signal(1.0), "same_period")
+        self.assertEqual(aliassearch._relation_to_signal(0.998), "same_period")
+        self.assertEqual(aliassearch._relation_to_signal(0.5), "half_period_alias")
+        self.assertEqual(aliassearch._relation_to_signal(2.0), "harmonic_2x")
+        self.assertEqual(aliassearch._relation_to_signal(2.995), "harmonic_3x")
+        self.assertEqual(aliassearch._relation_to_signal(3.233), "unrelated")
+        self.assertEqual(aliassearch._relation_to_signal(4.537), "unrelated")
+        self.assertEqual(aliassearch._relation_to_signal(2.834), "unrelated")
+        self.assertEqual(aliassearch._relation_to_signal(0.25), "unrelated")
+        self.assertEqual(aliassearch._relation_to_signal(None), "unknown")
+        self.assertEqual(aliassearch._relation_to_signal(float("nan")), "unknown")
+
+    def test_variability_assessment_accepts_coherent_sinusoid_and_rejects_noise(self):
+        period = 2.5
+        rng = np.random.default_rng(21)
+        parts_t, parts_f, parts_s = [], [], []
+        for sec, start in ((5, 1000.0), (6, 1400.0), (7, 1800.0)):
+            t = start + np.arange(0.0, 27.0, 2.0 / 1440.0)
+            flux = (1.0 + 0.004 * np.sin(2 * np.pi * t / period + 0.4)
+                    + 0.0008 * np.cos(4 * np.pi * t / period) + rng.normal(0.0, 300e-6, len(t)))
+            parts_t.append(t)
+            parts_f.append(flux)
+            parts_s.append(np.full(len(t), sec, dtype=int))
+        t = np.concatenate(parts_t)
+        flux = np.concatenate(parts_f)
+        sec = np.concatenate(parts_s)
+        var = aliassearch._variability_assessment(
+            {"id": "OSO-X", "signal": {"period_days": 5.0}}, t, flux, sec, float(t[-1] - t[0]))
+        self.assertTrue(var["passed"], var["fail_reasons"])
+        self.assertAlmostEqual(var["period_days"], period, delta=0.01)
+        self.assertAlmostEqual(var["ls_peak_period_days"], period, delta=0.03)
+        self.assertGreater(var["power_at_period"], 0.5)
+        self.assertAlmostEqual(var["amplitude_ppm"], 4000.0, delta=700.0)
+        self.assertAlmostEqual(var["global_amplitude_ppm"], 4000.0, delta=600.0)
+        self.assertGreater(var["variation_explained"], 0.90)
+        self.assertLess(var["phase_scatter_deg"], 12.0)
+        self.assertEqual((var["n_sectors"], var["n_sectors_with_amplitude"]), (3, 3))
+        self.assertEqual(var["needed_sectors_with_amplitude"], 2)
+        self.assertEqual(var["relation_to_signal"], "harmonic_2x")
+        self.assertAlmostEqual(var["p0_ratio"], 2.0, delta=0.02)
+        self.assertEqual(var["fail_reasons"], [])
+        self.assertTrue(all(var["checks"].values()))
+        self.assertEqual(len(var["ls_peaks"]), 3)
+        self.assertEqual(len(var["sector_amplitudes_ppm"]), 3)
+
+        rng = np.random.default_rng(22)
+        parts_f = []
+        for start in (1000.0, 1400.0, 1800.0):
+            t_sec = start + np.arange(0.0, 27.0, 2.0 / 1440.0)
+            parts_f.append(1.0 + rng.normal(0.0, 1000e-6, len(t_sec)))
+        noise = aliassearch._variability_assessment(
+            {"id": "OSO-Y", "signal": {"period_days": 5.0}}, t, np.concatenate(parts_f), sec,
+            float(t[-1] - t[0]))
+        self.assertFalse(noise["passed"])
+        self.assertTrue({"ls_power", "amplitude", "variation_explained"}.issubset(set(noise["fail_reasons"])))
+        self.assertEqual(noise["fail_reasons"], [k for k, ok in noise["checks"].items() if not ok])
+        self.assertEqual(noise["n_sectors"], 3)
+
+    def test_harmonic_metrics_two_sector_phase_coherence(self):
+        rng = np.random.default_rng(23)
+        period = 1.7
+        n = 5000
+        t = np.concatenate([np.linspace(1000.0, 1020.0, n), np.linspace(1100.0, 1120.0, n)])
+        sec = np.concatenate([np.full(n, 5, dtype=int), np.full(n, 6, dtype=int)])
+        w = 2 * np.pi / period
+        y1 = 0.002 * np.cos(w * t[:n]) + 0.0005 * np.cos(2 * w * t[:n]) + rng.normal(0.0, 200e-6, n)
+        y2 = 0.001 * np.cos(w * t[n:]) + rng.normal(0.0, 200e-6, n)
+        m = aliassearch._harmonic_metrics(t, 1.0 + np.concatenate([y1, y2]), sec, period)
+        self.assertEqual(m["n_sectors"], 2)
+        self.assertEqual(m["n_sectors_with_amplitude"], 2)
+        self.assertAlmostEqual(m["sector_amplitudes_ppm"][0], 2000.0, delta=180.0)
+        self.assertAlmostEqual(m["sector_amplitudes_ppm"][1], 1000.0, delta=150.0)
+        self.assertAlmostEqual(m["amplitude_ppm"], 1500.0, delta=200.0)
+        self.assertAlmostEqual(m["global_amplitude_ppm"], 1500.0, delta=250.0)
+        self.assertGreater(m["variation_explained"], 0.90)
+        self.assertLess(m["phase_scatter_deg"], 5.0)
+        self.assertGreater(m["raw_sigma_ppm"], 1000.0)
+        self.assertGreater(m["median_sector_rms_before_ppm"], m["median_sector_rms_after_ppm"])
+        # Opposite phase in the second sector raises the phase scatter.
+        y2_opp = 0.001 * np.cos(w * t[n:] + np.pi) + rng.normal(0.0, 200e-6, n)
+        m_opp = aliassearch._harmonic_metrics(t, 1.0 + np.concatenate([y1, y2_opp]), sec, period)
+        self.assertGreater(m_opp["phase_scatter_deg"], 60.0)
+        self.assertAlmostEqual(m_opp["amplitude_ppm"], 1500.0, delta=220.0)
+
+    def test_consistency_rules(self):
+        ok = aliassearch._consistency(self._summary(), 0.15, 4.0)
+        self.assertTrue(ok["consistent"], ok["reasons"])
+        self.assertEqual(ok["reasons"], [])
+        self.assertAlmostEqual(ok["detection_fraction"], 5 / 6, places=9)
+        self.assertTrue(all(ok["checks"].values()))
+        self.assertLess(ok["sector_diff"]["sigma"], 1.0)
+        # Depth scatter needs both a large chi2 and a large fractional RMS.
+        self.assertIn("depth_scatter", aliassearch._consistency(
+            self._summary(depth_chi2_red=9.0, depth_rms_fraction=0.4), 0.15, 4.0)["reasons"])
+        self.assertNotIn("depth_scatter", aliassearch._consistency(
+            self._summary(depth_chi2_red=9.0, depth_rms_fraction=0.1), 0.15, 4.0)["reasons"])
+        # Odd/even mismatch needs both sigma and fractional difference.
+        self.assertIn("odd_even_mismatch", aliassearch._consistency(
+            self._summary(odd_even_sigma=5.0, odd_even_fraction=0.2), 0.15, 4.0)["reasons"])
+        self.assertNotIn("odd_even_mismatch", aliassearch._consistency(
+            self._summary(odd_even_sigma=5.0, odd_even_fraction=0.1), 0.15, 4.0)["reasons"])
+        # Sector inconsistency needs > 3 sigma and > 30% difference.
+        bad_sector = self._summary(per_sector={"5": {"depth": 0.0020, "depth_err": 5e-5},
+                                              "6": {"depth": 0.0010, "depth_err": 5e-5}})
+        res = aliassearch._consistency(bad_sector, 0.15, 4.0)
+        self.assertIn("sector_inconsistent", res["reasons"])
+        self.assertGreater(res["sector_diff"]["sigma"], 3.0)
+        self.assertGreater(res["sector_diff"]["fraction"], 0.3)
+        near_sector = self._summary(per_sector={"5": {"depth": 0.0012, "depth_err": 6e-5},
+                                             "6": {"depth": 0.0011, "depth_err": 6e-5}})
+        self.assertNotIn("sector_inconsistent", aliassearch._consistency(near_sector, 0.15, 4.0)["reasons"])
+        # Epoch counts and detection fraction.
+        res = aliassearch._consistency(self._summary(n_transits=10, n_detections=2), 0.15, 4.0)
+        self.assertIn("fewer_than_3_detected_epochs", res["reasons"])
+        self.assertIn("detection_fraction_low", res["reasons"])
+        res = aliassearch._consistency(self._summary(n_transits=10, n_detections=3), 0.15, 4.0)
+        self.assertNotIn("detection_fraction_low", res["reasons"])
+        res = aliassearch._consistency(self._summary(n_transits=2, n_detections=2), 0.15, 4.0)
+        self.assertIn("fewer_than_3_covered_epochs", res["reasons"])
+        # Depth SNR uses depth/error and requires a positive depth.
+        self.assertIn("depth_snr_low", aliassearch._consistency(
+            self._summary(mean_depth=0.0001, mean_depth_err=5e-5, depth_snr=2.0), 0.15, 4.0)["reasons"])
+        self.assertIn("depth_snr_low", aliassearch._consistency(
+            self._summary(mean_depth=-0.001, depth_snr=-20.0), 0.15, 4.0)["reasons"])
+        # Duration must not exceed 45% of the period.
+        self.assertIn("duration_too_wide", aliassearch._consistency(self._summary(), 0.5, 1.0)["reasons"])
+        self.assertNotIn("duration_too_wide", aliassearch._consistency(self._summary(), 0.45, 1.0)["reasons"])
+        # Undefined odd/even values arrive as NaN and must be reported as None.
+        nan_res = aliassearch._consistency(
+            self._summary(odd_even_sigma=float("nan"), odd_even_fraction=float("nan")), 0.15, 4.0)
+        self.assertIsNone(nan_res["odd_even_sigma"])
+        self.assertIsNone(nan_res["odd_even_fraction"])
+        self.assertNotIn("odd_even_mismatch", nan_res["reasons"])
+
+    def test_off_phase_checks_primary_secondary_off_phase_and_ratio_gate(self):
+        period, t0, duration, depth = 4.0, 1000.0, 0.15, 0.002
+        t, y, sec = self._binned_dips(period, t0, duration, depth, seed=6)
+        clean = aliassearch._off_phase_checks(t, y, sec, period, t0, duration, depth)
+        self.assertIsNone(clean["secondary"])
+        self.assertIsNone(clean["off_phase_dip"])
+        self.assertGreater(clean["n_phases_scanned"], 10)
+        self.assertLess((clean["best_non_half_phase"] or {}).get("depth_snr", 0.0), 5.0)
+        # A 30% deep dip at phase 0.5 is recorded as a secondary eclipse, not an off-phase dip.
+        t, y, sec = self._binned_dips(period, t0, duration, depth, extras=((0.5, 0.0006),), seed=6)
+        secondary = aliassearch._off_phase_checks(t, y, sec, period, t0, duration, depth)
+        self.assertIsNotNone(secondary["secondary"])
+        self.assertEqual(secondary["secondary"]["phase"], 0.5)
+        self.assertAlmostEqual(secondary["secondary"]["depth_ppm"], 600.0, delta=120.0)
+        self.assertAlmostEqual(secondary["secondary"]["depth_ratio"], 0.3, delta=0.08)
+        self.assertGreaterEqual(secondary["secondary"]["depth_snr"], 5.0)
+        self.assertIsNone(secondary["off_phase_dip"])
+        # A dip at phase 0.3 rejects the ephemeris as an off-phase dip.
+        t, y, sec = self._binned_dips(period, t0, duration, depth, extras=((0.3, 0.0008),), seed=6)
+        off = aliassearch._off_phase_checks(t, y, sec, period, t0, duration, depth)
+        self.assertIsNotNone(off["off_phase_dip"])
+        self.assertAlmostEqual(off["off_phase_dip"]["phase"], 0.3, delta=0.05)
+        self.assertGreaterEqual(off["off_phase_dip"]["depth_ratio"], 0.15)
+        self.assertGreaterEqual(off["off_phase_dip"]["depth_snr"], 5.0)
+        self.assertIsNone(off["secondary"])
+        # A significant but shallow dip (< 15% of the primary) is not an off-phase rejection.
+        t, y, sec = self._binned_dips(period, t0, duration, 0.004, extras=((0.3, 0.0005),),
+                                      sigma=80e-6, seed=7)
+        shallow = aliassearch._off_phase_checks(t, y, sec, period, t0, duration, 0.004)
+        self.assertIsNone(shallow["off_phase_dip"])
+        self.assertIsNotNone(shallow["best_non_half_phase"])
+        self.assertGreaterEqual(shallow["best_non_half_phase"]["depth_snr"], 5.0)
+        self.assertLess(shallow["best_non_half_phase"]["depth_ppm"] / 4000.0, 0.15)
+
+    def test_capture_fraction_primary_secondary_and_unaligned(self):
+        detections = [{"tc": 1000.0 + 10.0 * k} for k in range(1, 5)]
+        cap = aliassearch._capture_fraction(detections, 10.0, 1000.0, 0.1, 0.1)
+        self.assertEqual((cap["n_detected"], cap["n_captured"]), (4, 4))
+        self.assertAlmostEqual(cap["fraction"], 1.0)
+        self.assertAlmostEqual(cap["tolerance_days"], 0.075)
+        secondary = [{"tc": 1005.0 + 10.0 * k} for k in range(4)]
+        cap = aliassearch._capture_fraction(secondary, 10.0, 1000.0, 0.1, 0.1)
+        self.assertEqual(cap["fraction"], 1.0)
+        mixed = [{"tc": tc} for tc in (1000.0, 1010.0, 1012.5, 1013.8)]
+        cap = aliassearch._capture_fraction(mixed, 10.0, 1000.0, 0.1, 0.1)
+        self.assertEqual((cap["n_detected"], cap["n_captured"]), (4, 2))
+        self.assertAlmostEqual(cap["fraction"], 0.5)
+        wide = aliassearch._capture_fraction([{"tc": 1020.2}], 10.0, 1000.0, 0.05, 0.5)
+        self.assertAlmostEqual(wide["tolerance_days"], 0.25)
+        self.assertEqual(wide["fraction"], 1.0)
+        self.assertIsNone(aliassearch._capture_fraction([], 10.0, 1000.0, 0.1, 0.1))
+
+    def test_cli_aliassearch_resolves_harmonic_alias_reuses_cache_and_isolates_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results_dir, web_dir, proc_dir = root / "results", root / "web", root / "proc"
+            for d in (results_dir, web_dir, proc_dir):
+                d.mkdir()
+            tic = 999001
+            for i, (sector, start) in enumerate(((5, 1500.0), (6, 1550.0), (7, 1600.0))):
+                t, flux, resid = self._transit_sector(start, seed=11 + i)
+                self._write_sector(proc_dir, tic, sector, t, flux, resid)
+            rec = self._inconsistent_record(tic)
+            (results_dir / "vetted_raw.json").write_text(json.dumps([rec]))
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
+                 mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                # A limited run writes only its own file.
+                self.assertEqual(cli.main(["aliassearch", "--limit", "1"]), 0)
+                limit_path = results_dir / "aliassearch.limit1.json"
+                self.assertTrue(limit_path.exists())
+                self.assertFalse((results_dir / "aliassearch.json").exists())
+                self.assertFalse((web_dir / "aliassearch.json").exists())
+                limited = json.loads(limit_path.read_text())
+                self.assertEqual(limited["scope"]["n_stars"], 1)
+                self.assertEqual(limited["stars"][0]["outcome"], "resolved_period")
+
+                # Full run writes both canonical copies and resolves the 2x alias.
+                self.assertEqual(cli.main(["aliassearch"]), 0)
+                path = results_dir / "aliassearch.json"
+                self.assertTrue(path.exists())
+                payload = json.loads(path.read_text())
+                self.assertEqual(json.loads((web_dir / "aliassearch.json").read_text()), payload)
+                counts, scope = payload["counts"], payload["scope"]
+                self.assertEqual(payload["method"], aliassearch.METHOD)
+                self.assertEqual((scope["n_stars"], scope["n_sectors_searched"]), (1, 3))
+                self.assertEqual(scope["sectors"], [5, 6, 7])
+                self.assertAlmostEqual(scope["baseline_max_days"], 127.0, delta=0.05)
+                self.assertEqual(scope["n_cadences"], sum(s["n_points"] for s in payload["stars"]))
+                self.assertEqual(counts["n_resolved_period"], 1)
+                self.assertEqual(counts["n_resolved_variability"], 0)
+                self.assertEqual(counts["n_unresolved"], 0)
+                self.assertEqual(counts["resolved_period_ids"], ["OSO-901"])
+                self.assertGreaterEqual(counts["n_candidates_tested"], 20)
+                self.assertGreaterEqual(counts["n_original_ephemeris_candidates"], 1)
+                for reason in ("depth_scatter", "odd_even_mismatch", "matches_original_ephemeris"):
+                    self.assertIn(reason, counts["candidate_rejection_counts"])
+                star = payload["stars"][0]
+                self.assertEqual(star["outcome"], "resolved_period")
+                self.assertEqual(star["label_unchanged"], "inconsistent_signal")
+                self.assertEqual(star["signal"]["hard_flags"],
+                                 ["inconsistent_transit_depths", "sector_inconsistent"])
+                self.assertFalse(star["variability"]["passed"])
+                self.assertIn("ls_power", star["variability"]["fail_reasons"])
+                self.assertEqual(star["unresolved_reasons"], [])
+                res = star["resolution"]
+                self.assertEqual(res["type"], "consistent_ephemeris")
+                self.assertAlmostEqual(res["period_days"], 10.0, delta=0.02)
+                self.assertAlmostEqual(res["input_period_days"], 10.0, places=9)
+                self.assertEqual((res["source"], res["relation"]), ("signal", "harmonic_2x"))
+                self.assertAlmostEqual(res["p0_ratio"], 0.5, delta=0.002)
+                self.assertEqual(res["relation_to_signal"], "half_period_alias")
+                self.assertGreaterEqual(res["depth_snr"], 7.0)
+                self.assertGreaterEqual(res["n_transits"], 3)
+                self.assertGreaterEqual(res["n_detections"], 3)
+                self.assertGreaterEqual(res["original_capture"]["fraction"], 0.8)
+                self.assertIsNone(res["secondary_eclipse"])
+                self.assertIn("not a confirmed planet", res["note"])
+                self.assertGreaterEqual(star["period_search"]["n_passed"], 1)
+                self.assertEqual(star["period_search"]["n_passed"],
+                                 len(star["period_search"]["resolved_ephemerides"]))
+                self.assertIsNotNone(star["period_search"]["best_failed"])
+                self.assertIn("diagnostic stage", " ".join(payload["notes"]))
+                self.assertIn("no candidate is a confirmed planet", " ".join(payload["notes"]))
+
+                # Without --force the cached payload is reused.
+                with mock.patch.object(aliassearch, "_analyze_target", side_effect=AssertionError("cache miss")):
+                    self.assertEqual(cli.main(["aliassearch"]), 0)
+                # A stale cache (wrong star count) is not reused.
+                stale = dict(payload)
+                stale["counts"] = dict(counts, n_stars=99)
+                path.write_text(json.dumps(stale))
+                with mock.patch.object(aliassearch, "_analyze_target", wraps=aliassearch._analyze_target) as spy:
+                    refreshed = aliassearch.run_aliassearch()
+                self.assertEqual(spy.call_count, 1)
+                self.assertEqual(refreshed["counts"]["n_stars"], 1)
+                # --force recomputes the search even when a valid cache exists.
+                with mock.patch.object(aliassearch, "_analyze_target", wraps=aliassearch._analyze_target) as spy:
+                    self.assertEqual(cli.main(["aliassearch", "--force"]), 0)
+                self.assertEqual(spy.call_count, 1)
+
+
 class TestLongSearchWebData(unittest.TestCase):
     """Repo-level checks that the dashboard long-search payload is current and complete."""
 
@@ -1973,6 +2371,236 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertEqual(sysctl["n_pool_events_snr_ge_5"], counts["n_pool_events_snr_ge_5"])
         self.assertEqual(sysctl["n_common_mode_flagged_snr_ge_7"], counts["n_events_common_mode"])
         self.assertEqual(sysctl["n_trend_vetoed_snr_ge_7"], counts["n_events_trend_suspect"])
+
+
+class TestAliasSearchWebData(unittest.TestCase):
+    """Repo-level checks that the dashboard alias-search payload is current and complete."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = json.loads((config.RESULTS_DIR / "aliassearch.json").read_text())
+        cls.web = json.loads((config.WEB_DATA_DIR / "aliassearch.json").read_text())
+        cls.payload = cls.web
+
+    def test_web_payload_matches_results_and_counts(self):
+        p = self.payload
+        self.assertEqual(self.results, self.web)
+        self.assertEqual(p["method"], aliassearch.METHOD)
+        counts, scope, stars = p["counts"], p["scope"], p["stars"]
+        self.assertEqual(len(stars), 29)
+        self.assertEqual(scope["n_stars"], 29)
+        self.assertEqual(counts["n_stars"], 29)
+        self.assertEqual(scope["target_label"], "inconsistent_signal")
+        self.assertEqual(scope["n_sectors_searched"], sum(s["n_sectors"] for s in stars))
+        self.assertEqual(counts["n_sectors_searched"], scope["n_sectors_searched"])
+        self.assertEqual(scope["n_sectors_searched"], 147)
+        self.assertEqual(scope["n_cadences"], sum(s["n_points"] for s in stars))
+        self.assertEqual(counts["n_cadences"], scope["n_cadences"])
+        self.assertEqual(scope["n_cadences"], 2256953)
+        self.assertEqual(scope["sectors"], sorted({sec for s in stars for sec in s["sectors"]}))
+        self.assertEqual(scope["sectors"], [4, 5, 6, 7, 8, 31, 32, 33, 34, 61, 87, 88, 98, 106, 107, 108, 109])
+        self.assertLess(scope["baseline_min_days"], scope["baseline_max_days"])
+        self.assertGreaterEqual(scope["baseline_max_years"], 7.9)
+        self.assertGreater(scope["search_runtime_s"], 0)
+        self.assertEqual(counts["n_candidates_tested"], sum(s["period_search"]["n_candidates"] for s in stars))
+        self.assertEqual(counts["n_candidates_tested"], 3458)
+        self.assertEqual(counts["n_original_ephemeris_candidates"],
+                         sum(s["period_search"]["n_original_ephemeris"] for s in stars))
+        self.assertEqual(counts["n_resolved_period"], len(counts["resolved_period_ids"]))
+        self.assertEqual(counts["n_resolved_variability"], len(counts["resolved_variability_ids"]))
+        self.assertEqual(counts["n_unresolved"], len(counts["unresolved_ids"]))
+        self.assertEqual(counts["n_resolved_total"],
+                         counts["n_resolved_period"] + counts["n_resolved_variability"])
+        self.assertEqual(counts["n_resolved_total"] + counts["n_unresolved"], len(stars))
+        self.assertEqual(counts["n_stars_with_consistent_period"], counts["n_resolved_period"])
+        self.assertEqual(counts["n_resolved_period"], 0)
+        self.assertEqual(counts["resolved_period_ids"], [])
+        self.assertEqual(counts["n_resolved_variability"], 12)
+        self.assertEqual(counts["n_unresolved"], 17)
+        self.assertEqual(
+            sorted(counts["resolved_period_ids"] + counts["resolved_variability_ids"] + counts["unresolved_ids"]),
+            sorted(s["id"] for s in stars),
+        )
+        self.assertEqual(set(counts["resolved_variability_ids"]), {
+            "OSO-039", "OSO-040", "OSO-043", "OSO-044", "OSO-045", "OSO-049",
+            "OSO-051", "OSO-055", "OSO-058", "OSO-060", "OSO-061", "OSO-062",
+        })
+        self.assertEqual(set(counts["unresolved_ids"]), {
+            "OSO-041", "OSO-042", "OSO-046", "OSO-047", "OSO-048", "OSO-050", "OSO-052", "OSO-053",
+            "OSO-054", "OSO-056", "OSO-057", "OSO-059", "OSO-063", "OSO-064", "OSO-065", "OSO-066",
+            "OSO-067",
+        })
+        self.assertEqual(counts["outcome_counts"], {"resolved_variability": 12, "unresolved": 17})
+        self.assertEqual(counts["resolution_by_type"], {"stellar_variability": 12})
+        self.assertEqual(counts["variability_relation_counts"], {
+            "half_period_alias": 4, "harmonic_2x": 2, "harmonic_3x": 2, "same_period": 5, "unrelated": 16,
+        })
+        aggregate = Counter()
+        for s in stars:
+            for reason, number in s["period_search"]["rejection_counts"].items():
+                aggregate[reason] += number
+        self.assertEqual(dict(aggregate), counts["candidate_rejection_counts"])
+        self.assertGreaterEqual(counts["candidate_rejection_counts"]["off_phase_dips"], 1)
+        self.assertGreaterEqual(counts["candidate_rejection_counts"]["original_dips_unexplained"], 1)
+        self.assertGreaterEqual(counts["candidate_rejection_counts"]["matches_original_ephemeris"], 1)
+
+        settings = p["settings"]
+        self.assertEqual(settings["target_label"], "inconsistent_signal")
+        self.assertEqual(settings["bin_minutes"], aliassearch.BIN_MINUTES)
+        self.assertEqual(settings["var_bin_minutes"], aliassearch.VAR_BIN_MINUTES)
+        self.assertEqual(settings["ls_pmin_days"], aliassearch.LS_PMIN_DAYS)
+        self.assertEqual(settings["ls_pmax_days"], aliassearch.LS_PMAX_DAYS)
+        self.assertEqual(settings["harmonics"], aliassearch.HARMONICS)
+        self.assertEqual(settings["window_alias_periods_days"], list(aliassearch.WINDOW_ALIAS_PERIODS_DAYS))
+        self.assertEqual(settings["min_depth_snr"], aliassearch.MIN_DEPTH_SNR)
+        self.assertEqual(settings["min_detected_fraction"], aliassearch.MIN_DETECTED_FRACTION)
+        self.assertEqual(settings["off_phase_min_snr"], aliassearch.OFF_PHASE_MIN_SNR)
+        self.assertEqual(settings["original_capture_min_fraction"], aliassearch.ORIGINAL_CAPTURE_MIN_FRACTION)
+        self.assertIn("harmonic_2x", settings["ratios"])
+        notes = " ".join(p["notes"])
+        self.assertIn("diagnostic stage", notes)
+        self.assertIn("no candidate is a confirmed planet", notes)
+        self.assertIn("OSO-045", notes)
+        self.assertIn("coherent variability at 4.02 days", notes)
+
+    def test_star_records_follow_outcome_rules(self):
+        p = self.payload
+        for s in p["stars"]:
+            with self.subTest(id=s["id"]):
+                self.assertEqual(s["label_unchanged"], "inconsistent_signal")
+                self.assertIn(s["outcome"], ("resolved_period", "resolved_variability", "unresolved"))
+                self.assertEqual(s["n_sectors"], len(s["sectors"]))
+                self.assertGreater(s["baseline_days"], 50.0)
+                self.assertGreater(s["n_points"], 10000)
+                self.assertGreater(s["signal"]["period_days"], 0.0)
+                self.assertTrue(s["signal"]["hard_flags"])
+                self.assertGreaterEqual(len(s["signal"]["flags"]), len(s["signal"]["hard_flags"]))
+                v = s["variability"]
+                self.assertEqual(v["fail_reasons"], [k for k, ok in v["checks"].items() if not ok])
+                self.assertEqual(v["passed"], len(v["fail_reasons"]) == 0)
+                self.assertEqual(v["relation_to_signal"], aliassearch._relation_to_signal(v["p0_ratio"]))
+                self.assertAlmostEqual(v["p0_ratio"], s["signal"]["period_days"] / v["period_days"], places=6)
+                self.assertLessEqual(v["n_sectors_with_amplitude"], v["n_sectors"])
+                needed = max(2, math.ceil(aliassearch.VAR_MIN_SECTOR_FRACTION * v["n_sectors"]))
+                self.assertEqual(v["needed_sectors_with_amplitude"], needed)
+                if v["passed"]:
+                    self.assertGreaterEqual(v["power_at_period"], aliassearch.VAR_MIN_POWER)
+                    self.assertGreaterEqual(v["amplitude_ppm"], aliassearch.VAR_MIN_AMPLITUDE_PPM)
+                    self.assertGreaterEqual(v["variation_explained"], aliassearch.VAR_MIN_EXPLAINED)
+                    self.assertLessEqual(v["phase_scatter_deg"], aliassearch.VAR_MAX_PHASE_SCATTER_DEG)
+                    self.assertGreaterEqual(v["n_sectors_with_amplitude"], needed)
+                else:
+                    self.assertTrue(v["fail_reasons"])
+                ps = s["period_search"]
+                self.assertGreater(ps["n_bases"], 0)
+                self.assertGreaterEqual(ps["n_candidates"], ps["n_original_ephemeris"])
+                self.assertEqual(ps["n_passed"], len(ps["resolved_ephemerides"]))
+                self.assertTrue(ps["rejection_counts"])
+                self.assertGreaterEqual(sum(ps["rejection_counts"].values()),
+                                        ps["n_candidates"] - ps["n_passed"])
+                for cand in ps["resolved_ephemerides"]:
+                    self.assertTrue(cand["passed"])
+                    self.assertFalse(cand["original_ephemeris"])
+                    self.assertEqual(cand["reasons"], [])
+                    self.assertIsNone(cand["off_phase_dip"])
+                    self.assertGreaterEqual(cand["n_transits"], aliassearch.MIN_COVERED_EPOCHS)
+                    self.assertGreaterEqual(cand["n_detections"], aliassearch.MIN_DETECTED_EPOCHS)
+                    self.assertGreaterEqual(cand["detection_fraction"], aliassearch.MIN_DETECTED_FRACTION)
+                    self.assertGreaterEqual(cand["depth_snr"], aliassearch.MIN_DEPTH_SNR)
+                    self.assertGreater(cand["mean_depth_ppm"], 0)
+                    if cand["original_capture"] is not None:
+                        self.assertGreaterEqual(cand["original_capture"]["fraction"],
+                                                aliassearch.ORIGINAL_CAPTURE_MIN_FRACTION)
+                best_failed = ps["best_failed"]
+                if best_failed is not None:
+                    self.assertFalse(best_failed["passed"])
+                    self.assertTrue(best_failed["reasons"])
+                    self.assertIsNotNone(best_failed["period_days"])
+                if s["outcome"] == "resolved_variability":
+                    self.assertEqual(ps["n_passed"], 0)
+                    self.assertTrue(v["passed"])
+                    res = s["resolution"]
+                    self.assertEqual(res["type"], "stellar_variability")
+                    self.assertEqual(res["period_days"], v["period_days"])
+                    self.assertEqual(res["relation_to_signal"], v["relation_to_signal"])
+                    self.assertIn("Not a planet", res["note"])
+                    self.assertEqual(s["unresolved_reasons"], [])
+                elif s["outcome"] == "unresolved":
+                    self.assertIsNone(s["resolution"])
+                    self.assertEqual(ps["n_passed"], 0)
+                    self.assertFalse(v["passed"])
+                    self.assertEqual(s["unresolved_reasons"],
+                                     ["no_consistent_alias_or_harmonic_period"] + v["fail_reasons"])
+                else:
+                    self.assertGreaterEqual(ps["n_passed"], 1)
+                    res = s["resolution"]
+                    self.assertEqual(res["type"], "consistent_ephemeris")
+                    self.assertEqual(res["source"], ps["resolved_ephemerides"][0]["source"])
+                    self.assertEqual(res["period_days"], ps["resolved_ephemerides"][0]["period_days"])
+                    self.assertEqual(res["relation_to_signal"],
+                                     aliassearch._relation_to_signal(res["p0_ratio"]))
+                    self.assertIn("not a confirmed planet", res["note"])
+                    self.assertEqual(s["unresolved_reasons"], [])
+
+    def test_oso045_resolved_as_coherent_variability(self):
+        stars = {s["id"]: s for s in self.payload["stars"]}
+        s = stars["OSO-045"]
+        self.assertEqual(s["tic"], 78055898)
+        self.assertEqual(s["label_unchanged"], "inconsistent_signal")
+        self.assertEqual(s["outcome"], "resolved_variability")
+        self.assertEqual(s["sectors"], [5, 6, 32, 107, 108, 109])
+        self.assertAlmostEqual(s["baseline_days"], 2907.3, delta=1.0)
+        self.assertAlmostEqual(s["signal"]["period_days"], 12.9936, delta=0.001)
+        self.assertEqual(set(s["signal"]["hard_flags"]),
+                         {"inconsistent_transit_depths", "sector_inconsistent"})
+        self.assertGreaterEqual(s["signal"]["depth_chi2_red"], 100.0)
+        v = s["variability"]
+        self.assertAlmostEqual(v["period_days"], 4.0194, delta=0.005)
+        self.assertAlmostEqual(v["ls_peak_period_days"], 4.0194, delta=0.01)
+        self.assertEqual(v["relation_to_signal"], "unrelated")
+        self.assertAlmostEqual(v["p0_ratio"], 3.2328, delta=0.01)
+        self.assertGreaterEqual(v["power_at_period"], 0.60)
+        self.assertLessEqual(v["power_at_period"], 0.70)
+        self.assertAlmostEqual(v["amplitude_ppm"], 34021.0, delta=1500.0)
+        self.assertAlmostEqual(v["global_amplitude_ppm"], 29739.0, delta=1500.0)
+        self.assertGreaterEqual(v["variation_explained"], 0.90)
+        self.assertLessEqual(v["phase_scatter_deg"], 20.0)
+        self.assertEqual((v["n_sectors_with_amplitude"], v["n_sectors"]), (5, 6))
+        self.assertTrue(v["passed"])
+        self.assertEqual(v["fail_reasons"], [])
+        self.assertTrue(all(v["checks"].values()))
+        self.assertGreater(v["raw_sigma_ppm"], 20000.0)
+        self.assertLess(v["median_sector_rms_after_ppm"], 0.25 * v["median_sector_rms_before_ppm"])
+        res = s["resolution"]
+        self.assertEqual(res["type"], "stellar_variability")
+        self.assertEqual(res["period_days"], v["period_days"])
+        self.assertEqual(res["relation_to_signal"], "unrelated")
+        self.assertIn("stored transit-like ephemeris is not supported", res["note"])
+        self.assertIn("Not a planet", res["note"])
+        ps = s["period_search"]
+        self.assertEqual(ps["n_passed"], 0)
+        self.assertGreaterEqual(ps["n_candidates"], 100)
+        self.assertGreaterEqual(ps["n_original_ephemeris"], 1)
+        self.assertIn("depth_scatter", ps["rejection_counts"])
+        self.assertIn("sector_inconsistent", ps["rejection_counts"])
+        self.assertIn("OSO-045", self.payload["counts"]["resolved_variability_ids"])
+
+    def test_summary_caveats_document_alias_search(self):
+        summary = json.loads((config.RESULTS_DIR / "summary.json").read_text())
+        web_summary = json.loads((config.WEB_DATA_DIR / "summary.json").read_text())
+        self.assertEqual(summary["caveats"], web_summary["caveats"])
+        self.assertEqual(summary["methods"], web_summary["methods"])
+        caveats = " ".join(summary["caveats"])
+        self.assertIn("global period-alias and harmonic search", caveats)
+        self.assertIn("147 sectors", caveats)
+        self.assertIn("3,458", caveats)
+        self.assertIn("12 are resolved as coherent periodic stellar variability", caveats)
+        self.assertIn("OSO-045 / TIC 78055898 at 4.02 days", caveats)
+        self.assertIn("17 remain unresolved", caveats)
+        self.assertNotIn("their true periods remain unresolved", caveats)
+        methods = " ".join(summary["methods"])
+        self.assertIn("Alias search (diagnostic)", methods)
+        self.assertIn("3,458", methods)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  getAliasSearch,
   getCandidatePayload,
   getLongSearch,
   getPixelCheck,
@@ -15,6 +16,7 @@ import { CandidateExplorer } from "@/components/CandidateExplorer";
 import { PixelCheckCard } from "@/components/PixelCheck";
 import {
   LABEL_ORDER,
+  aliasRelationLabel,
   fmtCompact,
   fmtDist,
   fmtNum,
@@ -36,6 +38,11 @@ export default function HomePage() {
   const recent = getRecentPlanets();
   const pixelCheck = getPixelCheck();
   const longSearch = getLongSearch();
+  const aliasSearch = getAliasSearch();
+  const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
+  const aliasUnresolved = aliasSearch?.stars.filter((s) => s.outcome === "unresolved") ?? [];
+  const aliasPeriods = aliasSearch?.stars.filter((s) => s.outcome === "resolved_period") ?? [];
+  const oso045 = aliasSearch?.stars.find((s) => s.id === "OSO-045") ?? null;
 
   if (!summary || !payload) {
     return (
@@ -528,6 +535,177 @@ export default function HomePage() {
               </div>
             </div>
           )}
+        </section>
+      )}
+
+      {/* Global period-alias and harmonic search */}
+      {aliasSearch && (
+        <section id="aliassearch" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-8 pt-6 sm:px-8">
+          <div className="max-w-3xl">
+            <p className="text-[13px] font-medium text-signal-300">
+              Global period-alias and harmonic search · {fmtNum(aliasSearch.counts.n_stars)} inconsistent signals
+            </p>
+            <h2 className="mt-2 font-display text-4xl text-mist-50 sm:text-[2.9rem] sm:leading-tight">
+              Can another period explain the inconsistent signals?
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-mist-300">
+              The extended-baseline stage refines each 54-day period only within ±1.5% in frequency. A signal at a
+              harmonic, submultiple or sampling-window alias would stay out of reach. This stage stitches every cached
+              sector of the {fmtNum(aliasSearch.counts.n_stars)} stars labelled <code>inconsistent_signal</code> ({" "}
+              {fmtNum(aliasSearch.scope.n_sectors_searched)} sectors, {fmtCompact(aliasSearch.scope.n_cadences)} cadences)
+              and checks {fmtNum(aliasSearch.counts.n_candidates_tested)} periods built from the stored signal, the
+              survey Lomb–Scargle period, the global peak and the top BLS peaks.
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-mist-400">
+              {aliasSearch.counts.n_resolved_period === 0
+                ? "No alias or harmonic period gave consistent dips that also capture the original dips."
+                : `${aliasSearch.counts.n_resolved_period} stars have a consistent new period.`}{" "}
+              {aliasSearch.counts.n_resolved_variability} stars are resolved as coherent periodic stellar variability,
+              and {aliasSearch.counts.n_unresolved} remain unresolved. A variability outcome means the smooth signal
+              explains the light curve and no consistent dip ephemeris was found; it does not identify the physical
+              cause. No star label changed and no candidate is a confirmed planet.{" "}
+              <Link href="/methods#aliassearch" className="link-underline">
+                Method, thresholds and limits
+              </Link>
+              .
+            </p>
+          </div>
+
+          <div className="mt-6 grid gap-6 lg:grid-cols-12">
+            {oso045 && (
+              <article className="panel min-w-0 rounded-2xl p-5 sm:p-6 lg:col-span-5">
+                <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+                  Resolved as coherent variability · not a planet
+                </p>
+                <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="font-display text-3xl text-mist-50">{oso045.id}</h3>
+                  <span className="tnum text-xs text-mist-400">TIC {oso045.tic}</span>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-mist-300">
+                  The stored BLS ephemeris at {fmtNum(oso045.signal.period_days, 4)} d carries hard flags{" "}
+                  {oso045.signal.hard_flags.join(", ")}. Across all {oso045.n_sectors} cached sectors, a coherent signal
+                  at <strong className="text-mist-100">{fmtNum(oso045.variability.period_days, 4)} d</strong> explains{" "}
+                  {fmtNum(oso045.variability.variation_explained * 100, 1)}% of the raw scatter. None of the{" "}
+                  {oso045.period_search.n_candidates} alias or harmonic periods tested passed. The 12.99-day dips are
+                  not supported: this is stellar variability, not a transit.
+                </p>
+                <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t hairline pt-4 sm:grid-cols-3">
+                  <div>
+                    <dt className="text-[11px] text-mist-500">Variability period</dt>
+                    <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                      {fmtNum(oso045.variability.period_days, 4)} d
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-mist-500">LS power</dt>
+                    <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                      {fmtNum(oso045.variability.power_at_period, 3)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-mist-500">Amplitude</dt>
+                    <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                      {fmtNum(oso045.variability.amplitude_ppm, 0)} ppm
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-mist-500">Variation explained</dt>
+                    <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                      {fmtNum(oso045.variability.variation_explained * 100, 1)}%
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-mist-500">Phase scatter</dt>
+                    <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                      {fmtNum(oso045.variability.phase_scatter_deg ?? 0, 1)}°
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-mist-500">Sectors with signal</dt>
+                    <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                      {oso045.variability.n_sectors_with_amplitude}/{oso045.variability.n_sectors}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="tnum mt-4 text-xs text-mist-400">
+                  {oso045.period_search.n_candidates} alias/harmonic periods checked · {oso045.period_search.n_passed}{" "}
+                  passed · P₀ / P_var = {fmtNum(oso045.variability.p0_ratio ?? 0, 2)}
+                </p>
+                <Link
+                  href={`/candidates/${oso045.id}`}
+                  className="link-underline mt-3 inline-flex min-h-8 items-center text-sm font-semibold text-mist-100"
+                >
+                  OSO-045 candidate page
+                </Link>
+              </article>
+            )}
+
+            <div className="min-w-0 lg:col-span-7">
+              <div className="panel rounded-2xl p-5 sm:p-6">
+                <h3 className="font-display text-2xl text-mist-50">Resolved as coherent variability</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
+                  These {aliasVariability.length} stars pass every variability cut and have no consistent alias or
+                  harmonic dip period. P₀ is the stored transit period; P_var is the dominant period of the smooth
+                  signal. The label stays <code>inconsistent_signal</code>.
+                </p>
+                <div className="mt-4 overflow-x-auto thin-scroll">
+                  <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="text-[11px] text-mist-400">
+                        <th scope="col" className="py-2 pr-3 font-semibold">Star</th>
+                        <th scope="col" className="px-3 py-2 font-semibold">P₀ (d)</th>
+                        <th scope="col" className="px-3 py-2 font-semibold">P_var (d)</th>
+                        <th scope="col" className="px-3 py-2 font-semibold">Relation</th>
+                        <th scope="col" className="px-3 py-2 font-semibold">Amplitude</th>
+                        <th scope="col" className="py-2 pl-3 font-semibold">Explained</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {aliasVariability.map((s) => (
+                        <tr key={s.id} className="border-t hairline">
+                          <td className="py-2 pr-3">
+                            <Link
+                              href={`/candidates/${s.id}`}
+                              className="tnum font-semibold text-mist-100 hover:text-signal-300"
+                            >
+                              {s.id}
+                            </Link>
+                          </td>
+                          <td className="tnum px-3 py-2 text-mist-300">{fmtNum(s.signal.period_days, 4)}</td>
+                          <td className="tnum px-3 py-2 font-semibold text-mist-50">
+                            {fmtNum(s.variability.period_days, 4)}
+                          </td>
+                          <td className="px-3 py-2 text-xs text-mist-400">
+                            {aliasRelationLabel(s.variability.relation_to_signal)}
+                          </td>
+                          <td className="tnum px-3 py-2 text-mist-300">
+                            {fmtNum(s.variability.amplitude_ppm, 0)} ppm
+                          </td>
+                          <td className="tnum py-2 pl-3 text-mist-300">
+                            {fmtNum(s.variability.variation_explained * 100, 0)}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {aliasPeriods.length > 0 && (
+                  <p className="mt-3 text-xs text-mist-300">
+                    Stars with a consistent new period:{" "}
+                    {aliasPeriods
+                      .map((s) => `${s.id} (${fmtNum(s.resolution?.period_days ?? 0, 4)} d)`)
+                      .join(", ")}
+                    .
+                  </p>
+                )}
+                <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                  <strong className="text-mist-200">Unresolved ({aliasUnresolved.length}):</strong>{" "}
+                  {aliasUnresolved.map((s) => s.id).join(", ")}. These show neither coherent variability that passes
+                  every cut nor a consistent alias or harmonic dip period.
+                </p>
+              </div>
+            </div>
+          </div>
         </section>
       )}
 

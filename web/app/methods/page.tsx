@@ -1,13 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
+import { getAliasSearch, getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
 import { PixelCheckCard } from "@/components/PixelCheck";
-import { LABEL_ORDER, PIXEL_VERDICTS, cx, fmtCompact, fmtNum, fmtPpm, labelMeta } from "@/lib/format";
+import {
+  LABEL_ORDER,
+  PIXEL_VERDICTS,
+  aliasRelationLabel,
+  cx,
+  fmtCompact,
+  fmtNum,
+  fmtPpm,
+  labelMeta,
+} from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Method, validation and caveats",
   description:
-    "How OpenSpace Observatory searches TESS light curves for transits, extends flagged stars with other TESS sectors, how candidates are vetted and classified, how the pipeline is validated, and what its limits are.",
+    "How OpenSpace Observatory searches TESS light curves for transits, extends flagged stars with other TESS sectors, resolves inconsistent signals with a global alias and harmonic search, how candidates are vetted and classified, how the pipeline is validated, and what its limits are.",
 };
 
 const STEPS: Array<{ title: string; text: string }> = [
@@ -55,6 +64,10 @@ const STEPS: Array<{ title: string; text: string }> = [
     title: "Check the pixels for planet candidates",
     text: "For the 6 planet candidates, fetch the SPOC 2-minute target pixel file of every sector in the candidate's coverage (28 files, cached under data/cache/pixel/raw/). For each predicted transit, detrend every pixel on the out-of-transit cadences with a linear time term plus the pointing corrections POS_CORR1/2, subtract the mean in-transit image from the model prediction, divide by the out-of-transit aperture flux, and fit the target PSF plus two gradients and a constant. The fit gives the dimming amplitude A and the first-order offset (−B/A, −C/A) in pixels. Errors come from 400 random control epochs (fewer than four transits) or transit-to-transit scatter (four or more), plus a formal covariance from the out-of-transit residuals. Sectors are combined by inverse variance with a √χ²_red error inflation when they disagree; an outlier sector more than 5σ away is excluded. Verdicts: on_target (amplitude SNR ≥ 3 and offset < 1 px or < 3σ), off_target (offset ≥ 1 px at ≥ 3σ), inconclusive (linear amplitude SNR < 3 or unconstrained centroid) and no_data. Only QUALITY = 0 cadences with finite pixel flux and pointing are used; the results count missing cadences (data gaps) and manual-exclude cadences (quality bit 8, no pointing solution) separately. This is a localisation screen, not a full PRF fit and not a confirmation.",
   },
+  {
+    title: "Resolve inconsistent signals with an alias and harmonic search",
+    text: "The 29 stars labelled inconsistent_signal (147 cached sectors, 2.26 million cadences) are re-searched without the ±1.5% frequency limit of the extended-baseline refinement. A global Lomb–Scargle periodogram on 20-minute bins (0.05–30 d) and a per-sector Fourier series (fundamental + 4 harmonics) test coherent variability across sectors; separately, 3,458 periods built from the stored signal, the survey LS period, the global peak and the top BLS peaks — ratios ×2, ×3, ×4, ÷2, ÷3, ÷4, 3/2, 2/3 and sampling-window aliases for 1, 13.7, 27.4 and 365.25 d — are refined on 10-minute bins and measured epoch by epoch. A period passes only with at least 3 covered and 3 detected epochs, depth SNR ≥ 7, consistent depths across epochs and sectors, duration ≤ 0.45 P, no significant dip at other orbital phases, and capture of at least 80% of the original detected dips. No period passed; 12 stars are resolved as coherent periodic variability (including OSO-045 at 4.02 d) and 17 remain unresolved. This is a diagnostic stage; it does not change any label and no candidate is a confirmed planet.",
+  },
 ];
 
 const RULES: Array<{ test: string; limit: string; why: string }> = [
@@ -91,6 +104,11 @@ export default function MethodsPage() {
   const pixelCheck = getPixelCheck();
   const pixelCandidates = pixelCheck?.candidates ?? [];
   const longSearch = getLongSearch();
+  const aliasSearch = getAliasSearch();
+  const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
+  const aliasUnresolved = aliasSearch?.stars.filter((s) => s.outcome === "unresolved") ?? [];
+  const aliasOso045 = aliasSearch?.stars.find((s) => s.id === "OSO-045") ?? null;
+  const aliasRejections = Object.entries(aliasSearch?.counts.candidate_rejection_counts ?? {}).slice(0, 8);
   const lsInj = longSearch?.validation?.injection_recovery ?? null;
   const lsHardCentroid = longSearch?.events.filter((e) => e.flags.includes("centroid_off_target")).length ?? 0;
   const pc = validation?.positive_control;
@@ -118,6 +136,7 @@ export default function MethodsPage() {
           <a href="#classification" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Classification rules</a>
           <a href="#pixel" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pixel check</a>
           <a href="#longsearch" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Single transits</a>
+          <a href="#aliassearch" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Alias search</a>
           <a href="#sources" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Data sources</a>
           <a href="#caveats" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Caveats</a>
           <a href="#reproduce" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Reproduce</a>
@@ -462,6 +481,197 @@ export default function MethodsPage() {
         </section>
       )}
 
+      {/* Global period-alias and harmonic search */}
+      {aliasSearch && (
+        <section id="aliassearch" className="mt-16 scroll-mt-24">
+          <div className="border-b rule-strong pb-4">
+            <h2 className="font-display text-4xl text-mist-50">Global period-alias and harmonic search</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+              The extended-baseline stage refines each 54-day period only within ±1.5% in frequency, so a signal at a
+              harmonic, submultiple or sampling-window alias stays out of reach. This diagnostic stage re-searches
+              every star labelled <code>inconsistent_signal</code> over all its cached sectors without that restriction,
+              to resolve signals such as OSO-045 (TIC 78055898). It does not change any label.
+            </p>
+          </div>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                label: "Inconsistent signals searched",
+                value: fmtNum(aliasSearch.counts.n_stars),
+                hint: `${fmtNum(aliasSearch.scope.n_sectors_searched)} sectors · ${fmtCompact(aliasSearch.scope.n_cadences)} cadences · baselines ${fmtNum(aliasSearch.scope.baseline_min_days ?? 0, 0)}–${fmtNum(aliasSearch.scope.baseline_max_days ?? 0, 0)} d`,
+              },
+              {
+                label: "Alias and harmonic periods",
+                value: fmtNum(aliasSearch.counts.n_candidates_tested),
+                hint: `${aliasSearch.counts.n_original_ephemeris_candidates} match the stored ephemeris within 0.5% and are excluded`,
+              },
+              {
+                label: "Consistent new periods",
+                value: fmtNum(aliasSearch.counts.n_resolved_period),
+                hint: "strict epoch, sector, off-phase and original-dip capture cuts",
+              },
+              {
+                label: "Resolved variability · unresolved",
+                value: `${fmtNum(aliasSearch.counts.n_resolved_variability)} · ${fmtNum(aliasSearch.counts.n_unresolved)}`,
+                hint: "coherent smooth variability · neither test passed; labels unchanged",
+              },
+            ].map((s) => (
+              <div key={s.label} className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">{s.label}</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">{s.value}</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist-500">{s.hint}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 grid gap-6 lg:grid-cols-12">
+            <div className="min-w-0 space-y-4 text-sm leading-relaxed text-mist-300 lg:col-span-7">
+              <div>
+                <h3 className="font-display text-2xl text-mist-50">How the search works</h3>
+                <ol className="mt-3 list-decimal space-y-2 pl-5 marker:text-mist-500">
+                  <li>
+                    <strong className="text-mist-100">Coherent variability.</strong> Every cached sector is stitched and
+                    the raw flux is binned to 20 minutes. A global Lomb–Scargle periodogram over 0.05–30 days with
+                    frequency step 1/(5 × baseline) finds the top peak; a 61-point fine grid refines it to P_var. In each
+                    sector a Fourier series at P_var (fundamental + 4 harmonics, 4σ clipped) measures the fundamental
+                    amplitude and phase. A star counts as coherent variability only when the power at P_var is ≥{" "}
+                    {fmtNum(Number(aliasSearch.settings.var_min_power), 2)}, the median sector amplitude is ≥{" "}
+                    {fmtNum(Number(aliasSearch.settings.var_min_amplitude_ppm), 0)} ppm, the fit explains ≥{" "}
+                    {fmtNum(Number(aliasSearch.settings.var_min_explained) * 100, 0)}% of the raw scatter, the phase
+                    scatter is ≤ {fmtNum(Number(aliasSearch.settings.var_max_phase_scatter_deg), 0)}°, and at least 60% of
+                    sectors (minimum 2) show the amplitude.
+                  </li>
+                  <li>
+                    <strong className="text-mist-100">Alias and harmonic family.</strong> Base periods are the stored
+                    signal, the survey Lomb–Scargle period, the global peak and up to five BLS peaks. Each base yields
+                    itself, the ratios ×2, ×3, ×4, ÷2, ÷3, ÷4, 3/2 and 2/3, and sampling-window aliases |1/P ± m/T|
+                    for T = 1, 13.7, 27.4 and 365.25 days (m = 1, 2). Periods below 1.3 signal durations (or 0.2 days)
+                    and above baseline/2.05 are dropped; near-duplicates within 0.4% are removed.
+                  </li>
+                  <li>
+                    <strong className="text-mist-100">Refine and measure dips.</strong> Each period is refined with a
+                    phase-coherent local BLS (±1.5% in frequency) on 10-minute binned residuals, with the trial duration
+                    capped at min(signal duration, 0.3 P). Every predicted epoch is measured with a local linear baseline
+                    and counted as detected at depth ≥ 2.5σ. A period needs ≥ 3 covered and ≥ 3 detected epochs
+                    (detection fraction ≥ {fmtNum(Number(aliasSearch.settings.min_detected_fraction), 2)}), depth SNR ≥{" "}
+                    {fmtNum(Number(aliasSearch.settings.min_depth_snr), 0)}, no depth scatter (reduced χ² &gt; 5 with RMS
+                    &gt; 25% of the mean), no odd/even mismatch (&gt; 3.5σ and &gt; 15%), no sector mismatch (&gt; 3σ and
+                    &gt; 30%) and duration ≤ 0.45 P.
+                  </li>
+                  <li>
+                    <strong className="text-mist-100">Reject harmonic subsets.</strong> The folded residuals are scanned
+                    at phases 0.10–0.90 with boxes and baselines kept 2.5 durations from the primary; any dip at SNR ≥{" "}
+                    {fmtNum(Number(aliasSearch.settings.off_phase_min_snr), 1)} and depth ≥ 15% of the primary rejects the
+                    period. A dip at phase 0.5 is allowed as a secondary eclipse and recorded. At least 80% of the
+                    original detected dips (depth SNR ≥ 3 at the stored ephemeris) must line up with the candidate's
+                    primary or secondary phase. Candidates within 0.5% of the stored period are marked as the original
+                    ephemeris and never count as a resolution.
+                  </li>
+                </ol>
+              </div>
+              <div>
+                <h3 className="font-display text-2xl text-mist-50">What was rejected</h3>
+                <p className="mt-2">
+                  No alias or harmonic period survived: {aliasSearch.counts.n_resolved_period} resolved as a consistent
+                  period. The strict off-phase scan and original-dip capture removed the harmonic subsets that had
+                  looked locally consistent (for example multiples of the stored period in OSO-041 and OSO-048); the
+                  rest fail epoch-to-epoch or sector depth consistency. Counts per reason (a candidate can have more
+                  than one):
+                </p>
+                <ul className="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+                  {aliasRejections.map(([reason, count]) => (
+                    <li key={reason} className="flex justify-between gap-2 border-b hairline py-1.5">
+                      <span className="text-mist-400">{reason.replaceAll("_", " ")}</span>
+                      <span className="tnum font-semibold text-mist-100">{fmtNum(count)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                  Resolved variability: {aliasVariability.map((s) => s.id).join(", ")}. Unresolved:{" "}
+                  {aliasUnresolved.map((s) => s.id).join(", ")}. The 17 unresolved stars fail at least one variability
+                  cut and have no consistent period; the 12 variability stars pass every variability cut above. The
+                  label <code>inconsistent_signal</code> is unchanged for all 29 stars.
+                </p>
+              </div>
+            </div>
+
+            <div className="min-w-0 space-y-4 lg:col-span-5">
+              {aliasOso045 && (
+                <div className="panel rounded-2xl p-5">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+                    Worked example · resolved as coherent variability, not a planet
+                  </p>
+                  <h3 className="mt-1 font-display text-2xl text-mist-50">
+                    {aliasOso045.id} · TIC {aliasOso045.tic}
+                  </h3>
+                  <p className="mt-2 text-xs leading-relaxed text-mist-300">
+                    The stored signal is a {fmtNum(aliasOso045.signal.period_days, 4)}-day BLS ephemeris with hard flags{" "}
+                    {aliasOso045.signal.hard_flags.join(", ")}. All {aliasOso045.n_sectors} cached sectors ({" "}
+                    {aliasOso045.sectors.join(", ")}; baseline {fmtNum(aliasOso045.baseline_days, 0)} d) show a coherent
+                    smooth signal at {fmtNum(aliasOso045.variability.period_days, 4)} d: Lomb–Scargle power{" "}
+                    {fmtNum(aliasOso045.variability.power_at_period, 3)}, median sector amplitude{" "}
+                    {fmtNum(aliasOso045.variability.amplitude_ppm, 0)} ppm, {fmtNum(aliasOso045.variability.variation_explained * 100, 1)}%
+                    of the raw scatter explained, phase scatter {fmtNum(aliasOso045.variability.phase_scatter_deg ?? 0, 1)}°
+                    and amplitude in {aliasOso045.variability.n_sectors_with_amplitude} of{" "}
+                    {aliasOso045.variability.n_sectors} sectors (median sector scatter drops from{" "}
+                    {fmtNum(aliasOso045.variability.median_sector_rms_before_ppm ?? 0, 0)} to{" "}
+                    {fmtNum(aliasOso045.variability.median_sector_rms_after_ppm ?? 0, 0)} ppm).
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-mist-300">
+                    None of the {aliasOso045.period_search.n_candidates} alias or harmonic periods tested (including the
+                    ±1.5% refinement window around the stored period) passed. The closest failed candidate at{" "}
+                    {fmtNum(aliasOso045.period_search.best_failed?.period_days ?? 0, 3)} d fails depth scatter, and P₀ /
+                    P_var = {fmtNum(aliasOso045.variability.p0_ratio ?? 0, 2)} is unrelated to a harmonic. The 12.99-day
+                    transit-like dips are therefore not supported: the signal is stellar variability (spots,
+                    pulsation or a close binary can all look like this). This is not a planet and the star keeps its
+                    original label.
+                  </p>
+                  <Link href="/candidates/OSO-045" className="link-underline mt-3 inline-flex min-h-8 items-center text-xs font-semibold text-mist-100">
+                    Candidate page
+                  </Link>
+                </div>
+              )}
+              <div className="panel rounded-2xl p-5">
+                <h3 className="font-display text-2xl text-mist-50">Resolved as coherent variability</h3>
+                <div className="mt-3 overflow-x-auto thin-scroll">
+                  <table className="w-full min-w-[380px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="text-[11px] text-mist-400">
+                        <th scope="col" className="py-2 pr-2 font-semibold">Star</th>
+                        <th scope="col" className="px-2 py-2 font-semibold">P₀ (d)</th>
+                        <th scope="col" className="px-2 py-2 font-semibold">P_var (d)</th>
+                        <th scope="col" className="px-2 py-2 font-semibold">Relation</th>
+                        <th scope="col" className="py-2 pl-2 font-semibold">Amplitude</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {aliasVariability.map((s) => (
+                        <tr key={s.id} className="border-t hairline">
+                          <td className="py-2 pr-2">
+                            <Link href={`/candidates/${s.id}`} className="tnum font-semibold text-mist-100 hover:text-signal-300">
+                              {s.id}
+                            </Link>
+                          </td>
+                          <td className="tnum px-2 py-2 text-mist-300">{fmtNum(s.signal.period_days, 4)}</td>
+                          <td className="tnum px-2 py-2 font-semibold text-mist-50">{fmtNum(s.variability.period_days, 4)}</td>
+                          <td className="px-2 py-2 text-mist-400">{aliasRelationLabel(s.variability.relation_to_signal)}</td>
+                          <td className="tnum py-2 pl-2 text-mist-300">{fmtNum(s.variability.amplitude_ppm, 0)} ppm</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
+                  Note: P₀ is the stored transit-like period and P_var the fitted smooth-variability period.
+                  Variability is not identified physically; no candidate is a confirmed planet.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Validation */}
       <section id="validation" className="mt-16 scroll-mt-24">
         <div className="border-b rule-strong pb-4">
@@ -784,6 +994,8 @@ python3 -m venv .venv
 .venv/bin/python -m oso pixel
 #    single-transit and long-period search over all cached 2-minute sectors:
 .venv/bin/python -m oso longsearch
+#    global period-alias and harmonic search for inconsistent signals:
+.venv/bin/python -m oso aliassearch
 
 # 3. Dashboard
 cd web

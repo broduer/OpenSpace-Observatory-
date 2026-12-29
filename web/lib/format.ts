@@ -295,3 +295,11 @@ export function flagTitle(code: string): string {
   };
   return titles[code] ?? code.replaceAll("_", " ");
 }
+
+export function aliasRelationLabel(relation: string): string {
+  if (relation === "same_period") return "same period";
+  if (relation === "half_period_alias") return "P₀ = P_var / 2";
+  if (relation === "harmonic_2x") return "P₀ = 2 × P_var";
+  if (relation === "harmonic_3x") return "P₀ = 3 × P_var";
+  return "unrelated";
+}

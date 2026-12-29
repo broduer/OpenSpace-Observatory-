@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type {
+  AliasSearchPayload,
   Candidate,
   CandidatePayload,
   CandidateSlim,
@@ -61,6 +62,10 @@ export function getPixelCheck(): PixelCheckPayload | null {
 
 export function getLongSearch(): LongSearchPayload | null {
   return cached("longsearch", () => readJson<LongSearchPayload>("longsearch.json"));
+}
+
+export function getAliasSearch(): AliasSearchPayload | null {
+  return cached("aliassearch", () => readJson<AliasSearchPayload>("aliassearch.json"));
 }
 
 export function getPixelCandidate(id: string): PixelCandidate | null {

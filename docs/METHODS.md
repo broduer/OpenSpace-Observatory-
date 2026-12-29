@@ -142,7 +142,9 @@ For every flagged star with extra public SPOC 2-minute sectors:
    periods, transits before and after, depth statistics, the table of candidate periods
    evaluated, and any failed sector downloads. OSO IDs are reassigned after sorting by
    label, confidence and SNR on the extended results. `results/vetted_54d.json` keeps the
-   complete pre-extension records.
+   complete pre-extension records. The ±1.5% frequency restriction is deliberate, because
+   it keeps the refinement fast and phase-coherent; signals that remain inconsistent are
+   re-searched with the global alias and harmonic family of §4e.
 
 ### 4c. Pixel-level difference-image check (planet candidates)
 
@@ -397,6 +399,146 @@ existing-ephemeris counts (584 of 649 events on 125 stars) and the systematics c
 (9 common-mode, 20 trend-vetoed, 0 events ending as `blend_or_off_target`; 15 existing-signal
 events also carry a hard centroid flag).
 
+### 4e. Global period-alias and harmonic search (inconsistent signals)
+
+The extended-baseline refinement (§4b) searches only within ±1.5% in frequency of each
+54-day candidate period, so a true period at a harmonic multiple, submultiple or
+sampling-window alias remains out of reach. `python -m oso aliassearch` re-searches the
+29 stars labelled `inconsistent_signal` over every cached sector (147 sectors,
+2,256,953 cadences, baselines 51.9–2,934.4 days) without that restriction. It is a
+diagnostic stage: `oso all` runs it after `oso longsearch`; it needs no network, writes
+`results/aliassearch.json` (copied to `web/public/data/aliassearch.json`), does not
+change any star label, and no candidate is a confirmed planet. Without `--force` an
+existing file is reused only when the stored method string and star count match;
+`--limit N` analyses the first N inconsistent signals and writes only
+`results/aliassearch.limitN.json`; `--force` recomputes. This run took 202 s with 4
+workers and tested 3,458 candidate periods.
+
+**Coherent variability.** Every cached sector is stitched from
+`data/cache/proc/tic_{tic}_s{sector}.npz` (raw normalised flux and the standard
+flattened residual). The raw flux is binned to 20 minutes and a global Lomb–Scargle
+periodogram is computed over 0.05–30 days with frequency step 1/(5 × baseline); the three
+highest separated peaks (1% separation) are kept, and the top peak is refined on a
+61-point grid within ±1.5 frequency steps. At the refined period P_var, each sector is
+fitted with a Fourier series (fundamental + 4 harmonics, ordinary least squares, 4σ
+clipping, refit), giving the fundamental amplitude and phase per sector, the median
+sector scatter before and after the fit, and the raw robust scatter of the stitched
+light curve. A star counts as coherent variability when all of these hold:
+
+* Lomb–Scargle power at P_var ≥ 0.20 (evaluated exactly at the refined period);
+* median sector fundamental amplitude ≥ 1000 ppm;
+* fraction of raw scatter explained, 1 − (median sector RMS after / raw robust σ)², ≥ 0.50;
+* per-sector circular phase scatter (from the resultant length R of the sector phases) ≤ 45°;
+* at least max(2, ceil(0.6 × n_sectors)) sectors have a fundamental amplitude above 30% of
+  the median sector amplitude.
+
+**Alias and harmonic family.** Base periods are the stored signal period, the 54-day
+survey Lomb–Scargle period (`ls.period`), the global LS peak from the previous step and
+up to five stored BLS peaks (deduplicated within 0.4%). Each base contributes itself,
+eight ratios (×2, ×3, ×4, ÷2, ÷3, ÷4, 3/2, 2/3) and sampling-window aliases
+|1/P ± m/T| for T = 1, 13.7, 27.4 and 365.25 days and m = 1, 2. Periods below
+max(0.2 days, 1.3 × signal duration) or above baseline/2.05 are dropped, and candidates
+within 0.4% of an earlier period are removed (first source wins). This gives 70–162
+candidates per star and 3,458 in total; 103 of them refine to within 0.5% of the stored
+period and are marked as the original ephemeris.
+
+**Refinement and dip measurement.** The standard flattened residual (`resid`) is binned
+to 10 minutes. Each family period is refined with the phase-coherent local BLS of §4b
+(`extension.refine_ephemeris`: ±1.5% in frequency, coarse/fine/ultra-fine passes) using
+trial durations min(signal duration, 0.3 P). Every predicted epoch is measured with
+`transit.measure_events` (local linear baseline, in-transit ±0.45 duration, wings
+0.65–2.0 duration) and summarised with `transit.summarize_events` (weighted mean depth,
+per-epoch error, per-sector depths, odd/even test). A candidate period passes the base
+checks only when:
+
+* at least 3 covered epochs and at least 3 individually detected epochs (depth ≥ 2.5σ),
+  with detection fraction ≥ 0.25;
+* weighted mean depth SNR ≥ 7 and positive mean depth;
+* no epoch-depth scatter: not (reduced χ² > 5 and fractional RMS > 25% of the mean depth);
+* no odd/even mismatch: not (> 3.5σ and > 15% different);
+* no sector inconsistency: not (> 3σ and > 30% different);
+* fitted duration ≤ 0.45 P.
+
+**Harmonic-subset and off-phase checks.** Candidates that pass the base checks are
+tested further on the same binned residual:
+
+* *Original ephemeris.* A refined period within 0.5% of the stored signal period is
+  marked as the original ephemeris and never counts as a resolution (103 candidates).
+* *Off-phase dip scan.* Phases 0.10–0.90 are scanned with boxes and local baselines kept at
+  least 2.5 durations from the primary; phases within 1.5 durations of 0.5 are excluded
+  from the non-half grid, and phase 0.5 is measured separately as a possible secondary.
+  The phase step is max(0.5 × duration/P, 0.004), capped at 241 phases. A non-half-phase
+  dip with SNR ≥ 5 and depth ≥ 15% of the primary rejects the candidate; a phase-0.5
+  secondary with SNR ≥ 5 and depth ≥ 5% of the primary is allowed and recorded.
+* *Original-dip capture.* Dips detected at the stored ephemeris on the binned residual
+  (depth SNR ≥ 3) are collected. At least 80% of them must fall within
+  max(0.75 × candidate duration, 0.5 × original duration, 0.02 days) of the candidate's
+  primary or secondary phase. A period that predicts only a subset of the original dips
+  (for example a harmonic multiple of the stored period) fails this test.
+
+**Outcomes.** A star is `resolved_period` if at least one candidate passes every cut
+(best ranked by detected epochs, depth SNR and reduced χ²), otherwise
+`resolved_variability` if the variability cuts pass, otherwise `unresolved`. The payload
+records the variability metrics, the period-search rejection counts, the best failed
+candidate, and the resolution note. Rejection counts in this run (a candidate can have
+several reasons): `sector_inconsistent` 2,329; `depth_scatter` 2,304; `depth_snr_low`
+1,683; `detection_fraction_low` 1,383; `fewer_than_3_detected_epochs` 1,121;
+`odd_even_mismatch` 1,017; `fewer_than_3_covered_epochs` 522;
+`matches_original_ephemeris` 103; `original_dips_unexplained` 20; `off_phase_dips` 16.
+
+**Result: 0 consistent periods, 12 resolved as coherent variability, 17 unresolved.**
+No alias or harmonic period produced consistent dips that also capture the original
+dips. The locally consistent harmonic subsets failed the off-phase scan and/or original-dip
+capture: OSO-041 (2 candidates rejected by both checks, including 30.83 d = 6 × P₀ and
+46.24 d = 9 × P₀), OSO-048 (5 by both), OSO-051 (4 by the off-phase scan, 5 by capture),
+OSO-054 (1 by both), OSO-057 (1 by the off-phase scan, 2 by capture) and OSO-062 (3 by
+the off-phase scan, 5 by capture). Every other candidate failed depth scatter, sector consistency,
+detection fraction, epoch coverage or depth SNR (or was the stored ephemeris itself).
+
+| Star | TIC | P₀ (d) | P_var (d) | P₀ / P_var | LS power | Amplitude (ppm) | Explained | Phase scatter | Sectors with signal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| OSO-039 | 139758317 | 0.7881 | 0.7881 | 1.000 | 0.412 | 3,883 | 0.616 | 12.2° | 5/6 |
+| OSO-040 | 92880889 | 0.6906 | 1.3876 | 0.498 | 0.360 | 3,475 | 0.533 | 17.5° | 6/6 |
+| OSO-043 | 139827347 | 0.9099 | 0.9108 | 0.999 | 0.668 | 1,695 | 0.747 | 6.4° | 5/5 |
+| OSO-044 | 24449149 | 0.6966 | 1.3946 | 0.499 | 0.766 | 1,548 | 0.815 | 7.5° | 5/5 |
+| OSO-045 | 78055898 | 12.9936 | 4.0194 | 3.233 | 0.644 | 34,021 | 0.943 | 13.2° | 5/6 |
+| OSO-049 | 178350442 | 15.0973 | 3.3279 | 4.537 | 0.857 | 18,542 | 0.984 | 6.6° | 5/5 |
+| OSO-051 | 146422354 | 21.3912 | 10.2412 | 2.089 | 0.456 | 4,042 | 0.794 | 20.8° | 4/4 |
+| OSO-055 | 146380072 | 9.8104 | 1.3043 | 7.521 | 0.450 | 3,078 | 0.565 | 15.9° | 5/5 |
+| OSO-058 | 179049597 | 13.1069 | 6.1809 | 2.121 | 0.404 | 2,939 | 0.811 | 19.1° | 5/6 |
+| OSO-060 | 229080275 | 9.1241 | 3.0467 | 2.995 | 0.828 | 4,091 | 0.898 | 2.3° | 5/5 |
+| OSO-061 | 149075809 | 15.7441 | 5.5547 | 2.834 | 0.506 | 1,376 | 0.549 | 20.0° | 3/4 |
+| OSO-062 | 49614743 | 23.7906 | 3.2869 | 7.238 | 0.417 | 4,130 | 0.677 | 15.7° | 4/5 |
+
+P₀ is the stored transit-like period and P_var the fitted smooth-variability period. A
+ratio within 2% of an integer 1–8 is named `same_period` (1) or `harmonic_mx`; 0.5 is
+`half_period_alias`; everything else is `unrelated`. The 17 unresolved stars
+(OSO-041, OSO-042, OSO-046, OSO-047, OSO-048, OSO-050, OSO-052, OSO-053, OSO-054,
+OSO-056, OSO-057, OSO-059, OSO-063, OSO-064, OSO-065, OSO-066, OSO-067) each fail at
+least one variability cut (most fail amplitude, explained scatter or LS power; OSO-042,
+OSO-056, OSO-059 and OSO-065 also fail phase scatter; OSO-056 also fails the sector
+count; OSO-063 and OSO-067 have only two sectors and a 52–54-day baseline) and have no
+consistent period.
+
+**OSO-045 · TIC 78055898.** Six cached sectors (5, 6, 32, 107, 108, 109; 86,108
+cadences; baseline 2,907.3 days) show smooth variability at P_var = 4.0194 days, close
+to the 54-day survey LS period 4.0136 days (power 0.951, amplitude 48,226 ppm in the
+54-day record). The stitched global fit gives LS power 0.644, median sector fundamental
+amplitude 34,021 ppm (single-sinusoid global amplitude 29,739 ppm), 94.3% of the raw
+robust scatter 22,058 ppm explained, median sector scatter falling from 29,380 to
+5,275 ppm, phase scatter 13.2° and amplitude in 5 of 6 sectors. The stored signal at
+P₀ = 12.9936 days has hard flags `inconsistent_transit_depths` (reduced χ² 229, RMS
+255% of the mean) and `sector_inconsistent` (Sector 108 9,246 ppm vs Sector 32
+−248 ppm, 12.7σ), plus warning flags for the off-phase scan and odd/even mismatch; its
+12.9936-day BLS peak is not supported by coherent dips. Of 126 alias/harmonic candidates
+(seven bases; 2 match P₀ within 0.5%), 0 passed. The nearest failed candidate is
+6.4830 days (signal ÷ 2): 19 covered and 9 detected epochs, mean depth 420.5 ppm, depth
+SNR 10.6, but reduced χ² 14.3 and RMS 152% (depth scatter). P₀ / P_var = 3.233 is
+unrelated to an integer harmonic within 2%. OSO-045 is therefore resolved as coherent
+stellar variability; the 12.9936-day transit-like ephemeris is not supported, the label
+stays `inconsistent_signal`, and it is not a planet. Spots, pulsation or a close binary
+can all produce such smooth variability; the light curve alone does not decide which.
+
 ## 5. Classification rules
 
 Labels are applied in this priority order; the first match wins. Every test that fires
@@ -475,6 +617,18 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
   across all durations are 0/120 (0.0%), 11/120 (9.2%), 39/120 (32.5%) and 56/120 (46.7%)
   (clean 0, 11, 37 and 54); details are in `results/longsearch.json` and §4d. Shallow single
   dips are largely missed.
+* **Alias and harmonic search checks (`oso aliassearch`):** unit tests verify the family
+  construction (ratios, window aliases, bounds, de-duplication), phase-coherent variability
+  on a synthetic 2.5-day sinusoid (recovered with power > 0.5, explained > 0.9 and phase
+  scatter < 12°) and its rejection of white noise, the two-sector harmonic phase metrics,
+  every consistency cut, the off-phase scan (a 30% secondary at phase 0.5 is allowed and
+  recorded; a 40% dip at phase 0.3 rejects; a significant dip below 15% of the primary is
+  ignored), the capture fraction at primary/secondary phase, and an end-to-end synthetic
+  light curve whose true 10-day transits were stored at half the period: the search
+  resolves the 2× harmonic alias (9/9 detections, depth SNR 116, 100% original-dip
+  capture). On the real data the 54-day survey period of OSO-045 (4.0136 d) is recovered
+  at 4.0194 d, and no real alias or harmonic period passes the strict cuts (12 resolved
+  as coherent variability, 0 as a consistent period, 17 unresolved; §4e).
 
 ## 7. Reproduce
 
@@ -488,6 +642,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso report     # results/ and web/public/data/
 .venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (cached after first run)
 .venv/bin/python -m oso longsearch # single-transit and long-period search over all cached sectors (no network)
+.venv/bin/python -m oso aliassearch # global period-alias and harmonic search for inconsistent signals (no network)
 cd web && npm install && npm run build && npm run start
 ```
 
@@ -507,6 +662,12 @@ reads the cached sectors in `data/cache/proc/` (no network), writes
 a cached file without validation is not reused when validation is requested. The full run
 takes about 2.5 minutes on one CPU core
 (≈ 92 s scan, a few seconds pairing, ≈ 45 s injection validation in this environment).
+`oso aliassearch` also reads the cached sectors in `data/cache/proc/` (no network), writes
+`results/aliassearch.json` and copies it to `web/public/data/`; `--force` recomputes,
+`--limit N` restricts the run to the first N inconsistent signals and writes only
+`results/aliassearch.limitN.json`, and a cached file is reused without `--force` only
+when its method string and star count match. The full alias search took 202 s with 4
+workers (3,458 candidate periods).
 
 ## 8. Known limitations
 
@@ -526,12 +687,23 @@ takes about 2.5 minutes on one CPU core
   confirmed-planet catalogue page lists confirmed planets with discovery year 2025 or
   2026 from the NASA Exoplanet Archive; it is not part of this survey.)
 * TESS sectors are separated by gaps. A long-baseline check only covers predicted
-  transits that fall inside observed sectors, and the refined period is searched only
-  within ±1.5% in frequency of each 54-day candidate period, so an alias far from the
-  54-day estimate would not be recovered.
-* Several stars show rare deep eclipse-like dips at multiple epochs with no single
-  period that fits all of them (e.g. TIC 78055898). These are reported as inconsistent
-  signals, not as periodic eclipsing binaries; their true periods remain unresolved.
+  transits that fall inside observed sectors, and the extended-baseline stage refines
+  periods only within ±1.5% in frequency of each 54-day candidate period. The global
+  period-alias and harmonic search (§4e) tests 3,458 wider alias, harmonic and
+  window-alias periods, but only for the 29 stars labelled `inconsistent_signal`; it does
+  not re-search the other 134 flagged stars or stars with other labels, and a true period
+  outside its finite family (eight ratios, four window periods, two multipliers) or a
+  variability period outside 0.05–30 days would be missed.
+* For the 29 inconsistent signals, §4e resolves 12 as coherent periodic stellar
+  variability (including OSO-045 / TIC 78055898 at 4.0194 d; its 12.9936 d transit
+  ephemeris is not supported) and leaves 17 unresolved (neither coherent variability that
+  passes every cut nor a consistent alias/harmonic dip period). No consistent new period
+  was found. The outcome is diagnostic: labels stay `inconsistent_signal`, the physical
+  cause of the variability is not identified (spots, pulsation or a close binary can all
+  produce smooth variability), and the search relies on 10-minute binned residuals, a
+  finite phase scan (at most 241 phases at SNR ≥ 5 and depth ≥ 15% of the primary) and
+  no injection-recovery test of aliases on real sectors — only the synthetic harmonic
+  alias control in §6.
 * Eclipsing-binary and planet labels on the extended baseline use the same thresholds as
   the 54-day survey; when depths change between epochs or sectors, the label is kept
   only at low confidence (binary) or downgraded to `inconsistent_signal`. The same

@@ -780,6 +780,180 @@ export type LongSearchPayload = {
   validation: LongSearchValidation | null;
 };
 
+export type AliasSearchOffPhaseDip = {
+  phase: number;
+  depth_ppm: number;
+  depth_snr: number;
+  n_transits: number;
+  depth_ratio?: number;
+};
+
+export type AliasSearchCandidate = {
+  input_period_days: number | null;
+  source: string;
+  relation: string;
+  period_days: number | null;
+  t0: number | null;
+  duration_hours: number | null;
+  mean_depth_ppm: number | null;
+  depth_err_ppm: number | null;
+  n_transits: number;
+  n_detections: number;
+  detection_fraction: number;
+  depth_snr: number | null;
+  depth_chi2_red: number | null;
+  depth_rms_fraction: number | null;
+  odd_even_sigma: number | null;
+  odd_even_fraction: number | null;
+  sector_diff: { sigma: number; fraction: number } | null;
+  refined_depth_snr: number | null;
+  checks: Record<string, boolean>;
+  original_ephemeris: boolean;
+  off_phase_dip: AliasSearchOffPhaseDip | null;
+  secondary_eclipse: AliasSearchOffPhaseDip | null;
+  original_capture: { n_detected: number; n_captured: number; fraction: number; tolerance_days: number } | null;
+  reasons: string[];
+  passed: boolean;
+};
+
+export type AliasSearchVariability = {
+  period_days: number;
+  raw_sigma_ppm: number;
+  median_sector_rms_before_ppm: number | null;
+  median_sector_rms_after_ppm: number | null;
+  variation_explained: number;
+  phase_scatter_deg: number | null;
+  amplitude_ppm: number;
+  global_amplitude_ppm: number | null;
+  sector_amplitudes_ppm: number[];
+  sector_phases_deg: number[];
+  n_sectors_with_amplitude: number;
+  n_sectors: number;
+  ls_peak_period_days: number;
+  ls_peak_power: number;
+  ls_frequency_step: number;
+  ls_n_frequencies: number;
+  ls_peaks: Array<{ period_days: number; frequency_per_day: number; power: number }>;
+  power_at_period: number;
+  p0_ratio: number | null;
+  relation_to_signal: string;
+  needed_sectors_with_amplitude: number;
+  checks: Record<string, boolean>;
+  fail_reasons: string[];
+  passed: boolean;
+};
+
+export type AliasSearchResolution = {
+  type: "stellar_variability" | "consistent_ephemeris";
+  period_days: number;
+  note: string;
+  relation_to_signal: string;
+  p0_ratio: number | null;
+  ls_power?: number;
+  amplitude_ppm?: number;
+  global_amplitude_ppm?: number | null;
+  variation_explained?: number;
+  phase_scatter_deg?: number | null;
+  n_sectors_with_amplitude?: number;
+  n_sectors?: number;
+  t0?: number;
+  duration_hours?: number;
+  depth_ppm?: number | null;
+  depth_err_ppm?: number | null;
+  depth_snr?: number | null;
+  n_transits?: number;
+  n_detections?: number;
+  detection_fraction?: number;
+  depth_chi2_red?: number | null;
+  depth_rms_fraction?: number | null;
+  odd_even_sigma?: number | null;
+  odd_even_fraction?: number | null;
+  sector_diff?: { sigma: number; fraction: number } | null;
+  input_period_days?: number;
+  source?: string;
+  relation?: string;
+  secondary_eclipse?: AliasSearchOffPhaseDip | null;
+  original_capture?: { n_detected: number; n_captured: number; fraction: number; tolerance_days: number } | null;
+  flags?: string[];
+};
+
+export type AliasSearchStar = {
+  id: string;
+  tic: number;
+  outcome: "resolved_period" | "resolved_variability" | "unresolved";
+  label_unchanged: string;
+  baseline_days: number;
+  n_sectors: number;
+  sectors: number[];
+  n_points: number;
+  signal: {
+    period_days: number;
+    t0: number;
+    duration_hours: number;
+    depth_ppm: number | null;
+    depth_err_ppm: number | null;
+    snr: number | null;
+    n_transits: number | null;
+    depth_chi2_red: number | null;
+    odd_even_sigma: number | null;
+    odd_even_fraction: number | null;
+    flags: string[];
+    hard_flags: string[];
+  };
+  variability: AliasSearchVariability;
+  period_search: {
+    n_bases: number;
+    n_candidates: number;
+    n_original_ephemeris: number;
+    n_passed: number;
+    rejection_counts: Record<string, number>;
+    resolved_ephemerides: AliasSearchCandidate[];
+    best_failed: AliasSearchCandidate | null;
+  };
+  resolution: AliasSearchResolution | null;
+  unresolved_reasons: string[];
+};
+
+export type AliasSearchPayload = {
+  generated_at: string;
+  survey_name: string;
+  method: string;
+  settings: Record<string, number | string | number[] | string[]>;
+  scope: {
+    target_label: string;
+    n_stars: number;
+    n_sectors_searched: number;
+    sectors: number[];
+    n_cadences: number;
+    baseline_min_days: number | null;
+    baseline_max_days: number | null;
+    baseline_max_years: number | null;
+    search_runtime_s: number;
+    workers: number;
+  };
+  counts: {
+    n_stars: number;
+    n_sectors_searched: number;
+    n_cadences: number;
+    n_candidates_tested: number;
+    n_original_ephemeris_candidates: number;
+    n_stars_with_consistent_period: number;
+    n_resolved_period: number;
+    n_resolved_variability: number;
+    n_unresolved: number;
+    n_resolved_total: number;
+    resolved_period_ids: string[];
+    resolved_variability_ids: string[];
+    unresolved_ids: string[];
+    outcome_counts: Record<string, number>;
+    resolution_by_type: Record<string, number>;
+    variability_relation_counts: Record<string, number>;
+    candidate_rejection_counts: Record<string, number>;
+  };
+  stars: AliasSearchStar[];
+  notes: string[];
+};
+
 export type ValidationPayload = {
   generated_at: string;
   pipeline: string;

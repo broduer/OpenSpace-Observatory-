@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import config, extension, longsearch, pixel, pipeline, report, validate
+from . import aliassearch, config, extension, longsearch, pixel, pipeline, report, validate
 
 log = logging.getLogger("oso")
 
@@ -75,6 +75,24 @@ def cmd_longsearch(args: argparse.Namespace) -> None:
         log.info("Longsearch limited to %d targets in %.0f s; canonical results untouched", args.limit, time.time() - t0)
 
 
+def cmd_aliassearch(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = aliassearch.run_aliassearch(limit=args.limit, force=args.force)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    counts = payload.get("counts") or {}
+    if counts.get("n_stars", 0) == 0:
+        log.info("Aliassearch found no inconsistent signals to analyse")
+    elif args.limit:
+        log.info("Aliassearch limited to %d targets in %.0f s; canonical results untouched",
+                 args.limit, time.time() - t0)
+    else:
+        log.info("Aliassearch finished in %.0f s: %d resolved period, %d resolved variability, %d unresolved",
+                 time.time() - t0, counts.get("n_resolved_period", 0),
+                 counts.get("n_resolved_variability", 0), counts.get("n_unresolved", 0))
+
+
 def cmd_pixel(args: argparse.Namespace) -> None:
     t0 = time.time()
     try:
@@ -135,13 +153,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-validation", action="store_true", help="skip injection-recovery validation")
     p.set_defaults(func=cmd_longsearch)
 
+    p = sub.add_parser(
+        "aliassearch",
+        help="global period-alias and harmonic search over all sectors for inconsistent signals",
+    )
+    p.add_argument(
+        "--limit", type=int, default=None,
+        help="limit targets for a debug run (writes results/aliassearch.limitN.json only)",
+    )
+    p.add_argument("--force", action="store_true", help="recompute even if results/aliassearch.json exists")
+    p.set_defaults(func=cmd_aliassearch)
+
     p = sub.add_parser("pixel", help="pixel-level TPF difference-image check for planet candidates")
     p.add_argument("--id", default=None, help="only this OSO id (e.g. OSO-001); comma-separated ids allowed")
     p.add_argument("--limit", type=int, default=None, help="limit candidates (debugging)")
     p.add_argument("--force", action="store_true", help="replace the existing pixel-check file instead of merging")
     p.set_defaults(func=cmd_pixel)
 
-    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report")
+    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, aliassearch")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=None)
@@ -164,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         validate.run_validation(config.DEFAULT_CONFIG)
         pipeline.build_and_write_report(config.DEFAULT_CONFIG)
         longsearch.run_longsearch(force=args.force, validate=True)
+        aliassearch.run_aliassearch(force=args.force)
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0
