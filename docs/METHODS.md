@@ -32,7 +32,9 @@ Survey thresholds live in `oso/config.py`; classification thresholds are in
   files.
 * **Target pixel files:** the pixel-level check in §4c uses the public SPOC 2-minute
   target pixel files (TPFs) for the 6 planet candidates (28 sector files), cached
-  under `data/cache/pixel/raw/`.
+  under `data/cache/pixel/raw/` with their original SPOC names. A cached TPF is
+  read directly and never re-downloaded; the results record `tpf_source` per
+  sector and a top-level `cache` block.
 
 ## 2. Cleaning and detrending
 
@@ -149,10 +151,36 @@ labels. It is a first-pass localisation screen (one TESS pixel is about 21″,
 19.4–21.1″ across these TPFs; angular offsets use each TPF's WCS pixel scale
 `CDELT1`), not a point-response-function (PRF) fit and not a confirmation.
 
-* **Cadence filter:** `QUALITY == 0`, finite TIME, FLUX and POS_CORR1/2, and
-  positive aperture flux. The aperture is the bit-2 optimal aperture from the TPF
-  `APERTURE` image. TPF SAP fluxes include spacecraft systematics and background
-  changes, so each pixel is detrended locally rather than using the SAP column.
+* **Cadence filter and coverage audit:** `QUALITY == 0`, finite TIME, FLUX and
+  POS_CORR1/2, and positive aperture flux. The aperture is the bit-2 optimal
+  aperture from the TPF `APERTURE` image. TPF SAP fluxes include spacecraft
+  systematics and background changes, so each pixel is detrended locally rather
+  than using the SAP column. Cadences that fail the filter are not silently
+  dropped: every transit window is audited against the raw rows. `n_in_expected`
+  is the number of 2-minute cadence slots in the window `|t − tc| ≤ 0.45 D`
+  (`round(0.9 D / cadence)`, raised to the rows present when inclusive edges hold
+  one extra cadence); `n_in_used` is the number fitted; the rest is split into
+  `n_in_missing` (no finite-time row, a true data gap), `n_in_manual_exclude`
+  (quality bit 8, value 128: manual exclude due to an anomaly, no pointing
+  solution), `n_in_other_quality`, `n_in_no_pointing` (quality 0 but no finite
+  pointing) and `n_in_invalid_flux`. The partial-coverage test and the audit use
+  the same integer slot count (`in_transit_coverage = n_in_used / n_in_expected`);
+  when inclusive edges hold one fewer cadence than the nominal count, the empty
+  slot is counted as missing (at most one per transit; for OSO-001 nominal and
+  observed counts agree at 132 per transit). Per-sector and combined totals are
+  reported in `in_transit` blocks; the parts sum to `expected` for every transit,
+  sector and candidate.
+* **Data gaps and the rejected recovery test:** in OSO-001 Sectors 108 and 109,
+  the missing rows are placeholder rows with no time or flux (quality bit 4,
+  Earth point); the light curves hold the same gaps, so the loss is real and
+  no cadences were recovered from them (0 of 76). The manual-exclude rows carry
+  finite flux but no POS_CORR1/2. An exploratory prototype that accepted them
+  and interpolated the pointing (not kept in the repository) was rejected:
+  the Sector 109 amplitude became 8161 ± 2895 ppm (formal error 2875 ppm against
+  287 ppm before) with a −764 ppm out-of-transit flux offset, Sector 108 gave an
+  unconstrained centroid (dx 18.9 ± 149 px), other candidates degraded too, and
+  the combined OSO-001 amplitude was 806 ± 822 ppm (SNR 1.0). So 0 of the 47
+  manual-exclude cadences were recovered and the strict filter stays.
 * **Per-transit difference image:** for a transit at time `tc` with duration `D`,
   in-transit cadences are `|t − tc| ≤ 0.45 D` and the local baseline is
   `0.65 D ≤ |t − tc| ≤ 2.0 D`, clipped at `0.5 P` and kept at least `0.65 D` from
@@ -210,7 +238,7 @@ labels. It is a first-pass localisation screen (one TESS pixel is about 21″,
 
 | OSO ID | Verdict | Amplitude (ppm) | Offset (px) | Offset (″) | Sectors used | Notes |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| OSO-001 | inconclusive | 658 ± 404 (1.6σ) | 0.70 ± 0.44 | 14.5 ± 9.1 | 3/3 | S108/S109 transits 51%/55% covered; shift χ²_red in y = 9.5 |
+| OSO-001 | inconclusive | 658 ± 404 (1.6σ) | 0.70 ± 0.44 | 14.5 ± 9.1 | 3/3 | S108/S109 cadence coverage 51.5%/55.3%; 273/396 in-transit cadences used (68.9%; 76 gap, 47 manual exclude); shift χ²_red in y = 9.5 |
 | OSO-002 | on_target | 393 ± 35 (11.3σ) | 0.15 ± 0.31 | 3.2 ± 6.3 | 4/4 | 8/31 transits partial in S107; shift χ²_red in x = 18.4 |
 | OSO-003 | on_target | 229 ± 41 (5.6σ) | 0.35 ± 0.17 | 7.0 ± 3.5 | 7/7 | 11/39 transits partial in S108 |
 | OSO-004 | inconclusive | 355 ± 168 (2.1σ) | 0.23 ± 0.33 | 4.6 ± 6.6 | 1/4 | S4 excluded (−37,510 ± 2,241 ppm, 16.8σ); S31/S109 not covered |
@@ -224,12 +252,18 @@ combined 658 ± 404 ppm (SNR 1.6) with `dx = −0.33 ± 0.15 px`,
 pixel amplitude agrees with the light-curve depth (724 ± 73 ppm) and the offset
 is consistent with the target, so there is no evidence for an off-target blend;
 but the standalone pixel-level detection is below 3σ and the verdict is
-inconclusive. The two 2026 transits lose 49% (Sector 108) and 45% (Sector 109)
-of their in-transit cadences to data gaps, the per-sector centroid shifts
-disagree (reduced χ² 9.5 in y), and the control-epoch error is conservative.
-Gaia DR3 lists no neighbour within 40″. A full PRF/centroid analysis is still
-needed to confirm the transit is on target; OSO-001 remains a candidate, not a
-discovery.
+inconclusive. Each of the three transit windows holds 132 in-transit cadences
+(396 total). Sector 5 uses all 132. Sector 108 uses 68, loses 55 to data gaps
+(41.7%) and has 9 manual-exclude cadences; Sector 109 uses 73, loses 21 to gaps
+(15.9%) and has 38 manual-exclude cadences. Overall OSO-001 uses 273 of 396
+expected in-transit cadences (68.9%), loses 76 to data gaps and counts 47 as
+manual exclude (quality bit 8, no pointing solution); no cadences were
+recovered from the gap rows, and a test recovery of those 47 cadences failed
+validation (§4c), so they stay out of the fit. The per-sector
+centroid shifts disagree (reduced χ² 9.5 in y), the control-epoch error is
+conservative, and Gaia DR3 lists no neighbour within 40″. A full PRF/centroid
+analysis is still needed to confirm the transit is on target; OSO-001 remains a
+candidate, not a discovery.
 
 **OSO-002 and OSO-003** are detected at pixel level and their dimming centroids
 agree with the target within this test's precision (0.15 ± 0.31 px and
@@ -323,16 +357,19 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso vet        # full follow-up of flagged stars (network, resumable)
 .venv/bin/python -m oso extend     # re-vet flagged stars on all other public TESS sectors
 .venv/bin/python -m oso report     # results/ and web/public/data/
-.venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (network)
+.venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (cached after first run)
 cd web && npm install && npm run build && npm run start
 ```
 
 The pipeline caches downloads, processed light curves, Gaia lookups, survey results,
-vetting results and target pixel files under `data/cache/`. Re-running `vet` without
-`--force` reuses successful cached targets; delete `data/cache/vet/` to recompute
-everything. `oso pixel` writes `results/pixel_check.json` and copies it to
-`web/public/data/`; without `--force` it merges new candidates into an existing
-file, and `--id OSO-001` restricts the run to one candidate.
+vetting results and TESS target pixel files under `data/cache/`. Target pixel files
+are kept in `data/cache/pixel/raw/<SPOC name>-s_tp.fits` (original SPOC names); a
+second `oso pixel` run reads them with no network access, and the results log
+`tpfs_from_cache`, `tpfs_downloaded` and `tpfs_cached_total` in the `cache` block.
+Re-running `vet` without `--force` reuses successful cached targets; delete
+`data/cache/vet/` to recompute everything. `oso pixel` writes `results/pixel_check.json`
+and copies it to `web/public/data/`; without `--force` it merges new candidates into
+an existing file, and `--id OSO-001` restricts the run to one candidate.
 
 ## 8. Known limitations
 
@@ -370,11 +407,18 @@ file, and `--id OSO-001` restricts the run to one candidate.
   2-minute TPFs for the planet candidates only: it fits the target PSF plus
   gradients to a local difference image, uses first-order centroid offsets (which
   over-shoot for offsets near a pixel), calibrates errors from at most 400 control
-  epochs or the scatter of a few transits, and depends on data coverage (several
-  transits fall in gaps or outside a sector's TPF window). It is not a full PRF or
-  multi-source fit, and an `on_target` verdict does not confirm a signal. OSO-001 is
-  inconclusive at pixel level; the other five candidates are either `on_target` at
-  the same precision or inconclusive.
+  epochs or the scatter of a few transits, and depends on data coverage. It fits
+  only `QUALITY == 0` cadences with finite flux and pointing; manual-exclude rows
+  (quality bit 8) have no pointing solution, and a test recovery of them biased
+  the amplitude and inflated the errors, so they are counted but not used. OSO-001
+  uses 273 of 396 expected in-transit cadences (68.9%): 76 are lost to real data
+  gaps and 47 are manual exclude, and none were recovered. Expected counts use the
+  integer number of 2-minute cadence slots in the window, with at most ±1 per
+  transit from edge sampling (OSO-001 is exact at 132 per transit). Other
+  candidates also lose cadences to gaps or fall outside a sector's TPF window. It is not a full PRF or multi-source fit, and an
+  `on_target` verdict does not confirm a signal. OSO-001 is inconclusive at pixel
+  level; the other five candidates are either `on_target` at the same precision or
+  inconclusive.
 * No candidate is a confirmed planet. Follow-up requires full pixel-level PRF/centroid
   analysis (the first-pass TPF screen here is not sufficient), spectroscopy and
   radial-velocity confirmation by professional astronomers.
