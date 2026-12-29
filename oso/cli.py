@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import config, extension, pixel, pipeline, report, validate
+from . import config, extension, longsearch, pixel, pipeline, report, validate
 
 log = logging.getLogger("oso")
 
@@ -60,6 +60,21 @@ def cmd_report(_: argparse.Namespace) -> None:
     log.info("Report written: %s", summary["survey"]["followup"])
 
 
+def cmd_longsearch(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = longsearch.run_longsearch(
+            limit=args.limit, force=args.force, validate=not args.skip_validation,
+        )
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from exc
+    counts = payload.get("counts") or {}
+    if counts.get("n_events_snr_ge_7", 0) == 0:
+        log.info("Longsearch returned no events; check that cached sectors exist")
+    elif args.limit:
+        log.info("Longsearch limited to %d targets in %.0f s", args.limit, time.time() - t0)
+
+
 def cmd_pixel(args: argparse.Namespace) -> None:
     t0 = time.time()
     try:
@@ -108,6 +123,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="export results and web data")
     p.set_defaults(func=cmd_report)
 
+    p = sub.add_parser(
+        "longsearch",
+        help="single-transit and long-period search over all 2-minute sectors",
+    )
+    p.add_argument("--limit", type=int, default=None, help="limit targets (debugging)")
+    p.add_argument("--force", action="store_true", help="recompute even if results/longsearch.json exists")
+    p.add_argument("--skip-validation", action="store_true", help="skip injection-recovery validation")
+    p.set_defaults(func=cmd_longsearch)
+
     p = sub.add_parser("pixel", help="pixel-level TPF difference-image check for planet candidates")
     p.add_argument("--id", default=None, help="only this OSO id (e.g. OSO-001); comma-separated ids allowed")
     p.add_argument("--limit", type=int, default=None, help="limit candidates (debugging)")
@@ -136,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         extension.extend_followup(config.DEFAULT_CONFIG, force=args.force)
         validate.run_validation(config.DEFAULT_CONFIG)
         pipeline.build_and_write_report(config.DEFAULT_CONFIG)
+        longsearch.run_longsearch(force=args.force, validate=True)
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0

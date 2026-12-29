@@ -1,0 +1,1408 @@
+"""Dedicated single-transit and long-period search over all 2-minute SPOC sectors.
+
+The periodic pipeline (``oso survey`` / ``oso extend``) uses Box Least Squares
+on flattened light curves and therefore needs a signal to repeat several times
+inside the observed baseline. A long-period planet (period longer than a sector,
+or with only one or two transits in the data) is missed by that search. This
+module adds a separate, event-based search:
+
+1. Every cached 2-minute sector (``data/cache/proc/tic_{tic}_s{sector}.npz``)
+   is detrended with a longer 1.8-day Savitzky-Golay window, so dips lasting
+   4-12 hours are not absorbed by the trend. Systematics with smooth, multi-day
+   shapes still survive this step, so every candidate must also be a dip in the
+   standard 0.75-day flattened curve (``resid``) and must not coincide with
+   shallow events in other stars of the same sector.
+2. A box matched filter scans durations from 0.96 to 12 hours; peaks are fitted
+   with a trapezoid plus a linear baseline, measured with a local linear
+   baseline, checked for coverage, left/right half consistency and a photocenter
+   shift. Events are compared with every ephemeris the periodic pipeline
+   evaluated for that star (main signal, refined extension ephemeris, other
+   extension candidates and BLS peaks; primary and secondary phase).
+3. Events that pass the vetos are paired across sectors to test long periods
+   P >= 20 days. For every alias P = dt / n, all predicted epochs inside data
+   coverage are measured. A period is ``supported`` when at least one extra
+   epoch shows a consistent dip and none is missing, ``pair_only`` when no extra
+   epoch is covered, and ``refuted`` otherwise.
+4. Injection-recovery tests on real sectors measure the completeness as a
+   function of duration and depth.
+
+All results are candidates or dips, never confirmed planets.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import re
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.signal import savgol_filter
+
+from . import config, tess
+from .classify import implied_radius
+from .transit import _trapezoid, local_depth
+from .utils import json_clean, robust_sigma, utc_now_iso, weighted_mean
+
+log = logging.getLogger("oso")
+
+PROC_DIR = config.CACHE_DIR / "proc"
+
+# Light-curve detrending used only for this search. The 1.8-day window keeps
+# 4-12 hour dips; the standard 0.75-day resid is used as an independent veto.
+WINDOW_DAYS = 1.8
+WINDOW_N_ITER = 5
+WINDOW_NEG_SIGMA = 2.0
+WINDOW_POS_SIGMA = 4.0
+GAP_DAYS = 0.4
+
+# Box matched-filter duration grid (days), 0.96 to 12 hours.
+DURATIONS = (0.04, 0.06, 0.09, 0.13, 0.19, 0.27, 0.38, 0.50)
+POOL_SNR = 4.5            # matched-filter peak threshold (before fitting)
+DETECTION_SNR = 7.0       # local-depth significance for a reported event
+MAX_T14_DAYS = 0.55       # trapezoid duration upper bound (13.2 h)
+MAX_KEEP_PER_SECTOR = 6
+MAX_KEEP_TOTAL = 15
+MIN_COVERAGE = 0.6        # fraction of expected in-transit cadences
+MIN_HALF_RATIO = 0.25
+
+# Common-mode veto: shallow events in at least this many distinct stars of the
+# same sector within +/- this window are flagged as a likely sector systematic.
+COINCIDENCE_WINDOW_DAYS = 0.5
+COINCIDENCE_MIN_STARS = 3
+COINCIDENCE_MAX_DEPTH = 0.02
+
+# Long-period pairing.
+LONG_PERIOD_MIN_DAYS = 20.0
+MIN_DURATION_RATIO_FOR_PAIR = 1.8
+MAX_PAIRS_PER_STAR = 8
+MAX_PAIRS_KNOWN_STAR = 5
+TESS_PIXEL_ARCSEC = 21.0
+
+# Validation.
+N_INJECTION_SECTORS = 10
+INJECTION_DURATIONS = (0.08, 0.17, 0.33, 0.50)
+INJECTION_DEPTHS = (300e-6, 600e-6, 1200e-6, 2400e-6)
+INJECTION_POSITIONS = (0.3, 0.5, 0.7)
+INJECTION_FLAT_FRAC = 0.75
+
+METHOD = (
+    "Event-based single-transit search on every cached SPOC 2-minute sector: "
+    "1.8-day masked Savitzky-Golay detrending, box matched filter over 0.96-12 h, "
+    "trapezoid fit and local linear-baseline depth, standard-flatten dip consistency, "
+    "common-mode coincidence veto, single-event centroid test, comparison with all "
+    "existing ephemerides (primary and secondary phase), and pairing of clean events "
+    "not predicted by an existing ephemeris to test periods P >= 20 d with alias and "
+    "missed-epoch checks."
+)
+
+CLASSIFICATIONS = (
+    "existing_signal",
+    "common_mode_suspect",
+    "trend_suspect",
+    "blend_or_off_target",
+    "known_star_dip",
+    "eclipsing_or_variable_dip",
+    "single_transit_candidate",
+)
+PAIR_CLASSIFICATIONS = (
+    "existing_signal_long_period",
+    "known_star_long_period_pair",
+    "eclipsing_or_variable_long_period",
+    "long_period_candidate",
+)
+
+
+def _results_path() -> Path:
+    return config.RESULTS_DIR / "longsearch.json"
+
+
+def _web_path() -> Path:
+    return config.WEB_DATA_DIR / "longsearch.json"
+
+
+def _vetted_path() -> Path:
+    return config.RESULTS_DIR / "vetted_raw.json"
+
+
+# ---------------------------------------------------------------------------
+# Loading, detrending and detection
+# ---------------------------------------------------------------------------
+
+def _load_sector(path: Path) -> dict[str, Any] | None:
+    """Load one cached processed sector, keeping finite positive-flux cadences."""
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            t = np.asarray(z["time"], dtype=float)
+            flux = np.asarray(z["flux"], dtype=float)
+            resid = np.asarray(z["resid"], dtype=float)
+            cent1 = np.asarray(z["cent1"], dtype=float) if "cent1" in z else None
+            cent2 = np.asarray(z["cent2"], dtype=float) if "cent2" in z else None
+    except Exception:
+        return None
+    if len(t) == 0:
+        return None
+    good = np.isfinite(t) & np.isfinite(flux) & np.isfinite(resid) & (flux > 0)
+    if cent1 is not None:
+        cent1 = np.where(np.isfinite(cent1), cent1, np.nan)
+    if cent2 is not None:
+        cent2 = np.where(np.isfinite(cent2), cent2, np.nan)
+    if int(good.sum()) < 100:
+        return None
+    t, flux, resid = t[good], flux[good], resid[good]
+    if cent1 is not None:
+        cent1 = cent1[good]
+    if cent2 is not None:
+        cent2 = cent2[good]
+    order = np.argsort(t, kind="mergesort")
+    t, flux, resid = t[order], flux[order], resid[order]
+    if cent1 is not None:
+        cent1 = cent1[order]
+    if cent2 is not None:
+        cent2 = cent2[order]
+    return {"t": t, "flux": flux, "resid": resid, "cent1": cent1, "cent2": cent2}
+
+
+def detrend_long(
+    time: np.ndarray,
+    flux: np.ndarray,
+    window_days: float = WINDOW_DAYS,
+    polyorder: int = 2,
+    n_iter: int = WINDOW_N_ITER,
+    gap_days: float = GAP_DAYS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Remove slow trends with a long masked Savitzky-Golay filter.
+
+    Returns ``(t, residual)`` where residual = flux / trend - 1 for finite
+    positive-flux cadences, sorted in time. The window is chosen so transits of
+    a few hours to ~half a day are largely preserved.
+    """
+    t = np.asarray(time, dtype=float)
+    f = np.asarray(flux, dtype=float)
+    good = np.isfinite(t) & np.isfinite(f) & (f > 0)
+    t, f = t[good], f[good]
+    if len(t) == 0:
+        return t, f.copy()
+    order = np.argsort(t, kind="mergesort")
+    t, f = t[order], f[order]
+    trend = np.full_like(f, np.nan)
+    breaks = np.where(np.diff(t) > gap_days)[0] + 1
+    for idx in np.split(np.arange(len(t)), breaks):
+        if len(idx) < max(30, polyorder + 5):
+            continue
+        dt = float(np.median(np.diff(t[idx]))) if len(idx) > 1 else 120.0 / 86400.0
+        if not np.isfinite(dt) or dt <= 0:
+            dt = 120.0 / 86400.0
+        window = int(round(window_days / dt))
+        if window % 2 == 0:
+            window += 1
+        maxw = len(idx) if len(idx) % 2 == 1 else len(idx) - 1
+        window = min(window, maxw)
+        if window <= polyorder + 2:
+            continue
+        ti, y = t[idx], f[idx]
+        tr = savgol_filter(y, window, polyorder)
+        mask = np.zeros(len(y), dtype=bool)
+        for _ in range(n_iter):
+            resid = y - tr
+            base = resid[~mask] if np.count_nonzero(~mask) > 50 else resid
+            sigma = robust_sigma(base)
+            if not np.isfinite(sigma) or sigma <= 0:
+                break
+            new_mask = (resid < -WINDOW_NEG_SIGMA * sigma) | (resid > WINDOW_POS_SIGMA * sigma)
+            if np.count_nonzero(new_mask) == 0 or np.count_nonzero(new_mask) > 0.35 * len(y):
+                break
+            if np.array_equal(new_mask, mask):
+                break
+            yi = np.interp(ti, ti[~new_mask], y[~new_mask])
+            tr = savgol_filter(yi, window, polyorder)
+            mask = new_mask
+        trend[idx] = tr
+    bad = ~np.isfinite(trend) | (trend <= 0)
+    if np.any(bad):
+        trend[bad] = np.median(f) if np.all(bad) else np.median(f[~bad])
+    return t, f / trend - 1.0
+
+
+def _box_depth(t: np.ndarray, y: np.ndarray, tc: float, duration: float) -> float | None:
+    """Box depth with sidebands 0.75-2.0 durations on each side."""
+    adt = np.abs(t - tc)
+    inp = adt <= 0.5 * duration
+    out = (adt >= 0.75 * duration) & (adt <= 2.0 * duration)
+    if int(inp.sum()) < 8 or int(out.sum()) < 16:
+        return None
+    return float(np.mean(y[out]) - np.mean(y[inp]))
+
+
+def _nms_peaks(peaks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Greedy non-maximum suppression of matched-filter peaks within one sector."""
+    kept: list[dict[str, Any]] = []
+    for p in sorted(peaks, key=lambda q: -q["snr_mf"]):
+        ok = True
+        for q in kept:
+            sep = max(0.12, 0.6 * (p["duration"] + q["duration"]))
+            if abs(p["tc"] - q["tc"]) <= sep:
+                ok = False
+                break
+        if ok:
+            kept.append(p)
+    return kept
+
+
+def _scan_sector(
+    t: np.ndarray,
+    y: np.ndarray,
+    resid: np.ndarray,
+    durations: tuple[float, ...] = DURATIONS,
+    min_snr: float = POOL_SNR,
+) -> list[dict[str, Any]]:
+    """Box matched-filter scan of one detrended sector.
+
+    Peaks must have a positive box depth in the standard 0.75-day flattened
+    residual ``resid`` as well; this cheap pre-veto removes inverted smooth
+    trends before candidate ranking.
+    """
+    if len(t) < 200:
+        return []
+    cadence = float(np.median(np.diff(t)))
+    if not np.isfinite(cadence) or cadence <= 0:
+        return []
+    centers_idx = np.arange(0, len(t), 2)
+    tc = t[centers_idx]
+    cs = np.concatenate(([0.0], np.cumsum(y)))
+    peaks: list[dict[str, Any]] = []
+    for duration in durations:
+        i0 = np.searchsorted(t, tc - 0.5 * duration, "left")
+        i1 = np.searchsorted(t, tc + 0.5 * duration, "right")
+        l0 = np.searchsorted(t, tc - 2.0 * duration, "left")
+        l1 = np.searchsorted(t, tc - 0.75 * duration, "left")
+        r0 = np.searchsorted(t, tc + 0.75 * duration, "right")
+        r1 = np.searchsorted(t, tc + 2.0 * duration, "right")
+        n_in = i1 - i0
+        nl = l1 - l0
+        nr = r1 - r0
+        n_out = nl + nr
+        need_in = max(10, int(0.75 * duration / cadence))
+        valid = (n_in >= need_in) & (nl >= 12) & (nr >= 12) & (n_out >= 24)
+        if int(valid.sum()) < 10:
+            continue
+        mean_in = (cs[i1] - cs[i0]) / np.maximum(n_in, 1)
+        mean_out = ((cs[l1] - cs[l0]) + (cs[r1] - cs[r0])) / np.maximum(n_out, 1)
+        depth = mean_out - mean_in
+        sigma = robust_sigma(depth[valid])
+        if not np.isfinite(sigma) or sigma <= 0:
+            continue
+        snr = depth / sigma
+        snr[~valid] = -99.0
+        cand = np.where((snr >= min_snr) & (snr >= np.roll(snr, 1)) & (snr >= np.roll(snr, -1)))[0]
+        for j in cand:
+            rd = _box_depth(t, resid, float(tc[j]), duration)
+            if rd is None or rd <= 0:
+                continue
+            peaks.append({
+                "tc": float(tc[j]), "duration": float(duration), "depth": float(depth[j]),
+                "snr_mf": float(snr[j]), "sigma_mf": float(sigma), "n_in": int(n_in[j]),
+                "n_out": int(n_out[j]), "resid_box": float(rd),
+            })
+    return _nms_peaks(peaks)
+
+
+def _select_peaks(peaks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep a per-sector quota and an overall quota of peaks for fitting."""
+    if not peaks:
+        return []
+    kept = sorted(peaks, key=lambda p: -p["snr_mf"])
+    by_sector: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for p in kept:
+        by_sector[p["sector"]].append(p)
+    chosen: list[dict[str, Any]] = []
+    seen: set[tuple[int, float, float]] = set()
+    for sector in sorted(by_sector):
+        for p in sorted(by_sector[sector], key=lambda q: -q["snr_mf"])[:MAX_KEEP_PER_SECTOR]:
+            key = (p["sector"], p["tc"], p["duration"])
+            if key not in seen:
+                seen.add(key)
+                chosen.append(p)
+    for p in kept[:MAX_KEEP_TOTAL]:
+        key = (p["sector"], p["tc"], p["duration"])
+        if key not in seen:
+            seen.add(key)
+            chosen.append(p)
+    return sorted(chosen, key=lambda p: -p["snr_mf"])[:MAX_KEEP_TOTAL]
+
+
+# ---------------------------------------------------------------------------
+# Event fitting and measurements
+# ---------------------------------------------------------------------------
+
+def _fit_event(t: np.ndarray, y: np.ndarray, tc0: float, d0: float) -> dict[str, Any] | None:
+    """Trapezoid + local linear baseline fit to the detrended residual."""
+    half = max(1.5 * d0, 0.10)
+    sel = np.abs(t - tc0) <= half
+    if int(sel.sum()) < 40:
+        return None
+    x = t[sel] - tc0
+    yy = y[sel]
+    sig = robust_sigma(yy)
+    if not np.isfinite(sig) or sig <= 0:
+        return None
+    keep = (yy > -0.6) & (yy < 5.0 * sig)
+    if int(keep.sum()) >= 40:
+        x, yy = x[keep], yy[keep]
+    near = np.abs(x) <= 0.4 * d0
+    depth0 = max(float(np.clip(-np.median(yy[near]) if np.any(near) else sig, 1e-4, 0.5)), 1e-4)
+    t14_0 = float(np.clip(d0 * 1.1, 0.03, 0.45))
+    p0 = np.array([0.0, min(depth0, 0.5), t14_0, 0.7, 0.0, 0.0])
+    lo = np.array([-0.35 * t14_0, 0.0, 0.02, 0.0, -5 * sig, -5 * sig])
+    hi = np.array([0.35 * t14_0, min(0.95, max(3.0 * depth0, 0.005)), MAX_T14_DAYS, 0.99, 5 * sig, 5 * sig])
+
+    def residuals(p: np.ndarray) -> np.ndarray:
+        return _trapezoid(x, *p) - yy
+
+    try:
+        fit = least_squares(residuals, p0, bounds=(lo, hi), loss="soft_l1", f_scale=sig, max_nfev=150)
+    except Exception:
+        return None
+    shift, d_fit, t14, flat_frac, offset, slope = [float(v) for v in fit.x]
+    model = _trapezoid(x, *fit.x)
+    rchi2 = float(np.sum(((yy - model) / sig) ** 2) / max(len(x) - 6, 1))
+    return {
+        "shift": shift, "depth_fit": d_fit, "t14": t14, "flat_frac": flat_frac,
+        "ingress_frac": 0.5 * (1.0 - flat_frac), "rchi2": rchi2,
+    }
+
+
+def _event_centroid(
+    t: np.ndarray,
+    cent1: np.ndarray | None,
+    cent2: np.ndarray | None,
+    tc: float,
+    t14: float,
+) -> dict[str, Any] | None:
+    """In-transit versus out-of-transit photocenter shift for one event."""
+    if cent1 is None or cent2 is None:
+        return None
+    dt = t - tc
+    adt = np.abs(dt)
+    in_mask = adt <= 0.45 * t14
+    out_mask = (adt >= 0.65 * t14) & (adt <= 2.0 * t14)
+    if int(in_mask.sum()) < 8 or int(out_mask.sum()) < 16:
+        return None
+    vals: list[tuple[float, float]] = []
+    for arr in (np.asarray(cent1, dtype=float), np.asarray(cent2, dtype=float)):
+        good_in = in_mask & np.isfinite(arr)
+        good_out = out_mask & np.isfinite(arr)
+        if int(good_in.sum()) < 8 or int(good_out.sum()) < 16:
+            return None
+        x_in, y_in = dt[good_in], arr[good_in]
+        x_out, y_out = dt[good_out], arr[good_out]
+        coef = np.polyfit(x_out, y_out, 1)
+        res = y_out - np.polyval(coef, x_out)
+        sigma = robust_sigma(res)
+        if np.isfinite(sigma) and sigma > 0:
+            k = np.abs(res) < 3.5 * sigma
+            if int(k.sum()) >= 8:
+                coef = np.polyfit(x_out[k], y_out[k], 1)
+                res = y_out[k] - np.polyval(coef, x_out[k])
+                sigma = robust_sigma(res)
+        if not np.isfinite(sigma) or sigma <= 0:
+            return None
+        shift = float(np.median(y_in - np.polyval(coef, x_in)))
+        err = float(1.2533 * sigma * math.sqrt(1.0 / len(y_in) + 1.0 / len(y_out)))
+        if not np.isfinite(shift) or not np.isfinite(err) or err <= 0:
+            return None
+        vals.append((shift, err))
+    (dx, dx_err), (dy, dy_err) = vals
+    significance = math.sqrt((dx / dx_err) ** 2 + (dy / dy_err) ** 2)
+    return {
+        "dx": dx, "dx_err": dx_err, "dy": dy, "dy_err": dy_err,
+        "significance": float(significance), "offset_px": float(math.hypot(dx, dy)),
+        "offset_arcsec": float(math.hypot(dx, dy) * TESS_PIXEL_ARCSEC),
+    }
+
+
+def _refine_event(
+    t: np.ndarray,
+    y: np.ndarray,
+    resid: np.ndarray,
+    cent1: np.ndarray | None,
+    cent2: np.ndarray | None,
+    tc0: float,
+    d0: float,
+    sector: int,
+    min_coverage: float = MIN_COVERAGE,
+) -> dict[str, Any] | None:
+    """Fit one peak and return a measured event, or None if it fails the cuts."""
+    fit = _fit_event(t, y, tc0, d0)
+    if fit is None:
+        return None
+    tc = tc0 + fit["shift"]
+    t14 = fit["t14"]
+    if not np.isfinite(t14) or t14 > MAX_T14_DAYS + 1e-6 or t14 < 0.02:
+        return None
+    meas = local_depth(t, 1.0 + y, tc, t14, in_frac=0.45, out_in=0.65, out_out=2.0, min_in=8, min_out=16)
+    if meas is None or not np.isfinite(meas["depth"]) or meas["depth"] <= 0 or meas["depth_err"] <= 0:
+        return None
+    cadence = float(np.median(np.diff(t)))
+    expected = 0.9 * t14 / cadence if cadence > 0 else 0.0
+    coverage = meas["n_in"] / expected if expected > 0 else 0.0
+    dt = t - tc
+    nl = int(np.count_nonzero((dt >= -2.0 * t14) & (dt <= -0.65 * t14)))
+    nr = int(np.count_nonzero((dt >= 0.65 * t14) & (dt <= 2.0 * t14)))
+    if coverage < min_coverage or nl < 10 or nr < 10:
+        return None
+    left = (dt >= -0.45 * t14) & (dt < 0.0)
+    right = (dt >= 0.0) & (dt <= 0.45 * t14)
+    out = (np.abs(dt) >= 0.65 * t14) & (np.abs(dt) <= 2.0 * t14)
+    if int(left.sum()) < 4 or int(right.sum()) < 4 or int(out.sum()) < 16:
+        return None
+    xo, yo = dt[out], (1.0 + y)[out]
+    coef = np.polyfit(xo, yo, 1)
+    res = yo - np.polyval(coef, xo)
+    sigma = robust_sigma(res)
+    if np.isfinite(sigma) and sigma > 0:
+        k = np.abs(res) < 3.5 * sigma
+        if int(k.sum()) >= 8:
+            coef = np.polyfit(xo[k], yo[k], 1)
+    dleft = -float(np.median((1.0 + y)[left] - np.polyval(coef, dt[left])))
+    dright = -float(np.median((1.0 + y)[right] - np.polyval(coef, dt[right])))
+    if dleft < MIN_HALF_RATIO * meas["depth"] or dright < MIN_HALF_RATIO * meas["depth"]:
+        return None
+    half_ratio = float(min(dleft, dright) / max(dleft, dright)) if max(dleft, dright) > 0 else 0.0
+
+    rm = local_depth(t, 1.0 + resid, tc, t14, in_frac=0.45, out_in=0.65, out_out=2.0, min_in=8, min_out=16)
+    rd = float(rm["depth"]) if rm is not None else None
+    re_ = float(rm["depth_err"]) if rm is not None else None
+    rsnr = float(rd / re_) if (rd is not None and re_ is not None and re_ > 0) else None
+    centroid = _event_centroid(t, cent1, cent2, tc, t14)
+    return {
+        "sector": int(sector), "tc": float(tc), "t14": float(t14),
+        "depth": float(meas["depth"]), "depth_err": float(meas["depth_err"]),
+        "snr": float(meas["depth"] / meas["depth_err"]),
+        "n_in": int(meas["n_in"]), "n_out": int(meas["n_out"]), "coverage": float(coverage),
+        "flat_frac": float(fit["flat_frac"]), "ingress_frac": float(fit["ingress_frac"]),
+        "rchi2": float(fit["rchi2"]), "half_ratio": half_ratio,
+        "resid_depth": rd, "resid_depth_err": re_, "resid_snr": rsnr,
+        "resid_ratio": float(rd / meas["depth"]) if rd is not None else None,
+        "centroid": centroid,
+    }
+
+
+def _star_sector_files(tic: int) -> list[tuple[int, Path]]:
+    out: list[tuple[int, Path]] = []
+    for path in sorted(Path(PROC_DIR).glob(f"tic_{int(tic)}_s*.npz")):
+        m = re.search(r"_s(\d+)\.npz$", path.name)
+        if m:
+            out.append((int(m.group(1)), path))
+    return sorted(out)
+
+
+def _search_star(record: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int, int, int]:
+    """Search every cached sector of one star.
+
+    Returns (refined events, n_sectors, n_raw_peaks, n_kept_peaks, n_cadences).
+    """
+    peaks: list[dict[str, Any]] = []
+    sectors: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]] = {}
+    n_cadences = 0
+    files = _star_sector_files(int(record["tic"]))
+    for sector, path in files:
+        data = _load_sector(path)
+        if data is None:
+            continue
+        t, y = detrend_long(data["t"], data["flux"])
+        if len(t) < 200:
+            continue
+        # _load_sector sorts by time and detrend_long keeps that order.
+        resid = data["resid"]
+        n_cadences += len(t)
+        sectors[sector] = (t, y, resid, data["cent1"], data["cent2"])
+        for peak in _scan_sector(t, y, resid):
+            peak["sector"] = sector
+            peaks.append(peak)
+    n_raw = len(peaks)
+    chosen = _select_peaks(peaks)
+    events: list[dict[str, Any]] = []
+    for peak in chosen:
+        t, y, resid, cent1, cent2 = sectors[peak["sector"]]
+        ev = _refine_event(t, y, resid, cent1, cent2, peak["tc"], peak["duration"], peak["sector"])
+        if ev is not None:
+            ev["snr_mf"] = float(peak["snr_mf"])
+            events.append(ev)
+    return events, len(sectors), n_raw, len(chosen), n_cadences
+
+
+# ---------------------------------------------------------------------------
+# Ephemeris comparison, common-mode flag and classification
+# ---------------------------------------------------------------------------
+
+def _full_ephemerides(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every primary ephemeris the periodic pipeline evaluated for this star."""
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, float, float]] = set()
+
+    def add(source: str, period: Any, t0: Any, duration_hours: Any) -> None:
+        try:
+            p = float(period)
+            t_zero = float(t0)
+        except (TypeError, ValueError):
+            return
+        if not (np.isfinite(p) and p > 0 and np.isfinite(t_zero)):
+            return
+        try:
+            dur_h = float(duration_hours)
+        except (TypeError, ValueError):
+            dur_h = 0.0
+        if not np.isfinite(dur_h) or dur_h < 0:
+            dur_h = 0.0
+        key = (source, round(p, 6), round(t_zero, 6))
+        if key in seen:
+            return
+        seen.add(key)
+        out.append({"source": source, "period_days": p, "t0": t_zero,
+                    "duration_hours": dur_h, "duration_days": dur_h / 24.0})
+
+    signal = record.get("signal") or {}
+    add("signal", signal.get("period_days"), signal.get("t0"), signal.get("duration_hours"))
+    extension = record.get("extension") or {}
+    refined = extension.get("refined") or {}
+    add("extension_refined", refined.get("period_days"), refined.get("t0"), refined.get("duration_hours"))
+    for i, cand in enumerate(extension.get("candidates_evaluated") or []):
+        add(f"extension_candidate_{i + 1}", cand.get("period_days"), cand.get("t0"), cand.get("duration_hours"))
+    for i, peak in enumerate((record.get("bls") or {}).get("peaks") or []):
+        dur = peak.get("duration")
+        add(f"bls_peak_{i + 1}", peak.get("period"), peak.get("t0"),
+            float(dur) * 24.0 if dur is not None else None)
+    return out
+
+
+def _match_ephemeris(record: dict[str, Any], tc: float, t14: float) -> dict[str, Any] | None:
+    """Match an event time against existing ephemerides at primary/secondary phase."""
+    best: dict[str, Any] | None = None
+    for eph in _full_ephemerides(record):
+        period = eph["period_days"]
+        phase_days = ((tc - eph["t0"] + 0.5 * period) % period) - 0.5 * period
+        tolerance = max(1.2 * t14, 0.5 * max(eph["duration_days"], t14) + 0.01, 0.06)
+        if abs(phase_days) <= tolerance:
+            kind = "primary"
+        elif abs(abs(phase_days) - 0.5 * period) <= tolerance:
+            kind = "secondary"
+        else:
+            continue
+        score = abs(phase_days) if kind == "primary" else abs(abs(phase_days) - 0.5 * period)
+        if best is not None and score >= best["_score"]:
+            continue
+        best = {
+            "kind": kind, "source": eph["source"], "period_days": period, "t0": eph["t0"],
+            "duration_hours": eph["duration_hours"], "phase_days": float(phase_days),
+            "phase_fraction": float(phase_days / period), "tolerance_days": float(tolerance),
+            "_score": score,
+        }
+    if best is not None:
+        best.pop("_score", None)
+    return best
+
+
+def _flag_common_mode(events_by_id: dict[str, list[dict[str, Any]]], records: dict[str, dict[str, Any]]) -> None:
+    """Set ``n_coincident`` and ``common_mode`` on every refined event.
+
+    The coincidence pool holds shallow (depth < 2%) events with local SNR >= 5
+    on stars that are not known objects. A sector systematic shows up as a dip
+    at the same time in several unrelated stars, whereas real transits are not
+    synchronized across the field.
+    """
+    pool: dict[int, list[tuple[str, float]]] = defaultdict(list)
+    for oid, events in events_by_id.items():
+        if (records.get(oid) or {}).get("label") == "known_object":
+            continue
+        for ev in events:
+            if ev["snr"] >= 5.0 and ev["depth"] < COINCIDENCE_MAX_DEPTH:
+                pool[ev["sector"]].append((oid, ev["tc"]))
+    for oid, events in events_by_id.items():
+        label = (records.get(oid) or {}).get("label")
+        for ev in events:
+            if ev["snr"] < 5.0:
+                ev["n_coincident"] = 0
+                ev["common_mode"] = False
+                continue
+            in_pool = label != "known_object" and ev["depth"] < COINCIDENCE_MAX_DEPTH
+            if not in_pool:
+                ev["n_coincident"] = 1
+                ev["common_mode"] = False
+                continue
+            near = {star for star, tc in pool.get(ev["sector"], []) if abs(tc - ev["tc"]) <= COINCIDENCE_WINDOW_DAYS}
+            ev["n_coincident"] = len(near)
+            ev["common_mode"] = len(near) >= COINCIDENCE_MIN_STARS
+
+
+def _classify_event(record: dict[str, Any], ev: dict[str, Any]) -> None:
+    """Attach flags, classification, planet_like and implied radius to an event."""
+    t14 = float(ev["t14"])
+    depth = float(ev["depth"])
+    rd, rs, rr = ev.get("resid_depth"), ev.get("resid_snr"), ev.get("resid_ratio")
+    if t14 > 0.27:
+        resid_ok = bool(rd is not None and rd > 0 and rs is not None and rs >= 2.0
+                        and (rr is None or rr >= 0.15))
+    else:
+        resid_ok = bool(rd is not None and rd > 0 and rs is not None and rs >= 0.5)
+    ev["resid_ok"] = resid_ok
+    common = bool(ev.get("common_mode"))
+    centroid = ev.get("centroid")
+    centroid_sig = float(centroid["significance"]) if centroid else None
+    centroid_offset = float(centroid["offset_px"]) if centroid else None
+    centroid_hard = bool(centroid is not None and centroid_sig is not None
+                         and centroid_sig > 4.0 and centroid_offset is not None and centroid_offset > 0.02)
+    centroid_warn = bool(centroid is not None and centroid_sig is not None and centroid_sig > 4.0 and not centroid_hard)
+    ev["centroid_hard"] = centroid_hard
+
+    star_label = record.get("label") or ""
+    eph = ev.get("ephemeris_match")
+    ingress = float(ev.get("ingress_frac") or 0.0)
+    half_ratio = float(ev.get("half_ratio") or 0.0)
+    deep = depth >= 0.02
+    v_hard = ingress > 0.38 and depth > 0.003
+    v_mild = ingress > 0.38 and depth <= 0.003
+    long_duration = t14 > 0.45
+    eb_like = star_label == "eclipsing_binary_candidate" or deep or v_hard or half_ratio < 0.5 or long_duration
+
+    flags: list[str] = []
+    if eph is not None:
+        flags.append("ephemeris_primary" if eph["kind"] == "primary" else "ephemeris_secondary")
+    if common:
+        flags.append("common_mode")
+    if not resid_ok:
+        flags.append("resid_veto")
+    if centroid_hard:
+        flags.append("centroid_off_target")
+    elif centroid_warn:
+        flags.append("centroid_high_sigma")
+    if v_hard:
+        flags.append("v_shaped_hard")
+    elif v_mild:
+        flags.append("v_shaped_mild")
+    if deep:
+        flags.append("deep_dip")
+    if long_duration:
+        flags.append("long_duration")
+    if half_ratio < 0.5:
+        flags.append("half_asymmetric")
+    if star_label == "known_object":
+        flags.append("known_star")
+    elif star_label == "eclipsing_binary_candidate":
+        flags.append("host_eclipsing_candidate")
+    elif star_label == "variable_candidate":
+        flags.append("host_variable_candidate")
+    elif star_label == "blend_candidate":
+        flags.append("host_blend_candidate")
+    ev["flags"] = flags
+
+    if eph is not None:
+        classification = "existing_signal"
+    elif common:
+        classification = "common_mode_suspect"
+    elif not resid_ok:
+        classification = "trend_suspect"
+    elif centroid_hard:
+        classification = "blend_or_off_target"
+    elif star_label == "known_object":
+        classification = "known_star_dip"
+    elif eb_like:
+        classification = "eclipsing_or_variable_dip"
+    else:
+        classification = "single_transit_candidate"
+    ev["classification"] = classification
+
+    radius = implied_radius(depth, (record.get("stellar") or {}).get("radius_rsun"))
+    ev["implied_radius_rjup"] = radius.get("radius_rjup")
+    ev["implied_radius_rearth"] = radius.get("radius_rearth")
+    planet_like = bool(
+        classification == "single_transit_candidate"
+        and depth <= 0.02
+        and half_ratio >= 0.6
+        and 0.03 <= t14 <= 0.42
+        and (ingress <= 0.38 or depth <= 0.003)
+        and (ev["implied_radius_rjup"] is None or ev["implied_radius_rjup"] <= 2.5)
+    )
+    ev["planet_like"] = planet_like
+    ev["id"] = record.get("id")
+    ev["tic"] = int(record["tic"])
+    ev["star_label"] = star_label
+
+
+# ---------------------------------------------------------------------------
+# Long-period pairing
+# ---------------------------------------------------------------------------
+
+def _load_star_segments(tic: int) -> list[dict[str, Any]]:
+    """Load and detrend all cached sectors of a star as contiguous segments."""
+    segments: list[dict[str, Any]] = []
+    for sector, path in _star_sector_files(tic):
+        data = _load_sector(path)
+        if data is None:
+            continue
+        t, y = detrend_long(data["t"], data["flux"])
+        if len(t) < 200:
+            continue
+        breaks = np.where(np.diff(t) > GAP_DAYS)[0] + 1
+        for idx in np.split(np.arange(len(t)), breaks):
+            if len(idx) >= 50:
+                segments.append({"sector": sector, "t": t[idx], "y": y[idx]})
+    segments.sort(key=lambda s: float(s["t"][0]))
+    return segments
+
+
+def _epoch_at(
+    segments: list[dict[str, Any]], tc: float, t14: float,
+    min_coverage: float = MIN_COVERAGE,
+) -> dict[str, Any]:
+    """Measure a predicted epoch if it is covered by data well enough."""
+    for seg in segments:
+        t = seg["t"]
+        if tc < float(t[0]) - 0.5 * t14 or tc > float(t[-1]) + 0.5 * t14:
+            continue
+        lo = int(np.searchsorted(t, tc - 2.1 * t14, "left"))
+        hi = int(np.searchsorted(t, tc + 2.1 * t14, "right"))
+        if hi - lo < 24:
+            return {"covered": False}
+        ts, ys = t[lo:hi], seg["y"][lo:hi]
+        meas = local_depth(ts, 1.0 + ys, tc, t14, in_frac=0.45, out_in=0.65, out_out=2.0,
+                           min_in=8, min_out=16)
+        if meas is None or meas["depth_err"] <= 0:
+            return {"covered": False}
+        cadence = float(np.median(np.diff(ts)))
+        expected = 0.9 * t14 / cadence if cadence > 0 else 0.0
+        coverage = meas["n_in"] / expected if expected > 0 else 0.0
+        dt = ts - tc
+        nl = int(np.count_nonzero((dt >= -2.0 * t14) & (dt <= -0.65 * t14)))
+        nr = int(np.count_nonzero((dt >= 0.65 * t14) & (dt <= 2.0 * t14)))
+        if coverage < min_coverage or nl < 6 or nr < 6:
+            return {"covered": False}
+        return {
+            "covered": True, "sector": int(seg["sector"]), "tc": float(tc),
+            "depth": float(meas["depth"]), "depth_err": float(meas["depth_err"]),
+            "snr": float(meas["depth"] / meas["depth_err"]), "coverage": float(coverage),
+        }
+    return {"covered": False}
+
+
+def _eval_alias(
+    a: dict[str, Any], b: dict[str, Any], n: int, period: float,
+    segments: list[dict[str, Any]], d_mean: float, pair_err: float,
+) -> dict[str, Any]:
+    """Test P = (tc_b - tc_a) / n at every predicted epoch inside data coverage."""
+    t14 = 0.5 * (float(a["t14"]) + float(b["t14"]))
+    tc_a = float(a["tc"])
+    extra: list[dict[str, Any]] = []
+    n_covered = n_detected = n_missed = 0
+    for seg in segments:
+        t = seg["t"]
+        k_lo = int(math.ceil((float(t[0]) - tc_a) / period))
+        k_hi = int(math.floor((float(t[-1]) - tc_a) / period))
+        if k_hi < k_lo:
+            continue
+        for k in range(k_lo, k_hi + 1):
+            if k == 0 or k == n:
+                continue
+            tc_pred = tc_a + k * period
+            if abs(tc_pred - float(a["tc"])) < 0.15 or abs(tc_pred - float(b["tc"])) < 0.15:
+                continue
+            meas = _epoch_at([seg], tc_pred, t14)
+            if not meas.get("covered"):
+                continue
+            n_covered += 1
+            depth, err = float(meas["depth"]), float(meas["depth_err"])
+            snr = float(meas["snr"])
+            scale = max(err, pair_err)
+            low = max(0.0, 0.33 * d_mean - 2.0 * scale)
+            high = 2.5 * d_mean + 3.0 * scale
+            consistent = bool(snr >= 2.0 and low <= depth <= high)
+            if consistent:
+                n_detected += 1
+            else:
+                n_missed += 1
+            if len(extra) < 10:
+                extra.append({
+                    "tc_btjd": float(tc_pred), "sector": int(meas["sector"]),
+                    "depth_ppm": depth * 1e6, "depth_err_ppm": err * 1e6, "snr": snr,
+                    "coverage": float(meas["coverage"]), "consistent": consistent,
+                })
+    if n_missed > 0:
+        status = "refuted"
+    elif n_detected >= 1:
+        status = "supported"
+    else:
+        status = "pair_only"
+    return {
+        "period_days": float(period), "alias_n": int(n), "status": status,
+        "n_covered_extra": n_covered, "n_detected_extra": n_detected,
+        "n_missed_extra": n_missed, "extra_epochs": extra,
+    }
+
+
+def _pair_duration_ok(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    t14a, t14b = float(a["t14"]), float(b["t14"])
+    if max(t14a, t14b) / min(t14a, t14b) > MIN_DURATION_RATIO_FOR_PAIR:
+        return False
+    da, db = float(a["depth"]), float(b["depth"])
+    err = math.hypot(float(a["depth_err"]), float(b["depth_err"]))
+    return abs(da - db) <= max(3.0 * err, 0.35 * max(da, db))
+
+
+def _existing_period_match(record: dict[str, Any], period: float, tol: float = 0.015) -> str | None:
+    for eph in _full_ephemerides(record):
+        if abs(period - eph["period_days"]) / eph["period_days"] <= tol:
+            return eph["source"]
+    return None
+
+
+def _search_long_periods(
+    record: dict[str, Any], events: list[dict[str, Any]], segments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Pair clean events across sectors and test long periods."""
+    label = record.get("label") or ""
+    # Events already predicted by an existing ephemeris carry no new timing
+    # information: any long period built from them is an alias of the known
+    # signal. Only events not matched to an existing ephemeris enter the pool.
+    clean = [
+        e for e in events
+        if e["snr"] >= DETECTION_SNR and e.get("resid_ok") and not e.get("common_mode")
+        and not e.get("centroid_hard") and e.get("ephemeris_match") is None
+    ]
+    cap = MAX_PAIRS_KNOWN_STAR if label == "known_object" else MAX_PAIRS_PER_STAR
+    clean = sorted(sorted(clean, key=lambda e: -e["snr"])[:cap], key=lambda e: e["tc"])
+    if len(clean) < 2 or not segments:
+        return []
+
+    alias_results: list[dict[str, Any]] = []
+    for i in range(len(clean)):
+        for j in range(i + 1, len(clean)):
+            a, b = clean[i], clean[j]
+            dt = float(b["tc"]) - float(a["tc"])
+            if dt < LONG_PERIOD_MIN_DAYS:
+                continue
+            if not _pair_duration_ok(a, b):
+                continue
+            d_mean, _ = weighted_mean([a["depth"], b["depth"]], [a["depth_err"], b["depth_err"]])
+            if not np.isfinite(d_mean) or d_mean <= 0:
+                d_mean = 0.5 * (float(a["depth"]) + float(b["depth"]))
+            pair_err = math.hypot(float(a["depth_err"]), float(b["depth_err"]))
+            n_max = int(dt // LONG_PERIOD_MIN_DAYS)
+            for n in range(1, n_max + 1):
+                period = dt / n
+                if period < LONG_PERIOD_MIN_DAYS - 1e-9:
+                    continue
+                res = _eval_alias(a, b, n, period, segments, float(d_mean), pair_err)
+                res.update({
+                    "a": a, "b": b, "dt_days": dt, "depth_ppm": float(d_mean) * 1e6,
+                    "pair_err_ppm": pair_err * 1e6,
+                    "duration_hours": 12.0 * (float(a["t14"]) + float(b["t14"])),
+                })
+                alias_results.append(res)
+
+    def candidate_public(res: dict[str, Any], aliases: list[float] | None = None) -> dict[str, Any]:
+        a, b = res["a"], res["b"]
+        star_label = record.get("label") or ""
+        existing = _existing_period_match(record, res["period_days"])
+        both_existing = a.get("ephemeris_match") is not None and b.get("ephemeris_match") is not None
+        def _eb_shape(ev: dict[str, Any]) -> bool:
+            ing = float(ev.get("ingress_frac") or 0.0)
+            return bool(
+                float(ev["depth"]) >= 0.02
+                or (ing > 0.38 and float(ev["depth"]) > 0.003)
+                or float(ev.get("half_ratio") or 0.0) < 0.5
+                or float(ev["t14"]) > 0.45
+            )
+
+        eb_like = (
+            star_label == "eclipsing_binary_candidate"
+            or _eb_shape(a) or _eb_shape(b)
+        )
+        if existing is not None or both_existing:
+            classification = "existing_signal_long_period"
+        elif star_label == "known_object":
+            classification = "known_star_long_period_pair"
+        elif eb_like:
+            classification = "eclipsing_or_variable_long_period"
+        else:
+            classification = "long_period_candidate"
+        planet_like = bool(
+            classification == "long_period_candidate"
+            and a.get("planet_like") and b.get("planet_like")
+        )
+        flags: list[str] = []
+        if existing is not None:
+            flags.append("matches_existing_period")
+        if both_existing:
+            flags.append("both_events_existing_signal")
+        if res["status"] == "pair_only":
+            flags.append("pair_only")
+        if res["status"] == "supported":
+            flags.append("supported_by_extra_epochs")
+        if res["n_missed_extra"] > 0:
+            flags.append("missed_epochs")
+        if star_label == "known_object":
+            flags.append("known_star")
+        if star_label == "eclipsing_binary_candidate":
+            flags.append("host_eclipsing_candidate")
+        if a.get("planet_like") and b.get("planet_like"):
+            flags.append("both_events_planet_like")
+        # Events on the same star that are not predicted by this period.
+        predicted = []
+        for k in range(-400, 401):
+            tc_pred = float(a["tc"]) + k * float(res["period_days"])
+            if tc_pred < float(segments[0]["t"][0]) - 2.0 or tc_pred > float(segments[-1]["t"][-1]) + 2.0:
+                if k > 0 and tc_pred > float(segments[-1]["t"][-1]) + 2.0:
+                    break
+                continue
+            predicted.append(tc_pred)
+        n_other = 0
+        for ev in events:
+            if ev is a or ev is b or ev["snr"] < DETECTION_SNR:
+                continue
+            tol = max(0.3, 1.5 * float(ev["t14"]))
+            if not any(abs(float(ev["tc"]) - tp) <= tol for tp in predicted):
+                n_other += 1
+        out = {
+            "id": record.get("id"), "tic": int(record["tic"]), "star_label": star_label,
+            "classification": classification, "planet_like": planet_like, "flags": flags,
+            "period_days": float(res["period_days"]), "aliases_tested": None,
+            "alias_n": int(res["alias_n"]), "status": res["status"],
+            "n_covered_extra": int(res["n_covered_extra"]),
+            "n_detected_extra": int(res["n_detected_extra"]),
+            "n_missed_extra": int(res["n_missed_extra"]),
+            "depth_ppm": float(res["depth_ppm"]), "depth_err_ppm": float(res["pair_err_ppm"]),
+            "duration_hours": float(res["duration_hours"]),
+            "dt_days": float(res["dt_days"]), "n_other_clean_events": int(n_other),
+            "defining_events": [
+                {"sector": int(a["sector"]), "tc_btjd": float(a["tc"]),
+                 "duration_hours": float(a["t14"]) * 24.0, "depth_ppm": float(a["depth"]) * 1e6,
+                 "snr": float(a["snr"]), "ephemeris_matched": a.get("ephemeris_match") is not None},
+                {"sector": int(b["sector"]), "tc_btjd": float(b["tc"]),
+                 "duration_hours": float(b["t14"]) * 24.0, "depth_ppm": float(b["depth"]) * 1e6,
+                 "snr": float(b["snr"]), "ephemeris_matched": b.get("ephemeris_match") is not None},
+            ],
+            "extra_epochs": res["extra_epochs"],
+        }
+        if aliases is not None:
+            out["alias_periods"] = [float(p) for p in aliases]
+            out["n_alias_periods"] = len(aliases)
+        return out
+
+    candidates: list[dict[str, Any]] = []
+    supported = [r for r in alias_results if r["status"] == "supported"]
+    supported.sort(key=lambda r: (-r["n_detected_extra"], -r["n_covered_extra"], -r["depth_ppm"]))
+    used_periods: list[float] = []
+    for res in supported:
+        if any(abs(res["period_days"] - p) / p < 0.01 for p in used_periods):
+            continue
+        used_periods.append(res["period_days"])
+        cand = candidate_public(res)
+        cand["aliases_tested"] = None
+        candidates.append(cand)
+        if len(candidates) >= 3:
+            break
+    if candidates:
+        return candidates
+
+    pair_only = [r for r in alias_results if r["status"] == "pair_only" and r["alias_n"] == 1]
+    if not pair_only:
+        return []
+    pair_only.sort(key=lambda r: (-(float(r["a"]["snr"]) + float(r["b"]["snr"])), -r["dt_days"]))
+    best = pair_only[0]
+    family = [r for r in alias_results
+              if r["a"] is best["a"] and r["b"] is best["b"] and r["status"] == "pair_only"]
+    aliases = sorted({round(r["period_days"], 6) for r in family if r["alias_n"] > 1}, reverse=True)
+    cand = candidate_public(best, aliases=aliases[:12])
+    cand["n_alias_periods"] = len(aliases)
+    return [cand]
+
+
+# ---------------------------------------------------------------------------
+# Injection-recovery validation
+# ---------------------------------------------------------------------------
+
+def _pick_injection_sectors(count: int = N_INJECTION_SECTORS) -> list[tuple[int, int, Path]]:
+    """Deterministically choose well-sampled cached sectors across the archive."""
+    files: list[tuple[int, int, Path]] = []
+    for path in sorted(Path(PROC_DIR).glob("tic_*_s*.npz")):
+        m = re.match(r"tic_(\d+)_s(\d+)\.npz$", path.name)
+        if m:
+            files.append((int(m.group(2)), int(m.group(1)), path))
+    if not files:
+        return []
+    # Evenly spaced by sector then TIC; keep sectors whose longest segment is
+    # long enough for a 12-hour dip plus out-of-transit wings.
+    step = max(1, len(files) // max(count * 4, 1))
+    picked: list[tuple[int, int, Path]] = []
+    for idx in range(0, len(files), step):
+        sector, tic, path = files[idx]
+        data = _load_sector(path)
+        if data is None or len(data["t"]) < 6000:
+            continue
+        t = data["t"]
+        breaks = np.where(np.diff(t) > GAP_DAYS)[0] + 1
+        segs = np.split(np.arange(len(t)), breaks)
+        if not len(segs):
+            continue
+        longest = max(segs, key=len)
+        span = float(t[longest[-1]] - t[longest[0]])
+        if span < 4.0 or len(longest) < 3000:
+            continue
+        picked.append((sector, tic, path))
+        if len(picked) >= count:
+            break
+    return picked
+
+
+def _injection_recovery() -> dict[str, Any]:
+    """Inject box dips into real sectors and measure recovery of the search."""
+    t0 = time.time()
+    selected = _pick_injection_sectors()
+    cells: list[dict[str, Any]] = []
+    fraction_rows: dict[tuple[float, float], list[float]] = defaultdict(list)
+    peak_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
+    rec_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
+    clean_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
+    n_used = 0
+    for sector, tic, path in selected:
+        data = _load_sector(path)
+        if data is None:
+            continue
+        t_all, flux_all = data["t"], data["flux"]
+        breaks = np.where(np.diff(t_all) > GAP_DAYS)[0] + 1
+        segs = np.split(np.arange(len(t_all)), breaks)
+        longest = max(segs, key=len)
+        seg_t = t_all[longest]
+        t_lo, t_hi = float(seg_t[0]), float(seg_t[-1])
+        tcs = [t_lo + frac * (t_hi - t_lo) for frac in INJECTION_POSITIONS]
+        n_used += 1
+        for duration in INJECTION_DURATIONS:
+            for tc in tcs:
+              for depth in INJECTION_DEPTHS:
+                flux_inj = flux_all.copy()
+                flux_inj[np.abs(t_all - tc) <= 0.5 * duration] -= depth
+                flat, _ = tess.flatten(t_all, flux_inj, window_days=config.DEFAULT_CONFIG.flatten_window_days)
+                resid = flat - 1.0
+                t, y = detrend_long(t_all, flux_inj)
+                peaks = _scan_sector(t, y, resid)
+                near = [p for p in peaks if abs(p["tc"] - tc) <= 0.5 * duration]
+                key = (duration, depth)
+                peak_rows[key].append(1 if near else 0)
+                if not near:
+                    rec_rows[key].append(0)
+                    clean_rows[key].append(0)
+                    fraction_rows[key].append(float("nan"))
+                    continue
+                best_peak = max(near, key=lambda p: p["snr_mf"])
+                ev = _refine_event(t, y, resid, None, None, best_peak["tc"], best_peak["duration"], sector)
+                ok = bool(
+                    ev is not None
+                    and abs(ev["tc"] - tc) <= 0.5 * duration
+                    and 0.5 * duration <= ev["t14"] <= 1.8 * duration
+                    and ev["snr"] >= DETECTION_SNR
+                )
+                rec_rows[key].append(1 if ok else 0)
+                if ok:
+                    fraction_rows[key].append(float(ev["depth"] / depth))
+                    rd, rs, rr, t14 = ev.get("resid_depth"), ev.get("resid_snr"), ev.get("resid_ratio"), ev["t14"]
+                    # Injected event passes the same residual consistency rule
+                    # as a real candidate (no common-mode pool in a single test).
+                    if t14 > 0.27:
+                        rok = bool(rd is not None and rd > 0 and rs is not None and rs >= 2.0 and (rr is None or rr >= 0.15))
+                    else:
+                        rok = bool(rd is not None and rd > 0 and rs is not None and rs >= 0.5)
+                    cent_ok = not (ev.get("centroid") is not None and ev["centroid"]["significance"] > 4.0
+                                   and ev["centroid"]["offset_px"] > 0.02)
+                    clean_rows[key].append(1 if (rok and cent_ok) else 0)
+                else:
+                    fraction_rows[key].append(float("nan"))
+                    clean_rows[key].append(0)
+    for duration in INJECTION_DURATIONS:
+        for depth in INJECTION_DEPTHS:
+            key = (duration, depth)
+            n = len(rec_rows[key])
+            if n == 0:
+                continue
+            rec = sum(rec_rows[key])
+            clean = sum(clean_rows[key])
+            fracs = [f for f in fraction_rows[key] if np.isfinite(f)]
+            cells.append({
+                "duration_hours": duration * 24.0, "depth_ppm": depth * 1e6,
+                "n": n, "n_peak": int(sum(peak_rows[key])), "n_recovered": int(rec),
+                "n_clean": int(clean),
+                "recovery_rate": rec / n, "clean_rate": clean / n,
+                "median_depth_fraction": float(np.median(fracs)) if fracs else None,
+                "n_depth_fraction": len(fracs),
+            })
+    summary = []
+    for depth in INJECTION_DEPTHS:
+        rows = [c for c in cells if abs(c["depth_ppm"] - depth * 1e6) < 1e-6]
+        n = sum(c["n"] for c in rows)
+        rec = sum(c["n_recovered"] for c in rows)
+        clean = sum(c["n_clean"] for c in rows)
+        summary.append({
+            "depth_ppm": depth * 1e6, "n": int(n), "n_recovered": int(rec),
+            "rate": rec / n if n else None, "n_clean": int(clean),
+            "clean_rate": clean / n if n else None,
+        })
+    return {
+        "method": (
+            "Box-shaped dips injected at three positions along the longest segment of 10 "
+            "real cached sectors, then processed with the same detrending, matched filter, "
+            "standard flatten residual veto and trapezoid refinement. Recovery requires the "
+            "matched filter to find a peak within half a duration, the refined time within "
+            "half a duration, the fitted duration within factors 0.5-1.8, and local depth "
+            "SNR >= 7. The clean rate also requires the residual veto and centroid test to pass."
+        ),
+        "n_sectors": n_used,
+        "sectors": [{"sector": s, "tic": tic} for s, tic, _ in selected],
+        "positions_fraction": list(INJECTION_POSITIONS),
+        "durations_hours": [d * 24.0 for d in INJECTION_DURATIONS],
+        "depths_ppm": [d * 1e6 for d in INJECTION_DEPTHS],
+        "cells": cells,
+        "summary": summary,
+        "runtime_s": float(time.time() - t0),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Public payload, batch runner and export
+# ---------------------------------------------------------------------------
+
+def _public_event(ev: dict[str, Any]) -> dict[str, Any]:
+    cent = ev.get("centroid")
+    cent_pub = None
+    if cent is not None:
+        cent_pub = {
+            "dx": cent["dx"], "dx_err": cent["dx_err"], "dy": cent["dy"], "dy_err": cent["dy_err"],
+            "significance": cent["significance"], "offset_px": cent["offset_px"],
+            "offset_arcsec": cent["offset_arcsec"],
+        }
+    return {
+        "id": ev["id"], "tic": ev["tic"], "star_label": ev["star_label"],
+        "sector": ev["sector"], "tc_btjd": ev["tc"], "t14_days": ev["t14"],
+        "duration_hours": ev["t14"] * 24.0,
+        "depth_ppm": ev["depth"] * 1e6, "depth_err_ppm": ev["depth_err"] * 1e6,
+        "snr": ev["snr"], "snr_mf": ev.get("snr_mf"),
+        "resid_depth_ppm": ev["resid_depth"] * 1e6 if ev.get("resid_depth") is not None else None,
+        "resid_depth_err_ppm": ev["resid_depth_err"] * 1e6 if ev.get("resid_depth_err") is not None else None,
+        "resid_snr": ev.get("resid_snr"), "resid_ratio": ev.get("resid_ratio"),
+        "implied_radius_rjup": ev.get("implied_radius_rjup"),
+        "implied_radius_rearth": ev.get("implied_radius_rearth"),
+        "coverage": ev["coverage"], "n_in": ev["n_in"], "n_out": ev["n_out"],
+        "flat_frac": ev["flat_frac"], "ingress_frac": ev["ingress_frac"], "rchi2": ev["rchi2"],
+        "half_ratio": ev["half_ratio"], "n_coincident": int(ev.get("n_coincident") or 0),
+        "centroid": cent_pub, "ephemeris_match": ev.get("ephemeris_match"),
+        "flags": list(ev.get("flags") or []), "classification": ev["classification"],
+        "planet_like": bool(ev.get("planet_like")),
+    }
+
+
+def _pair_star_events(
+    records: dict[str, dict[str, Any]], events_by_id: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Run the long-period pairing for every star with at least two clean events."""
+    out: list[dict[str, Any]] = []
+    for oid in sorted(events_by_id):
+        events = events_by_id[oid]
+        clean = [
+            e for e in events
+            if e["snr"] >= DETECTION_SNR and e.get("resid_ok") and not e.get("common_mode")
+            and not e.get("centroid_hard") and e.get("ephemeris_match") is None
+        ]
+        if len(clean) < 2:
+            continue
+        segments = _load_star_segments(int(records[oid]["tic"]))
+        if not segments:
+            continue
+        cands = _search_long_periods(records[oid], events, segments)
+        for cand in cands:
+            out.append(cand)
+    out.sort(key=lambda c: (
+        0 if c["classification"] == "long_period_candidate" else 1,
+        0 if c["status"] == "supported" else 1,
+        -float(c["depth_ppm"]),
+    ))
+    return out
+
+
+def _write_payload(payload: dict[str, Any]) -> None:
+    text = json.dumps(json_clean(payload), indent=1)
+    for dest in (_results_path(), _web_path()):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text)
+
+
+def run_longsearch(
+    limit: int | None = None,
+    force: bool = False,
+    validate: bool = True,
+) -> dict[str, Any]:
+    """Run the full single-transit and long-period search and export the JSON payload."""
+    t_start = time.time()
+    vetted_path = _vetted_path()
+    if not vetted_path.exists():
+        raise FileNotFoundError(f"No vetted results found at {vetted_path}; run `python -m oso vet` first.")
+    records_all = json.loads(vetted_path.read_text())
+    records_all = [r for r in records_all if r.get("status", "ok") == "ok" and r.get("tic") is not None]
+    if limit:
+        records_all = records_all[: int(limit)]
+    out_path = _results_path()
+
+    if out_path.exists() and not force and limit is None:
+        try:
+            cached = json.loads(out_path.read_text())
+            if cached.get("method") and cached.get("events") is not None:
+                log.info("Using existing %s; pass --force to rerun", out_path)
+                return cached
+        except Exception:
+            pass
+
+    records = {str(r["id"]): r for r in records_all}
+    events_by_id: dict[str, list[dict[str, Any]]] = {}
+    n_raw = n_kept = n_sectors = n_cadences = 0
+    sectors_seen: set[int] = set()
+    stars_with_sectors = 0
+    for i, rec in enumerate(records_all):
+        oid = str(rec["id"])
+        evs, n_sec, raw, kept, cad = _search_star(rec)
+        events_by_id[oid] = evs
+        n_raw += raw
+        n_kept += kept
+        n_sectors += n_sec
+        n_cadences += cad
+        stars_with_sectors += 1 if n_sec else 0
+        sectors_seen.update(s for s, _ in _star_sector_files(int(rec["tic"])))
+        if (i + 1) % 20 == 0 or (i + 1) == len(records_all):
+            log.info("  longsearch %d/%d stars in %.0f s", i + 1, len(records_all), time.time() - t_start)
+
+    _flag_common_mode(events_by_id, records)
+
+    reported: list[dict[str, Any]] = []
+    for rec in records_all:
+        oid = str(rec["id"])
+        for ev in events_by_id.get(oid, []):
+            if ev["snr"] < DETECTION_SNR:
+                continue
+            ev["ephemeris_match"] = _match_ephemeris(rec, ev["tc"], ev["t14"])
+            _classify_event(rec, ev)
+            reported.append(ev)
+    reported.sort(key=lambda e: -e["snr"])
+
+    long_period_pairs = _pair_star_events(records, events_by_id)
+    new_long = [c for c in long_period_pairs if c["classification"] == "long_period_candidate"]
+    new_single = [e for e in reported if e["classification"] == "single_transit_candidate"]
+    planet_like = [e for e in new_single if e.get("planet_like")]
+
+    class_counts = Counter(e["classification"] for e in reported)
+    pair_class_counts = Counter(c["classification"] for c in long_period_pairs)
+    matched_by_source: Counter[str] = Counter()
+    matched_events = 0
+    for e in reported:
+        eph = e.get("ephemeris_match")
+        if eph is not None:
+            matched_events += 1
+            matched_by_source[str(eph.get("source"))] += 1
+
+    validation: dict[str, Any] | None = None
+    if validate:
+        log.info("  running injection-recovery validation on real sectors")
+        inj = _injection_recovery()
+        validation = {
+            "injection_recovery": inj,
+            "existing_ephemeris": {
+                "n_events_snr_ge_7": len(reported),
+                "n_events_matched": int(matched_events),
+                "n_stars_matched": int(len({e["id"] for e in reported if e.get("ephemeris_match")})),
+                "by_source": dict(sorted(matched_by_source.items())),
+                "note": (
+                    "Events are compared with the main signal, the refined extension ephemeris, "
+                    "every extension candidate and every BLS peak evaluated by the periodic "
+                    "pipeline, at both primary and secondary phase. A match means the dip is "
+                    "already predicted by an existing ephemeris, not a new event."
+                ),
+            },
+            "systematics_control": {
+                "n_refined_events": int(sum(len(v) for v in events_by_id.values())),
+                "n_pool_events_snr_ge_5": int(sum(1 for evs in events_by_id.values() for e in evs if e["snr"] >= 5.0)),
+                "n_common_mode_flagged_snr_ge_7": int(class_counts.get("common_mode_suspect", 0)),
+                "n_trend_vetoed_snr_ge_7": int(class_counts.get("trend_suspect", 0)),
+                "n_off_target_blends_snr_ge_7": int(class_counts.get("blend_or_off_target", 0)),
+                "note": (
+                    "The common-mode flag needs shallow events (depth < 2%) in at least three "
+                    "distinct non-known stars of the same sector within +/-0.5 days. The trend "
+                    "veto requires a positive dip of matching duration in the standard "
+                    "0.75-day flattened residual. Long-period pairing uses only clean events "
+                    "not predicted by an existing ephemeris."
+                ),
+            },
+        }
+
+    public_events = [_public_event(e) for e in reported]
+    public_single = [_public_event(e) for e in new_single]
+    payload = {
+        "generated_at": utc_now_iso(),
+        "survey_name": config.DEFAULT_CONFIG.name,
+        "method": METHOD,
+        "settings": {
+            "window_days": WINDOW_DAYS, "durations_hours": [d * 24.0 for d in DURATIONS],
+            "pool_snr": POOL_SNR, "detection_snr": DETECTION_SNR,
+            "max_t14_hours": MAX_T14_DAYS * 24.0, "min_coverage": MIN_COVERAGE,
+            "max_kept_peaks_per_star": MAX_KEEP_TOTAL,
+            "coincidence_window_days": COINCIDENCE_WINDOW_DAYS,
+            "coincidence_min_stars": COINCIDENCE_MIN_STARS,
+            "coincidence_max_depth": COINCIDENCE_MAX_DEPTH,
+            "long_period_min_days": LONG_PERIOD_MIN_DAYS,
+            "duration_ratio_for_pair": MIN_DURATION_RATIO_FOR_PAIR,
+            "tess_pixel_arcsec": TESS_PIXEL_ARCSEC,
+        },
+        "scope": {
+            "n_stars": len(records_all), "n_stars_with_sectors": int(stars_with_sectors),
+            "n_sectors_searched": int(n_sectors),
+            "sectors": sorted(int(s) for s in sectors_seen),
+            "n_cadences": int(n_cadences),
+            "search_runtime_s": float(time.time() - t_start),
+        },
+        "counts": {
+            "n_stars": len(records_all),
+            "n_sectors_searched": int(n_sectors),
+            "n_raw_peaks": int(n_raw), "n_kept_peaks": int(n_kept),
+            "n_refined_events": int(sum(len(v) for v in events_by_id.values())),
+            "n_pool_events_snr_ge_5": int(sum(1 for evs in events_by_id.values() for e in evs if e["snr"] >= 5.0)),
+            "n_events_snr_ge_7": len(public_events),
+            "n_stars_with_events": int(len({e["id"] for e in reported})),
+            "n_events_matched_existing_ephemeris": int(matched_events),
+            "n_events_common_mode": int(class_counts.get("common_mode_suspect", 0)),
+            "n_events_trend_suspect": int(class_counts.get("trend_suspect", 0)),
+            "n_events_blend_or_off_target": int(class_counts.get("blend_or_off_target", 0)),
+            "n_events_known_star_dip": int(class_counts.get("known_star_dip", 0)),
+            "n_events_eclipsing_or_variable_dip": int(class_counts.get("eclipsing_or_variable_dip", 0)),
+            "n_single_transit_candidates": len(public_single),
+            "n_planet_like_candidates": len(planet_like),
+            "n_long_period_candidates": len(long_period_pairs),
+            "n_new_long_period_candidates": len(new_long),
+            "n_supported_long_period_candidates": int(sum(1 for c in long_period_pairs if c["status"] == "supported")),
+            "n_pair_only_long_period_candidates": int(sum(1 for c in long_period_pairs if c["status"] == "pair_only")),
+            "events_by_classification": dict(sorted(class_counts.items())),
+            "long_period_by_classification": dict(sorted(pair_class_counts.items())),
+        },
+        "single_transit_candidates": public_single,
+        "long_period_candidates": long_period_pairs,
+        "new_long_period_candidates": new_long,
+        "events": public_events,
+        "validation": validation,
+    }
+    payload = json_clean(payload)
+    _write_payload(payload)
+    log.info(
+        "Longsearch finished in %.0f s: %d events SNR>=7 (%d matched existing), %d single-transit candidates, "
+        "%d long-period pairs (%d new)",
+        time.time() - t_start, len(public_events), matched_events, len(public_single),
+        len(long_period_pairs), len(new_long),
+    )
+    return payload
