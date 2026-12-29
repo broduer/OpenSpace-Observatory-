@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getPixelCheck, getSummary, getValidation } from "@/lib/data";
+import { getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
 import { PixelCheckCard } from "@/components/PixelCheck";
 import { LABEL_ORDER, PIXEL_VERDICTS, cx, fmtCompact, fmtNum, fmtPpm, labelMeta } from "@/lib/format";
 
@@ -48,6 +48,10 @@ const STEPS: Array<{ title: string; text: string }> = [
     text: "Apply explicit rule-based labels and record every flag. The strongest survivor of each class gets an OSO number. All flags, numbers and catalogue checks are shown on each candidate page, and the full table is available as CSV and JSON.",
   },
   {
+    title: "Search for single transits and long periods",
+    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips. Each event is compared with every ephemeris the periodic pipeline evaluated, checked for common-mode systematics, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This run found one unmatched single-transit candidate (OSO-050 in Sector 5) and no new long-period candidate.",
+  },
+  {
     title: "Check the pixels for planet candidates",
     text: "For the 6 planet candidates, fetch the SPOC 2-minute target pixel file of every sector in the candidate's coverage (28 files, cached under data/cache/pixel/raw/). For each predicted transit, detrend every pixel on the out-of-transit cadences with a linear time term plus the pointing corrections POS_CORR1/2, subtract the mean in-transit image from the model prediction, divide by the out-of-transit aperture flux, and fit the target PSF plus two gradients and a constant. The fit gives the dimming amplitude A and the first-order offset (−B/A, −C/A) in pixels. Errors come from 400 random control epochs (fewer than four transits) or transit-to-transit scatter (four or more), plus a formal covariance from the out-of-transit residuals. Sectors are combined by inverse variance with a √χ²_red error inflation when they disagree; an outlier sector more than 5σ away is excluded. Verdicts: on_target (amplitude SNR ≥ 3 and offset < 1 px or < 3σ), off_target (offset ≥ 1 px at ≥ 3σ), inconclusive (linear amplitude SNR < 3 or unconstrained centroid) and no_data. Only QUALITY = 0 cadences with finite pixel flux and pointing are used; the results count missing cadences (data gaps) and manual-exclude cadences (quality bit 8, no pointing solution) separately. This is a localisation screen, not a full PRF fit and not a confirmation.",
   },
@@ -86,6 +90,9 @@ export default function MethodsPage() {
   const validation = getValidation();
   const pixelCheck = getPixelCheck();
   const pixelCandidates = pixelCheck?.candidates ?? [];
+  const longSearch = getLongSearch();
+  const lsInj = longSearch?.validation?.injection_recovery ?? null;
+  const lsHardCentroid = longSearch?.events.filter((e) => e.flags.includes("centroid_off_target")).length ?? 0;
   const pc = validation?.positive_control;
   const pcSummary = pc?.summary ?? null;
   const inj = validation?.injection_recovery;
@@ -110,6 +117,7 @@ export default function MethodsPage() {
           <a href="#validation" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Validation</a>
           <a href="#classification" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Classification rules</a>
           <a href="#pixel" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pixel check</a>
+          <a href="#longsearch" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Single transits</a>
           <a href="#sources" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Data sources</a>
           <a href="#caveats" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Caveats</a>
           <a href="#reproduce" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Reproduce</a>
@@ -279,6 +287,174 @@ export default function MethodsPage() {
                 the covered sector window; and an <em>on_target</em> verdict only means no off-target source was found
                 within this test&apos;s precision. No candidate is a confirmed planet.
               </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Single-transit and long-period search */}
+      {longSearch && (
+        <section id="longsearch" className="mt-16 scroll-mt-24">
+          <div className="border-b rule-strong pb-4">
+            <h2 className="font-display text-4xl text-mist-50">Single-transit and long-period search</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+              The periodic search only finds dips that repeat many times. This stage scans every cached 2-minute sector
+              of the {longSearch.scope.n_stars} flagged stars without assuming a period, measures each individual dip,
+              and tests whether two clean dips could come from the same long-period object.
+            </p>
+          </div>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                label: "Sectors searched",
+                value: fmtNum(longSearch.scope.n_sectors_searched),
+                hint: `${fmtCompact(longSearch.scope.n_cadences)} cadences · sectors ${longSearch.scope.sectors[0]}–${longSearch.scope.sectors[longSearch.scope.sectors.length - 1]}`,
+              },
+              {
+                label: "Events at SNR ≥ 7",
+                value: fmtNum(longSearch.counts.n_events_snr_ge_7),
+                hint: `${fmtNum(longSearch.counts.n_events_matched_existing_ephemeris)} predicted by existing ephemerides`,
+              },
+              {
+                label: "Single-transit candidates",
+                value: fmtNum(longSearch.counts.n_single_transit_candidates),
+                hint: `${longSearch.counts.n_events_common_mode} common-mode, ${longSearch.counts.n_events_trend_suspect} trend suspects, ${longSearch.counts.n_events_known_star_dip} on known stars`,
+              },
+              {
+                label: "New long-period candidates",
+                value: fmtNum(longSearch.counts.n_new_long_period_candidates),
+                hint: `${longSearch.counts.n_long_period_candidates} long-period pairs in total`,
+              },
+            ].map((s) => (
+              <div key={s.label} className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">{s.label}</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">{s.value}</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist-500">{s.hint}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 grid gap-6 lg:grid-cols-12">
+            <div className="min-w-0 space-y-4 text-sm leading-relaxed text-mist-300 lg:col-span-7">
+              <div>
+                <h3 className="font-display text-2xl text-mist-50">How one dip is measured</h3>
+                <ol className="mt-3 list-decimal space-y-2 pl-5 marker:text-mist-500">
+                  <li>Each sector is detrended with a long 1.8-day masked Savitzky–Golay filter (5 passes; dips below −2σ and flares above +4σ are masked; gaps longer than 0.4 days split the curve). This keeps dips up to 12 hours long.</li>
+                  <li>A box matched filter scans durations from 0.96 to 12 hours with out-of-transit sidebands on both sides. The noise comes from the scatter of the depth array itself, and a peak needs matched-filter SNR ≥ 4.5 and a positive box depth in the standard 0.75-day flattened residual.</li>
+                  <li>The strongest peaks per sector (top 6) and per star (top 15) are fitted with a trapezoid plus a linear baseline. An event needs at least 60% in-transit coverage, both wings present and at least 10 cadences on each side.</li>
+                  <li>The local depth, its error and SNR are measured on the detrended curve, and again on the standard 0.75-day residual. An event enters the reported list at local SNR ≥ 7.</li>
+                </ol>
+              </div>
+              <div>
+                <h3 className="font-display text-2xl text-mist-50">What gets rejected</h3>
+                <p className="mt-2">
+                  Events are classified in a fixed priority order: already predicted by an existing ephemeris
+                  (primary or secondary phase of the main signal, the refined extension ephemeris, every extension
+                  candidate and every BLS peak) → common-mode systematic → trend suspect → off-target blend → dip on
+                  a known object → eclipsing-binary-like dip → single-transit candidate.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  <li><strong className="text-mist-100">Existing ephemeris:</strong> tolerance is max(1.2 × duration, 0.5 × (longer of ephemeris and event duration) + 0.01, 0.06) days. {longSearch.counts.n_events_matched_existing_ephemeris} of {longSearch.counts.n_events_snr_ge_7} events (on {longSearch.validation?.existing_ephemeris.n_stars_matched ?? "many"} stars) are already predicted.</li>
+                  <li><strong className="text-mist-100">Common mode:</strong> shallow events (depth &lt; 2%) with SNR ≥ 5 on non-known stars form a pool; an event is flagged when at least 3 distinct stars in the same sector dim within ±0.5 days. {longSearch.counts.n_events_common_mode} events are flagged.</li>
+                  <li><strong className="text-mist-100">Trend veto:</strong> the dip must have a positive, matching-duration box depth in the standard 0.75-day flattened residual. Events longer than 0.27 days also need residual SNR ≥ 2 and ratio ≥ 0.15; shorter events need residual SNR ≥ 0.5. {longSearch.counts.n_events_trend_suspect} events fail this test.</li>
+                  <li><strong className="text-mist-100">Centroid:</strong> a single-event centroid shift above 4σ with an offset above 0.02 pixel (≈ 0.4″) is a hard blend rejection; above 4σ with a smaller offset is a warning. {longSearch.counts.n_events_blend_or_off_target} events end in this class because existing-ephemeris matches take priority; {lsHardCentroid} existing-signal events also carry a hard centroid flag.</li>
+                </ul>
+              </div>
+              {longSearch.single_transit_candidates.length > 0 && (
+                <div className="panel rounded-2xl p-5">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+                    Only unmatched candidate (not confirmed)
+                  </p>
+                  {longSearch.single_transit_candidates.map((cand) => (
+                    <div key={`${cand.id}-${cand.sector}-${cand.tc_btjd}`} className="mt-2">
+                      <h3 className="font-display text-2xl text-mist-50">
+                        {cand.id} · Sector {cand.sector}
+                      </h3>
+                      <p className="tnum mt-1 text-xs text-mist-400">
+                        TIC {cand.tic} · BJD {fmtNum(cand.tc_btjd, 3)} · {fmtNum(cand.duration_hours, 2)} h · depth{" "}
+                        {fmtNum(cand.depth_ppm, 0)} ± {fmtNum(cand.depth_err_ppm, 0)} ppm · SNR {fmtNum(cand.snr, 1)}σ
+                      </p>
+                      <p className="mt-2 text-xs leading-relaxed text-mist-300">
+                        Standard residual depth {fmtNum(cand.resid_depth_ppm ?? 0, 0)} ppm ({fmtNum(cand.resid_ratio ?? 0, 2)}×,{" "}
+                        {fmtNum(cand.resid_snr ?? 0, 1)}σ); half ratio {fmtNum(cand.half_ratio, 2)}; ingress fraction{" "}
+                        {fmtNum(cand.ingress_frac, 2)}; centroid offset {fmtNum(cand.centroid?.offset_px ?? 0, 3)} px ({" "}
+                        {fmtNum(cand.centroid?.significance ?? 0, 1)}σ); {cand.n_coincident} coincident star
+                        {cand.n_coincident === 1 ? "" : "s"}; implied radius {fmtNum(cand.implied_radius_rjup ?? 0, 2)} R♃ ({" "}
+                        {fmtNum(cand.implied_radius_rearth ?? 0, 2)} R⊕) if the dip is on the target. Star label:{" "}
+                        <code>{cand.star_label}</code>; flags: {cand.flags.length ? cand.flags.join(", ") : "none"}. The
+                        mild V-shape is a warning, not a rejection at this depth. Follow-up is needed; this is not a
+                        planet.
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-6 lg:col-span-5">
+              <div>
+                <h3 className="font-display text-2xl text-mist-50">Long-period pairing</h3>
+                <p className="mt-2 text-sm leading-relaxed text-mist-300">
+                  Two clean events (SNR ≥ 7, residual and centroid checks passed, no existing-ephemeris match) on the
+                  same star with Δt ≥ {fmtNum(Number(longSearch.settings.long_period_min_days), 0)} days are paired when
+                  their durations agree within a factor {fmtNum(Number(longSearch.settings.duration_ratio_for_pair), 1)}{" "}
+                  and their depths within max(3σ, 35%). Every alias P = Δt / n ≥ 20 days is tested: the epoch is
+                  measured whenever it falls inside observed data. A covered epoch must show a dip with SNR ≥ 2 and a
+                  depth between 0.33× the pair mean minus 2σ and 2.5× the pair mean plus 3σ. One missing covered
+                  epoch refutes the alias; at least one extra consistent epoch makes it “supported”; otherwise it
+                  stays “pair only”. Up to three supported periods are kept per star, or one pair-only period with its
+                  aliases.
+                </p>
+                <p className="mt-3 text-sm leading-relaxed text-mist-400">
+                  {longSearch.counts.n_long_period_candidates === 0
+                    ? "Result: no long-period candidate. Only seven stars have two or more clean unmatched events, and none of their pairs passes the duration and depth consistency cuts."
+                    : `Result: ${longSearch.counts.n_long_period_candidates} long-period pairs; ${longSearch.counts.n_new_long_period_candidates} are not predicted by an existing ephemeris.`}{" "}
+                  Events already matched to a known ephemeris are not paired, because any long period built from them
+                  would be an alias of the known signal.
+                </p>
+              </div>
+              {lsInj && (
+                <div className="panel rounded-2xl p-5">
+                  <h3 className="font-display text-2xl text-mist-50">Injection–recovery of single dips</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
+                    Box dips injected at {lsInj.positions_fraction.length} positions in each of {lsInj.n_sectors} real
+                    cached sectors ({lsInj.n_sectors * lsInj.positions_fraction.length} trials per depth and
+                    duration, {lsInj.n_sectors * lsInj.positions_fraction.length * lsInj.durations_hours.length}{" "}
+                    per depth). Recovery needs the right time, a fitted duration within 0.5–1.8× and SNR ≥ 7; clean
+                    also needs the residual and centroid tests to pass.
+                  </p>
+                  <div className="mt-4 overflow-x-auto thin-scroll">
+                    <table className="w-full min-w-[420px] border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="text-[11px] text-mist-400">
+                          <th scope="col" className="py-2 pr-3 font-semibold">Depth</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Recovered</th>
+                          <th scope="col" className="py-2 pl-3 font-semibold">Clean</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lsInj.summary.map((row) => (
+                          <tr key={row.depth_ppm} className="border-t hairline">
+                            <td className="tnum py-2 pr-3 text-mist-100">{fmtNum(row.depth_ppm, 0)} ppm</td>
+                            <td className="tnum px-3 py-2 text-mist-100">
+                              {row.n_recovered} / {row.n} ({Math.round((row.rate ?? 0) * 100)}%)
+                            </td>
+                            <td className="tnum py-2 pl-3 text-mist-300">
+                              {row.n_clean} / {row.n} ({Math.round((row.clean_rate ?? 0) * 100)}%)
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
+                    Single-dip sensitivity is low: the 10 sampled sectors have median noise near 1000 ppm per 2-minute
+                    cadence, and 12-hour dips lose about a third of their depth to detrending. This search is complete
+                    only for deep single dips; it does not replace the stacked periodic pipeline.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -604,6 +780,8 @@ python3 -m venv .venv
 .venv/bin/python -m oso extend
 #    pixel-level check for the 6 planet candidates (cached in data/cache/pixel/raw):
 .venv/bin/python -m oso pixel
+#    single-transit and long-period search over all cached 2-minute sectors:
+.venv/bin/python -m oso longsearch
 
 # 3. Dashboard
 cd web

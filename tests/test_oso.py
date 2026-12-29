@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 from astropy.io import fits
 
-from oso import classify, cli, config, extension, followup, pixel, report, tess, transit
+from oso import classify, cli, config, extension, followup, longsearch, pixel, report, tess, transit
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -1456,6 +1456,427 @@ class TestPixelWebData(unittest.TestCase):
         self.assertEqual(cache["tpfs_from_cache"], cache["tpfs_cached_total"])
         self.assertEqual(cache["tpfs_unavailable"], 0)
         self.assertGreaterEqual(cache["tpfs_cached_total"], 28)
+
+
+class TestLongSearch(unittest.TestCase):
+    """Unit tests for the single-transit and long-period search."""
+
+    def _sector_arrays(self, tc, start=1000.0, n_days=27.0, duration=0.15, depth=0.0012,
+                       sigma=250e-6, flat_frac=0.75, trend_amp=0.002, seed=1):
+        rng = np.random.default_rng(seed)
+        t = start + np.arange(0.0, n_days, 2.0 / 1440.0)
+        keep = rng.random(len(t)) < 0.92
+        t = t[keep & ~((t > start + 13.0) & (t < start + 14.2))]
+        slow = (trend_amp * np.sin(2 * np.pi * (t - start) / 7.3)
+                + 0.0008 * np.cos(2 * np.pi * (t - start) / 2.9))
+        signal = transit._trapezoid(t - tc, 0.0, depth, duration, flat_frac, 0.0, 0.0)
+        flux = 1.0 + slow + signal + rng.normal(0.0, sigma, len(t))
+        flat, _ = tess.flatten(t, flux, 0.75)
+        c1 = rng.normal(0.0, 0.001, len(t))
+        c2 = rng.normal(0.0, 0.001, len(t))
+        return t, flux, flat - 1.0, c1, c2
+
+    def _write_sector(self, proc_dir, tic, sector, arrays):
+        t, flux, resid, c1, c2 = arrays
+        path = pathlib.Path(proc_dir) / f"tic_{tic}_s{sector}.npz"
+        np.savez_compressed(
+            path, time=t, flux=flux, flux_err=np.full_like(t, 1e-4), cent1=c1, cent2=c2,
+            flat=flux, trend=flux, resid=resid, meta="{}", n_clean=len(t), n_raw=len(t),
+            raw_scatter=2e-4, flat_scatter=2e-4, baseline_days=1.0,
+        )
+        return path
+
+    def _record(self, oid="OSO-900", tic=4242, label="weak_signal", **overrides):
+        rec = {
+            "id": oid, "tic": tic, "label": label, "confidence": "low",
+            "stellar": {"radius_rsun": 1.0, "teff_k": 5800.0},
+            "signal": {"period_days": 13.0, "t0": 1000.0, "duration_hours": 3.6},
+            "extension": {}, "bls": {},
+        }
+        rec.update(overrides)
+        return rec
+
+    def _event(self, **overrides):
+        ev = {
+            "sector": 5, "tc": 1000.25, "t14": 0.25, "depth": 0.001, "depth_err": 4e-5,
+            "snr": 25.0, "resid_depth": 0.0008, "resid_depth_err": 4e-5, "resid_snr": 10.0,
+            "resid_ratio": 0.8, "centroid": None, "common_mode": False, "n_coincident": 1,
+            "ephemeris_match": None, "ingress_frac": 0.2, "half_ratio": 0.9,
+            "flat_frac": 0.6, "rchi2": 1.0,
+        }
+        ev.update(overrides)
+        return ev
+
+    def test_detrend_long_keeps_long_dip_and_removes_slow_trend(self):
+        rng = np.random.default_rng(2)
+        t = np.arange(0.0, 20.0, 2.0 / 1440.0)
+        tc, duration, depth = 10.2, 0.45, 0.001
+        slow = 0.003 * np.sin(2 * np.pi * t / 6.1) + 0.001 * np.cos(2 * np.pi * t / 2.7)
+        dip = transit._trapezoid(t - tc, 0.0, depth, duration, 0.75, 0.0, 0.0)
+        flux = 1.0 + slow + dip + rng.normal(0.0, 200e-6, len(t))
+        tt, y = longsearch.detrend_long(t, flux)
+        self.assertTrue(np.all(np.isfinite(y)))
+        self.assertTrue(np.all(np.diff(tt) > 0))
+        meas = transit.local_depth(tt, 1.0 + y, tc, duration, in_frac=0.45, out_in=0.65,
+                                   out_out=2.0, min_in=8, min_out=16)
+        self.assertIsNotNone(meas)
+        self.assertGreater(meas["depth"], 0.6 * depth)
+        self.assertLess(meas["depth"], 1.25 * depth)
+        self.assertLess(robust_sigma(y[np.abs(tt - tc) > 1.0]), 0.0007)
+
+    def test_refine_event_rejects_gap_and_edge(self):
+        rng = np.random.default_rng(5)
+        t = 100.0 + np.arange(0.0, 2.0, 2.0 / 1440.0)
+        tc = 101.0
+        base = rng.normal(0.0, 200e-6, len(t))
+        y = base + transit._trapezoid(t - tc, 0.0, 0.001, 0.15, 0.75, 0.0, 0.0)
+        ev = longsearch._refine_event(t, y, y.copy(), None, None, tc, 0.15, 5)
+        self.assertIsNotNone(ev)
+        self.assertAlmostEqual(ev["tc"], tc, delta=0.02)
+        self.assertAlmostEqual(ev["t14"], 0.15, delta=0.04)
+        self.assertAlmostEqual(ev["depth"], 0.001, delta=3e-4)
+        self.assertGreaterEqual(ev["coverage"], longsearch.MIN_COVERAGE)
+        self.assertIsNone(ev["centroid"])
+        keep = np.abs(t - tc) > 0.12
+        self.assertIsNone(longsearch._refine_event(t[keep], y[keep], y[keep], None, None, tc, 0.15, 5))
+        tc_edge = t[0] + 0.02
+        y_edge = base + transit._trapezoid(t - tc_edge, 0.0, 0.001, 0.15, 0.75, 0.0, 0.0)
+        self.assertIsNone(longsearch._refine_event(t, y_edge, y_edge, None, None, tc_edge, 0.15, 5))
+
+    def test_classify_event_rules(self):
+        rec = self._record()
+        ev = self._event()
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "single_transit_candidate")
+        self.assertTrue(ev["planet_like"])
+        self.assertAlmostEqual(ev["implied_radius_rjup"], 0.308, delta=0.02)
+        self.assertEqual(ev["flags"], [])
+        ev = self._event(resid_depth=-0.0002, resid_snr=-3.0, resid_ratio=-0.2)
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "trend_suspect")
+        self.assertFalse(ev["resid_ok"])
+        self.assertIn("resid_veto", ev["flags"])
+        ev = self._event(t14=0.40, resid_depth=0.0004, resid_snr=1.0, resid_ratio=0.4)
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "trend_suspect")
+        ev = self._event(t14=0.40, resid_depth=0.0004, resid_snr=2.5, resid_ratio=0.4)
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "single_transit_candidate")
+        ev = self._event(common_mode=True, n_coincident=4)
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "common_mode_suspect")
+        self.assertIn("common_mode", ev["flags"])
+        ev = self._event(centroid={"significance": 20.0, "offset_px": 0.05, "offset_arcsec": 1.0})
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "blend_or_off_target")
+        self.assertIn("centroid_off_target", ev["flags"])
+        ev = self._event(centroid={"significance": 20.0, "offset_px": 0.005, "offset_arcsec": 0.1})
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "single_transit_candidate")
+        self.assertIn("centroid_high_sigma", ev["flags"])
+        ev = self._event()
+        longsearch._classify_event(self._record(label="known_object"), ev)
+        self.assertEqual(ev["classification"], "known_star_dip")
+        self.assertIn("known_star", ev["flags"])
+        for kwargs in ({"depth": 0.03}, {"ingress_frac": 0.5, "depth": 0.004},
+                       {"t14": 0.50}, {"half_ratio": 0.3}):
+            ev = self._event(**kwargs)
+            longsearch._classify_event(self._record(label="eclipsing_binary_candidate"), ev)
+            self.assertEqual(ev["classification"], "eclipsing_or_variable_dip", kwargs)
+        ev = self._event(ephemeris_match={"kind": "secondary", "source": "signal"})
+        longsearch._classify_event(rec, ev)
+        self.assertEqual(ev["classification"], "existing_signal")
+        self.assertIn("ephemeris_secondary", ev["flags"])
+
+    def test_common_mode_flag_uses_distinct_non_known_stars(self):
+        events = {
+            "A": [self._event(sector=5, tc=100.0, snr=10.0, depth=0.001)],
+            "B": [self._event(sector=5, tc=100.2, snr=10.0, depth=0.001)],
+            "C": [self._event(sector=5, tc=100.4, snr=10.0, depth=0.001)],
+            "D": [self._event(sector=5, tc=105.0, snr=10.0, depth=0.001)],
+            "E": [self._event(sector=5, tc=100.1, snr=10.0, depth=0.001)],
+        }
+        records = {k: self._record(oid=f"OSO-{i}", tic=1000 + i) for i, k in enumerate(events)}
+        records["E"]["label"] = "known_object"
+        longsearch._flag_common_mode(events, records)
+        for key in ("A", "B", "C"):
+            self.assertEqual(events[key][0]["n_coincident"], 3, key)
+            self.assertTrue(events[key][0]["common_mode"], key)
+        self.assertEqual(events["D"][0]["n_coincident"], 1)
+        self.assertFalse(events["D"][0]["common_mode"])
+        self.assertEqual(events["E"][0]["n_coincident"], 1)
+        self.assertFalse(events["E"][0]["common_mode"])
+        # Two events on the same star count once, deep dips stay out of the pool,
+        # and low-SNR events are not counted at all.
+        events2 = {
+            "A": [self._event(sector=5, tc=100.0), self._event(sector=5, tc=100.1)],
+            "B": [self._event(sector=5, tc=100.2)],
+            "C": [self._event(sector=5, tc=100.3)],
+            "D": [self._event(sector=5, tc=100.05, depth=0.03)],
+            "E": [self._event(sector=5, tc=100.15, snr=4.8)],
+        }
+        records2 = {k: self._record(oid=f"OSO-{i}", tic=2000 + i) for i, k in enumerate(events2)}
+        longsearch._flag_common_mode(events2, records2)
+        self.assertEqual(events2["A"][0]["n_coincident"], 3)
+        self.assertTrue(events2["A"][0]["common_mode"])
+        self.assertEqual(events2["D"][0]["n_coincident"], 1)
+        self.assertFalse(events2["D"][0]["common_mode"])
+        self.assertEqual(events2["E"][0]["n_coincident"], 0)
+        self.assertFalse(events2["E"][0]["common_mode"])
+
+    def test_ephemeris_match_primary_secondary_extension_and_bls(self):
+        rec = self._record(signal={"period_days": 10.0, "t0": 1000.0, "duration_hours": 4.8})
+        m = longsearch._match_ephemeris(rec, 1030.0, 0.2)
+        self.assertEqual((m["kind"], m["source"]), ("primary", "signal"))
+        m = longsearch._match_ephemeris(rec, 1035.0, 0.2)
+        self.assertEqual((m["kind"], m["source"]), ("secondary", "signal"))
+        self.assertAlmostEqual(m["phase_fraction"], -0.5, places=6)
+        self.assertIsNone(longsearch._match_ephemeris(rec, 1032.0, 0.2))
+        rec2 = self._record(
+            signal={"period_days": 15.0, "t0": 1000.0, "duration_hours": 2.0},
+            extension={"refined": {"period_days": 12.0, "t0": 1001.0, "duration_hours": 3.0},
+                       "candidates_evaluated": [
+                           {"period_days": 7.3, "t0": 1002.0, "duration_hours": 3.6}]},
+            bls={"peaks": [{"period": 23.0, "t0": 1010.0, "duration": 0.25}]},
+        )
+        m = longsearch._match_ephemeris(rec2, 1002.0 + 40 * 7.3, 0.2)
+        self.assertEqual((m["kind"], m["source"]), ("primary", "extension_candidate_1"))
+        m = longsearch._match_ephemeris(rec2, 1010.0 + 23.0 * 4, 0.2)
+        self.assertEqual((m["kind"], m["source"]), ("primary", "bls_peak_1"))
+        m = longsearch._match_ephemeris(rec2, 1001.0 + 12.0 * 50, 0.2)
+        self.assertEqual(m["source"], "extension_refined")
+        self.assertGreaterEqual(len(longsearch._full_ephemerides(rec2)), 4)
+
+    def test_long_period_pairing_supported_alias_refuted_and_pair_only(self):
+        rec = self._record(signal={})
+        segs, events = [], []
+        for k, start in enumerate((1000.0, 1030.0, 1060.0)):
+            tc = start + 10.0
+            t, flux = self._sector_arrays(tc, start=start, seed=10 + k)[:2]
+            tt, y = longsearch.detrend_long(t, flux)
+            segs.append({"sector": k + 1, "t": tt, "y": y})
+            events.append({
+                "sector": k + 1, "tc": tc, "t14": 0.15, "depth": 0.0012,
+                "depth_err": 3.5e-5, "snr": 30.0, "resid_ok": True, "common_mode": False,
+                "centroid_hard": False, "ingress_frac": 0.125, "half_ratio": 0.9,
+                "ephemeris_match": None, "planet_like": True,
+            })
+        cands = longsearch._search_long_periods(rec, events, segs)
+        self.assertEqual(len(cands), 1)
+        cand = cands[0]
+        self.assertAlmostEqual(cand["period_days"], 30.0, delta=0.4)
+        self.assertEqual(cand["status"], "supported")
+        self.assertEqual(cand["classification"], "long_period_candidate")
+        self.assertTrue(cand["planet_like"])
+        self.assertGreaterEqual(cand["n_detected_extra"], 1)
+        self.assertEqual(cand["n_missed_extra"], 0)
+        self.assertIn("supported_by_extra_epochs", cand["flags"])
+        self.assertIn("both_events_planet_like", cand["flags"])
+
+        # Sectors 1 and 3 have a dip; sector 2 is flat. P = 30 d predicts a dip
+        # in sector 2 that is not there, so the 30-day alias is refuted. P = 60 d
+        # predicts no extra covered epoch, so it survives as pair_only.
+        t2, flux2 = self._sector_arrays(1040.0, start=1030.0, depth=0.0, seed=11)[:2]
+        tt2, y2 = longsearch.detrend_long(t2, flux2)
+        segs_flat = [segs[0], {"sector": 2, "t": tt2, "y": y2}, segs[2]]
+        pair_err = math.hypot(events[0]["depth_err"], events[2]["depth_err"])
+        alias30 = longsearch._eval_alias(events[0], events[2], 2, 30.0, segs_flat, 0.0012, pair_err)
+        self.assertEqual(alias30["status"], "refuted")
+        self.assertEqual(alias30["n_covered_extra"], 1)
+        self.assertEqual(alias30["n_missed_extra"], 1)
+        self.assertEqual(alias30["n_detected_extra"], 0)
+        only = longsearch._search_long_periods(rec, [events[0], events[2]], segs_flat)
+        self.assertEqual(len(only), 1)
+        self.assertAlmostEqual(only[0]["period_days"], 60.0, delta=0.6)
+        self.assertEqual(only[0]["status"], "pair_only")
+        self.assertIn("pair_only", only[0]["flags"])
+        self.assertEqual(only[0]["n_covered_extra"], 0)
+        self.assertEqual(only[0]["n_missed_extra"], 0)
+        self.assertEqual(only[0]["classification"], "long_period_candidate")
+        # events already predicted by an existing ephemeris are never paired
+        matched = dict(events[0], ephemeris_match={"kind": "primary", "source": "signal"})
+        self.assertEqual(longsearch._search_long_periods(rec, [matched, events[2]], segs_flat), [])
+        self.assertFalse(longsearch._pair_duration_ok(events[0], dict(events[2], t14=0.4)))
+
+    def test_cli_longsearch_exports_cache_and_force(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results_dir, web_dir, proc_dir = root / "results", root / "web", root / "proc"
+            for d in (results_dir, web_dir, proc_dir):
+                d.mkdir()
+            tic, tc = 777, 1003.4
+            arrays = self._sector_arrays(tc, start=1000.0, seed=4)
+            self._write_sector(proc_dir, tic, 5, arrays)
+            rec = self._record(oid="OSO-910", tic=tic, signal={})
+            (results_dir / "vetted_raw.json").write_text(json.dumps([rec]))
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
+                 mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                self.assertEqual(cli.main(["longsearch", "--limit", "1", "--skip-validation"]), 0)
+                path = results_dir / "longsearch.json"
+                self.assertTrue(path.exists())
+                payload = json.loads(path.read_text())
+                self.assertEqual(json.loads((web_dir / "longsearch.json").read_text()), payload)
+                self.assertIsNone(payload["validation"])
+                self.assertEqual(payload["scope"]["n_stars"], 1)
+                self.assertEqual(payload["scope"]["n_sectors_searched"], 1)
+                self.assertEqual(payload["counts"]["n_events_snr_ge_7"], len(payload["events"]))
+                singles = payload["single_transit_candidates"]
+                self.assertTrue(any(abs(s["tc_btjd"] - tc) < 0.05
+                                    and s["classification"] == "single_transit_candidate" for s in singles))
+                self.assertTrue(any(s["planet_like"] for s in singles))
+                self.assertEqual(payload["counts"]["n_single_transit_candidates"], len(singles))
+                with mock.patch.object(longsearch, "_search_star", side_effect=AssertionError("cache miss")):
+                    self.assertEqual(cli.main(["longsearch", "--skip-validation"]), 0)
+                self.assertEqual(
+                    cli.main(["longsearch", "--limit", "1", "--force", "--skip-validation"]), 0)
+
+
+class TestLongSearchWebData(unittest.TestCase):
+    """Repo-level checks that the dashboard long-search payload is current and complete."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        cls.web = json.loads((config.WEB_DATA_DIR / "longsearch.json").read_text())
+        cls.payload = cls.web
+
+    def test_web_payload_matches_results_and_counts(self):
+        p = self.payload
+        self.assertEqual(self.results, self.web)
+        self.assertEqual(p["method"], longsearch.METHOD)
+        counts, scope = p["counts"], p["scope"]
+        events, singles, pairs = p["events"], p["single_transit_candidates"], p["long_period_candidates"]
+        self.assertEqual(scope["n_stars"], 163)
+        self.assertEqual(scope["n_stars_with_sectors"], 163)
+        self.assertEqual(scope["n_sectors_searched"], 799)
+        self.assertEqual(scope["n_cadences"], 12332546)
+        self.assertEqual(counts["n_stars"], scope["n_stars"])
+        self.assertEqual(counts["n_sectors_searched"], scope["n_sectors_searched"])
+        self.assertEqual(counts["n_events_snr_ge_7"], len(events))
+        self.assertEqual(counts["n_single_transit_candidates"], len(singles))
+        self.assertEqual(counts["n_planet_like_candidates"], sum(1 for s in singles if s["planet_like"]))
+        self.assertEqual(counts["n_long_period_candidates"], len(pairs))
+        self.assertEqual(counts["n_new_long_period_candidates"], len(p["new_long_period_candidates"]))
+        self.assertEqual(sum(counts["events_by_classification"].values()), len(events))
+        self.assertEqual(sum(counts["long_period_by_classification"].values()), len(pairs))
+        self.assertEqual(counts["n_events_matched_existing_ephemeris"],
+                         sum(1 for e in events if e["ephemeris_match"] is not None))
+        self.assertEqual(counts["n_events_common_mode"], counts["events_by_classification"].get("common_mode_suspect", 0))
+        self.assertEqual(counts["n_events_trend_suspect"], counts["events_by_classification"].get("trend_suspect", 0))
+        self.assertEqual(p["settings"]["window_days"], longsearch.WINDOW_DAYS)
+        self.assertEqual(p["settings"]["detection_snr"], longsearch.DETECTION_SNR)
+        self.assertEqual(p["settings"]["long_period_min_days"], longsearch.LONG_PERIOD_MIN_DAYS)
+        self.assertTrue(any(s["id"] == "OSO-050" for s in singles))
+
+    def test_events_follow_classification_rules(self):
+        p = self.payload
+        for e in p["events"]:
+            with self.subTest(id=e["id"], sector=e["sector"], tc=e["tc_btjd"]):
+                self.assertIn(e["classification"], longsearch.CLASSIFICATIONS)
+                self.assertGreaterEqual(e["snr"], longsearch.DETECTION_SNR)
+                self.assertGreater(e["depth_ppm"], 0)
+                self.assertGreater(e["depth_err_ppm"], 0)
+                self.assertGreater(e["duration_hours"], 0)
+                self.assertLessEqual(e["t14_days"], longsearch.MAX_T14_DAYS + 1e-6)
+                for key in ("tc_btjd", "depth_ppm", "resid_ratio", "implied_radius_rjup",
+                            "coverage", "half_ratio", "ingress_frac"):
+                    self.assertTrue(math.isfinite(e[key]), key)
+                if e["classification"] == "existing_signal":
+                    self.assertIsNotNone(e["ephemeris_match"])
+                else:
+                    self.assertIsNone(e["ephemeris_match"])
+                if e["classification"] == "common_mode_suspect":
+                    self.assertGreaterEqual(e["n_coincident"], longsearch.COINCIDENCE_MIN_STARS)
+                    self.assertLess(e["depth_ppm"], longsearch.COINCIDENCE_MAX_DEPTH * 1e6)
+                if e["classification"] == "single_transit_candidate":
+                    self.assertNotIn(e["star_label"], ("known_object", "eclipsing_binary_candidate"))
+                    self.assertLess(e["n_coincident"], longsearch.COINCIDENCE_MIN_STARS)
+                    self.assertNotIn("resid_veto", e["flags"])
+                    self.assertNotIn("centroid_off_target", e["flags"])
+                self.assertNotIn("planet_confirmed", e)
+
+    def test_single_and_long_period_candidates_are_honest(self):
+        p = self.payload
+        for s in p["single_transit_candidates"]:
+            with self.subTest(id=s["id"]):
+                self.assertEqual(s["classification"], "single_transit_candidate")
+                self.assertIsNone(s["ephemeris_match"])
+                self.assertNotIn(s["star_label"], ("known_object", "eclipsing_binary_candidate"))
+                self.assertLess(s["n_coincident"], longsearch.COINCIDENCE_MIN_STARS)
+                self.assertNotIn("common_mode", s["flags"])
+                self.assertNotIn("ephemeris_primary", s["flags"])
+                self.assertNotIn("ephemeris_secondary", s["flags"])
+                self.assertIsNotNone(s["resid_snr"])
+                self.assertGreater(s["resid_snr"], 0)
+        candidates = [s for s in p["single_transit_candidates"] if s["id"] == "OSO-050"]
+        self.assertEqual(len(candidates), 1)
+        oso050 = candidates[0]
+        self.assertEqual((oso050["sector"], oso050["star_label"]), (5, "inconsistent_signal"))
+        self.assertAlmostEqual(oso050["tc_btjd"], 1444.062, delta=0.01)
+        self.assertAlmostEqual(oso050["duration_hours"], 6.94, delta=0.3)
+        self.assertAlmostEqual(oso050["depth_ppm"], 881.0, delta=25.0)
+        self.assertAlmostEqual(oso050["snr"], 23.6, delta=1.0)
+        self.assertTrue(oso050["planet_like"])
+        self.assertLess(oso050["implied_radius_rjup"], 2.5)
+        new_pairs = [c for c in p["long_period_candidates"] if c["classification"] == "long_period_candidate"]
+        self.assertEqual(p["new_long_period_candidates"], new_pairs)
+        for c in p["long_period_candidates"]:
+            with self.subTest(id=c["id"], period=c["period_days"]):
+                self.assertIn(c["classification"], longsearch.PAIR_CLASSIFICATIONS)
+                self.assertIn(c["status"], ("supported", "pair_only"))
+                self.assertGreaterEqual(c["period_days"], longsearch.LONG_PERIOD_MIN_DAYS - 1e-9)
+                self.assertEqual(len(c["defining_events"]), 2)
+                for ev in c["defining_events"]:
+                    self.assertFalse(ev["ephemeris_matched"])
+                if c["status"] == "pair_only":
+                    self.assertEqual(c["n_detected_extra"], 0)
+                    self.assertEqual(c["n_missed_extra"], 0)
+                    self.assertIn("pair_only", c["flags"])
+                else:
+                    self.assertGreaterEqual(c["n_detected_extra"], 1)
+                    self.assertEqual(c["n_missed_extra"], 0)
+                if c["classification"] == "long_period_candidate":
+                    self.assertTrue(c["planet_like"])
+
+    def test_validation_blocks_are_internally_consistent(self):
+        p = self.payload
+        val = p["validation"]
+        self.assertIsNotNone(val)
+        inj = val["injection_recovery"]
+        self.assertEqual(inj["n_sectors"], len(inj["sectors"]))
+        self.assertEqual(inj["n_sectors"], 10)
+        self.assertEqual(len(inj["cells"]), len(inj["durations_hours"]) * len(inj["depths_ppm"]))
+        n_pos = len(inj["positions_fraction"])
+        for cell in inj["cells"]:
+            self.assertEqual(cell["n"], inj["n_sectors"] * n_pos)
+            self.assertLessEqual(cell["n_recovered"], cell["n_peak"])
+            self.assertLessEqual(cell["n_clean"], cell["n_recovered"])
+            self.assertAlmostEqual(cell["recovery_rate"], cell["n_recovered"] / cell["n"], places=9)
+            self.assertAlmostEqual(cell["clean_rate"], cell["n_clean"] / cell["n"], places=9)
+        self.assertEqual(len(inj["summary"]), len(inj["depths_ppm"]))
+        for row, depth in zip(inj["summary"], inj["depths_ppm"]):
+            rows = [c for c in inj["cells"] if abs(c["depth_ppm"] - depth) < 1e-6]
+            self.assertAlmostEqual(row["depth_ppm"], depth)
+            self.assertEqual(row["n"], sum(c["n"] for c in rows))
+            self.assertEqual(row["n_recovered"], sum(c["n_recovered"] for c in rows))
+            self.assertEqual(row["n_clean"], sum(c["n_clean"] for c in rows))
+        eph = val["existing_ephemeris"]
+        counts = p["counts"]
+        self.assertEqual(eph["n_events_snr_ge_7"], counts["n_events_snr_ge_7"])
+        self.assertEqual(eph["n_events_matched"], counts["n_events_matched_existing_ephemeris"])
+        self.assertEqual(sum(eph["by_source"].values()), eph["n_events_matched"])
+        self.assertEqual(
+            eph["n_events_matched"] + counts["n_events_common_mode"] + counts["n_events_trend_suspect"]
+            + counts["n_events_blend_or_off_target"] + counts["n_events_known_star_dip"]
+            + counts["n_events_eclipsing_or_variable_dip"] + counts["n_single_transit_candidates"],
+            eph["n_events_snr_ge_7"],
+        )
+        sysctl = val["systematics_control"]
+        self.assertEqual(sysctl["n_refined_events"], counts["n_refined_events"])
+        self.assertEqual(sysctl["n_pool_events_snr_ge_5"], counts["n_pool_events_snr_ge_5"])
+        self.assertEqual(sysctl["n_common_mode_flagged_snr_ge_7"], counts["n_events_common_mode"])
+        self.assertEqual(sysctl["n_trend_vetoed_snr_ge_7"], counts["n_events_trend_suspect"])
 
 
 if __name__ == "__main__":

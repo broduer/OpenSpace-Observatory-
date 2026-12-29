@@ -1,6 +1,6 @@
 # OpenSpace Observatory (OSO)
 
-A public-data transit and variability search of **356 nearby FGK stars in TESS Sectors 108 and 109**, with the **163 flagged stars re-vetted on every other public 2-minute SPOC sector** (baselines up to ~8 years), built with a reproducible Python pipeline, a Next.js dashboard, and a separate catalogue of confirmed planets discovered in 2025–2026.
+A public-data transit and variability search of **356 nearby FGK stars in TESS Sectors 108 and 109**, with the **163 flagged stars re-vetted on every other public 2-minute SPOC sector** (baselines up to ~8 years) and a **dedicated single-transit and long-period search over all 799 cached sectors**, built with a reproducible Python pipeline, a Next.js dashboard, and a separate catalogue of confirmed planets discovered in 2025–2026.
 
 > **No planet here is a confirmed discovery.** Signals that survive the automatic checks are called *planet candidates*, *eclipsing-binary candidates*, *variable candidates* or *blend candidates*. "New" means a signal was not found in the catalogues checked on the snapshot date (2026-12-27). Every candidate needs independent follow-up by professional astronomers.
 
@@ -30,6 +30,8 @@ Snapshot: 2026-12-27/28 · TESS Sectors 108 + 109 for the full sample, plus all 
 | Inconsistent signals | **29** |
 | Known objects (already in a catalogue) | **85** |
 | Weak signals (SNR < 7.5, or a single transit with no hard flag) | **11** |
+| Single-transit search over all 799 cached sectors | 12.3 million cadences; **649** events at SNR ≥ 7, **584** predicted by existing ephemerides, **1** unmatched single-transit candidate (OSO-050) |
+| Long-period pairing of clean unmatched events (P ≥ 20 d) | **0** new long-period candidates |
 
 ### Planet candidates
 
@@ -69,6 +71,35 @@ The check is repeatable: downloaded TPFs are cached under `data/cache/pixel/raw/
 
 **Former top candidate downgraded:** TIC 682491 (54-day OSO-001, P = 17.07 d, two transits) is now **OSO-050, inconsistent_signal**, after Sectors 5, 32, 106 and 107 added transits whose depths do not agree across epochs or sectors. In total 33 stars with extra sectors changed label: 18 eclipsing-binary candidates and 3 weak signals became inconsistent signals, 3 inconsistent signals became weak signals, 2 inconsistent signals became planet candidates (TIC 121589312, TIC 441507299) and 2 planet candidates became inconsistent signals (TIC 682491, TIC 229080275); single targets moved eclipsing binary → planet (TIC 33552799), weak → eclipsing binary (TIC 206712210), planet → variable (TIC 51926419), eclipsing binary → weak (TIC 30927998) and planet → weak (TIC 49614495). The current coherence rules were also applied to the 11 stars with no extra sectors, which changed no labels but capped four old strong binaries (OSO-018 to OSO-020 and OSO-027) at low confidence.
 
+### Single-transit and long-period search
+
+A periodic search misses a star that dims only once or twice in the archive. `python -m oso longsearch` scans every cached SPOC 2-minute sector of the 163 flagged stars (799 sectors, 12.3 million cadences, Sectors 4–109) without assuming a period. Each sector gets a long 1.8-day masked Savitzky–Golay detrending, then a box matched filter over 0.96–12 hour durations. The strongest peaks are fitted with a trapezoid plus a linear baseline; an event needs at least 60% in-transit coverage and local depth SNR ≥ 7 to be reported.
+
+| Single-transit classification (SNR ≥ 7) | Events |
+| --- | ---: |
+| Predicted by an existing ephemeris (primary or secondary phase of the main signal, refined extension ephemeris, extension candidates or BLS peaks) | 584 |
+| Common-mode systematic (≥ 3 distinct non-known stars dimming within ±0.5 d in the same sector) | 9 |
+| Trend suspect (no positive, matching dip in the standard 0.75-day flattened residual) | 20 |
+| Dip on a known object | 35 |
+| Off-target blend (centroid shift > 4σ and > 0.02 px) | 0 (15 existing-signal events also carry a hard centroid flag) |
+| Eclipsing-binary-like dip | 0 |
+| **Single-transit candidate** | **1** |
+
+**OSO-050 · TIC 682491** (star label `inconsistent_signal`), Sector 5, BJD 1444.062, is the only unmatched single-transit candidate. It lasts 6.94 hours with a local depth of 881 ± 37 ppm (SNR 23.6) and is confirmed in the standard 0.75-day residual (462 ppm, 0.52×, 12.6σ). The half ratio is 0.75, the ingress fraction is 0.41 (mild V-shape warning), the single-event centroid shift is 0.0002 px (0.8σ), two flagged stars dim within ±0.5 d of the same window (below the common-mode threshold of 3), and no existing ephemeris predicts it. If the dip is on the target, the implied radius is 0.21 R♃ (2.35 R⊕). It is a candidate, not a planet: radial-velocity and pixel-level follow-up are needed to rule out a blend or a stellar event.
+
+**Long-period pairing finds no new candidate.** Clean events not predicted by an existing ephemeris are paired across sectors when their durations agree within a factor 1.8 and their depths within max(3σ, 35%); every alias P = Δt/n ≥ 20 days is checked against every predicted epoch inside observed data. One missing covered epoch refutes an alias, and at least one extra consistent epoch makes it "supported". Only seven stars have two or more clean unmatched events, and none of their pairs passes the duration and depth consistency cuts. Events already matched to an existing ephemeris are not paired, because any long period built from them would be an alias of the known signal.
+
+**Validation of the single-event search.** Box dips were injected at three positions in 10 real cached sectors (30 trials per depth and duration) and run through the same search:
+
+| Injected depth | Recovered (SNR ≥ 7, right time, duration within 0.5–1.8×) | Clean |
+| ---: | ---: | ---: |
+| 300 ppm | 0 / 120 (0%) | 0 / 120 (0%) |
+| 600 ppm | 11 / 120 (9%) | 11 / 120 (9%) |
+| 1200 ppm | 39 / 120 (32%) | 37 / 120 (31%) |
+| 2400 ppm | 56 / 120 (47%) | 54 / 120 (45%) |
+
+Single-dip sensitivity is low: the sampled sectors have median noise near 1000 ppm per 2-minute cadence, and 12-hour dips lose about a third of their depth to detrending. The single-transit search is complete only for deep dips; individual transits of OSO-001 (724 ppm) are below its per-event threshold and are still found only by the stacked periodic pipeline. Full method and thresholds: [docs/METHODS.md](docs/METHODS.md#4d-single-transit-and-long-period-search).
+
 ### Notable eclipsing-binary candidates (not planets)
 
 * **OSO-007 · TIC 178352046** — P = 5.7799 d, 3.7% deep primary, BLS SNR 702, 27 transits across 7 sectors spanning 8 years; deep transit plus an off-phase secondary dip. The 54-day period (5.78004 d) was slightly off and made Sector 5 look inconsistent; the refined period restores coherent depths across all sectors (only a mild depth-scatter warning remains).
@@ -94,9 +125,9 @@ The `/worlds` page lists **645 confirmed planets** with discovery year 2025 or 2
 
 A Next.js 16 app in `web/` shows the results honestly and interactively:
 
-* **`/`** — survey overview: headline counts, highlighted planet candidate with a phase-folded transit chart, an interactive sky map of all 356 stars, a filterable/searchable candidate table (20 rows at a time) with sectors and baseline shown for each target, a **Pixel-level check** section with a card per planet candidate (verdict, amplitude with error, SNR, centroid offset, cadence accounting), an **Extended baseline** section (extra light curves, baseline reach, label changes), validation results, and a preview of the 2025–2026 confirmed-planet catalogue.
+* **`/`** — survey overview: headline counts, highlighted planet candidate with a phase-folded transit chart, an interactive sky map of all 356 stars, a filterable/searchable candidate table (20 rows at a time) with sectors and baseline shown for each target, a **Pixel-level check** section with a card per planet candidate (verdict, amplitude with error, SNR, centroid offset, cadence accounting), a **Single-transit and long-period search** section with the unmatched candidate and single-dip injection–recovery results, an **Extended baseline** section (extra light curves, baseline reach, label changes), validation results, and a preview of the 2025–2026 confirmed-planet catalogue.
 * **`/worlds`** — searchable, sortable catalogue of the 645 confirmed planets, with method and facility filters.
-* **`/methods`** — pipeline stages (including the extended-baseline re-check and the pixel-level check), pixel-check verdict definitions, data-gap and cache notes, validation, exact classification thresholds, data sources and caveats.
+* **`/methods`** — pipeline stages (including the extended-baseline re-check, the pixel-level check and the single-transit/long-period search), pixel-check verdict definitions, data-gap and cache notes, validation, injection–recovery of single dips, exact classification thresholds, data sources and caveats.
 * **`/candidates/[id]`** — one report per vetted target: **Extended baseline check** panel (54-day vs extended period, transits before/after, candidate periods evaluated), light-curve tabs (transit zoom, full orbit, time series), vetting tests, flags, a **Pixel-level check** panel for planet candidates (verdict, amplitude, SNR, centroid offset, cadence accounting, per-sector measurements), other periods evaluated, catalogue checks, Gaia neighbours, data links and previous/next navigation.
 
 ## Repository layout
@@ -110,18 +141,19 @@ oso/                    Python package (pipeline)
   followup.py           VSX/ASAS-SN/Gaia (VizieR)/ExoFOP cross-checks
   extension.py          other-sector discovery, stitching, 3-pass ephemeris refinement and re-vetting
   pixel.py              first-pass TPF difference-image localisation check for planet candidates
+  longsearch.py         single-transit and long-period search over every cached 2-minute sector
   classify.py           explicit rule-based labels, flags and implied radii
   pipeline.py           prepare → survey → vet → report orchestration
   validate.py           positive control and injection-recovery
   report.py             results/ and web/public/data/ exports
-  cli.py                `python -m oso {prepare,survey,vet,extend,validate,pixel,report,all}`
+  cli.py                `python -m oso {prepare,survey,vet,extend,validate,pixel,longsearch,report,all}`
 docs/METHODS.md         full methodology, thresholds, validation and limitations
 results/                generated results (JSON/CSV): summary, candidates, recent planets,
-                        validation, pixel_check.json, survey raw records, vetted raw records
-                        (extended), 54-day backup (vetted_54d.json), target tables
+                        validation, pixel_check.json, longsearch.json, survey raw records,
+                        vetted raw records (extended), 54-day backup (vetted_54d.json), target tables
 web/                    Next.js dashboard (static export of all pages at build time)
-web/public/data/        JSON/CSV payloads copied by `oso report` and `oso pixel`
-tests/test_oso.py       66 unit tests (unittest)
+web/public/data/        JSON/CSV payloads copied by `oso report`, `oso pixel` and `oso longsearch`
+tests/test_oso.py       77 unit tests (unittest)
 data/cache/             downloads and caches (git-ignored, rebuilt by the pipeline):
                         proc/tic_{tic}_s{sector}.npz, ext/sectors/tic_{tic}.json by MAST
                         discovery, ext/tic_{tic}.json extension records, ext_sectors_probe.json,
@@ -143,11 +175,12 @@ python -m venv .venv
 .venv/bin/python -m oso extend     # re-vet flagged stars on all other public TESS sectors
 .venv/bin/python -m oso report     # write results/ and web/public/data/
 .venv/bin/python -m oso pixel      # TPF difference-image check for the planet candidates (cached after first run)
+.venv/bin/python -m oso longsearch # single-transit and long-period search over all cached 2-minute sectors
 
-.venv/bin/python -m unittest tests.test_oso     # 66 tests
+.venv/bin/python -m unittest tests.test_oso     # 77 tests
 ```
 
-Every full `oso vet` run writes the 54-day results to both `results/vetted_raw.json` and the backup `results/vetted_54d.json`; `oso extend` always reads that backup (and refuses to start if it is missing while `vetted_raw.json` already holds extended records), discovers and downloads all extra public SPOC 2-minute sectors for the flagged stars (network, resumable), refines and re-vets each target, and rewrites `results/vetted_raw.json`. `oso all` runs prepare, survey, vet, extend, validate and report. `oso pixel` fetches the SPOC 2-minute target pixel files for every sector of each planet candidate and caches them under `data/cache/pixel/raw/` (so later runs need no download), writes `results/pixel_check.json` and copies it to `web/public/data/`; `--id OSO-001` checks one candidate, and `--force` replaces the file instead of merging. Dashboard:
+Every full `oso vet` run writes the 54-day results to both `results/vetted_raw.json` and the backup `results/vetted_54d.json`; `oso extend` always reads that backup (and refuses to start if it is missing while `vetted_raw.json` already holds extended records), discovers and downloads all extra public SPOC 2-minute sectors for the flagged stars (network, resumable), refines and re-vets each target, and rewrites `results/vetted_raw.json`. `oso all` runs prepare, survey, vet, extend, validate, report and longsearch. `oso longsearch` reads the cached sectors under `data/cache/proc/` (no network), writes `results/longsearch.json` and copies it to `web/public/data/`; without `--force` it reuses an existing file, and `--skip-validation` skips the single-dip injection test. `oso pixel` fetches the SPOC 2-minute target pixel files for every sector of each planet candidate and caches them under `data/cache/pixel/raw/` (so later runs need no download), writes `results/pixel_check.json` and copies it to `web/public/data/`; `--id OSO-001` checks one candidate, and `--force` replaces the file instead of merging. Dashboard:
 
 ```bash
 cd web
@@ -169,6 +202,8 @@ The pipeline caches catalogue files, processed light curves, Gaia lookups, surve
 7. **Labels:** fixed rules in priority order — known object → already reported candidate → eclipsing binary candidate (strong / moderate / low) → blend candidate → inconsistent signal → planet candidate (strong / moderate / low) → variable candidate → weak signal. Eclipsing-binary candidates need at least two transits and consistent depths/shapes for "moderate" or "strong"; signals whose depth or shape is inconsistent across epochs or sectors are capped at low (binary) or become inconsistent signals. A star needs at least two sectors for a strong planet candidate, and signals that change depth by more than 25% RMS (reduced χ² > 5) or show out-of-transit folded modulation fail the strong/moderate planet tests. Every firing test adds a flag with its measured value.
 8. **Pixel-level check (planet candidates only, after labelling):** for each of the 6 planet candidates, the SPOC 2-minute TPF of every sector with a transit is fetched (cached under `data/cache/pixel/raw/`); for each transit a local per-pixel difference image is built with linear time + pointing (`POS_CORR1/2`) detrending and fitted with the target PSF plus two gradients and a constant. The dimming amplitude, centroid offset and a verdict (`on_target`, `off_target` or `inconclusive`) are combined over sectors, with errors from random control epochs or transit-to-transit scatter. Only `QUALITY = 0` cadences with finite flux and pointing are fitted; missing (data-gap) and manual-exclude cadences are counted in the `in_transit` audit blocks. This is a first-pass localisation screen; it does not change labels.
 
+9. **Single-transit and long-period search (all cached sectors, no period assumed):** every cached 2-minute sector of the 163 flagged stars (799 sectors, 12.3 million cadences) is detrended with a long 1.8-day masked Savitzky–Golay filter (5 passes; gaps > 0.4 d split the curve) and scanned with a box matched filter over 0.96–12 hour durations; peaks need matched-filter SNR ≥ 4.5 and a positive box depth in the standard 0.75-day flattened residual. The top 6 peaks per sector and top 15 per star are fitted with a trapezoid plus a linear baseline (≥ 60% coverage, both wings present). Events at local SNR ≥ 7 are compared with every ephemeris the periodic pipeline evaluated (primary and secondary phase; 584 of 649 events match) and classified in priority order: existing signal → common-mode systematic (≥ 3 distinct non-known stars within ±0.5 d in one sector; 9 events) → trend suspect (no matching positive dip in the standard residual; 20 events) → off-target blend (centroid > 4σ and > 0.02 px; 0 events) → dip on a known object (35 events) → eclipsing-binary-like dip (0 events) → single-transit candidate (**1 event: OSO-050**, Sector 5, BJD 1444.062, 6.94 h, 881 ± 37 ppm, SNR 23.6, implied radius 0.21 R♃ if on target). Clean unmatched events on the same star (SNR ≥ 7, residual and centroid checks passed, no ephemeris match) are paired across sectors to test every alias P = Δt/n ≥ 20 d with duration ratio ≤ 1.8 and depth agreement ≤ max(3σ, 35%); predicted epochs inside data coverage must show a dip, and one missing epoch refutes the alias. Pairs with ≥ 1 extra consistent epoch are "supported", others "pair only". No pair of clean unmatched events passed, so there are **0 new long-period candidates**. Injected single dips of 300/600/1200/2400 ppm were recovered in 0%/9%/32%/47% of 120 trials each (clean 0%/9%/31%/45%); shallow single dips are therefore incomplete. This stage does not change the 163 periodic-search labels.
+
 Exact thresholds, the full rule list and caveats are in [docs/METHODS.md](docs/METHODS.md) and on the dashboard's `/methods` page.
 
 ## Data sources and attribution
@@ -184,4 +219,4 @@ This is an independent research and education project. It is not affiliated with
 
 ## What would settle a candidate
 
-A planet candidate needs: (1) full pixel-level PRF and centroid analysis to confirm the dip is on the target star — the first-pass TPF difference-image screen (`oso pixel`) now exists, but OSO-001 is inconclusive at pixel level and an `on_target` verdict is not a confirmation; (2) spectroscopy or multi-band photometry for the stellar parameters and true radius; (3) radial-velocity monitoring to measure mass and rule out stellar companions; (4) continued monitoring and independent re-detection. An extended TESS baseline confirms that a dip repeats at a coherent period and depth across years, but it cannot by itself confirm a planet. Eclipse and variability candidates need the same kind of confirmation before being reported as new objects. No signal in this repository has been confirmed.
+A planet candidate needs: (1) full pixel-level PRF and centroid analysis to confirm the dip is on the target star — the first-pass TPF difference-image screen (`oso pixel`) now exists, but OSO-001 is inconclusive at pixel level and an `on_target` verdict is not a confirmation; (2) spectroscopy or multi-band photometry for the stellar parameters and true radius; (3) radial-velocity monitoring to measure mass and rule out stellar companions; (4) continued monitoring and independent re-detection. An extended TESS baseline confirms that a dip repeats at a coherent period and depth across years, but it cannot by itself confirm a planet. The single-transit candidate OSO-050 (Sector 5, 881 ppm, 6.94 h) needs the same follow-up: a pixel-level centroid test at that epoch and radial-velocity monitoring to rule out a blend or a stellar event. Eclipse and variability candidates need the same kind of confirmation before being reported as new objects. No signal in this repository has been confirmed.

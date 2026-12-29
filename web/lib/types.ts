@@ -600,6 +600,186 @@ export type PixelCheckPayload = {
   candidates: PixelCandidate[];
 };
 
+export type LongSearchEvent = {
+  id: string;
+  tic: number;
+  star_label: string;
+  sector: number;
+  tc_btjd: number;
+  t14_days: number;
+  duration_hours: number;
+  depth_ppm: number;
+  depth_err_ppm: number;
+  snr: number;
+  snr_mf: number | null;
+  resid_depth_ppm: number | null;
+  resid_depth_err_ppm: number | null;
+  resid_snr: number | null;
+  resid_ratio: number | null;
+  implied_radius_rjup: number | null;
+  implied_radius_rearth: number | null;
+  coverage: number;
+  n_in: number;
+  n_out: number;
+  flat_frac: number;
+  ingress_frac: number;
+  rchi2: number;
+  half_ratio: number;
+  n_coincident: number;
+  centroid: {
+    dx: number;
+    dx_err: number;
+    dy: number;
+    dy_err: number;
+    significance: number;
+    offset_px: number;
+    offset_arcsec: number;
+  } | null;
+  ephemeris_match: {
+    kind: string;
+    source: string;
+    period_days: number;
+    t0: number;
+    duration_hours: number;
+    phase_days: number;
+    phase_fraction: number;
+    tolerance_days: number;
+  } | null;
+  flags: string[];
+  classification: string;
+  planet_like: boolean;
+};
+
+export type LongPeriodPair = {
+  id: string;
+  tic: number;
+  star_label: string;
+  classification: string;
+  planet_like: boolean;
+  flags: string[];
+  period_days: number;
+  alias_n: number;
+  status: string;
+  n_covered_extra: number;
+  n_detected_extra: number;
+  n_missed_extra: number;
+  depth_ppm: number;
+  depth_err_ppm: number;
+  duration_hours: number;
+  dt_days: number;
+  n_other_clean_events: number;
+  defining_events: Array<{
+    sector: number;
+    tc_btjd: number;
+    duration_hours: number;
+    depth_ppm: number;
+    snr: number;
+    ephemeris_matched: boolean;
+  }>;
+  extra_epochs: Array<{
+    tc_btjd: number;
+    sector: number;
+    depth_ppm: number;
+    depth_err_ppm: number;
+    snr: number;
+    coverage: number;
+    consistent: boolean;
+  }>;
+  alias_periods?: number[];
+  n_alias_periods?: number;
+};
+
+export type LongSearchValidation = {
+  injection_recovery: {
+    method: string;
+    n_sectors: number;
+    sectors: Array<{ sector: number; tic: number }>;
+    positions_fraction: number[];
+    durations_hours: number[];
+    depths_ppm: number[];
+    cells: Array<{
+      duration_hours: number;
+      depth_ppm: number;
+      n: number;
+      n_peak: number;
+      n_recovered: number;
+      n_clean: number;
+      recovery_rate: number;
+      clean_rate: number;
+      median_depth_fraction: number | null;
+      n_depth_fraction: number;
+    }>;
+    summary: Array<{
+      depth_ppm: number;
+      n: number;
+      n_recovered: number;
+      rate: number | null;
+      n_clean: number;
+      clean_rate: number | null;
+    }>;
+    runtime_s: number;
+  };
+  existing_ephemeris: {
+    n_events_snr_ge_7: number;
+    n_events_matched: number;
+    n_stars_matched: number;
+    by_source: Record<string, number>;
+    note: string;
+  };
+  systematics_control: {
+    n_refined_events: number;
+    n_pool_events_snr_ge_5: number;
+    n_common_mode_flagged_snr_ge_7: number;
+    n_trend_vetoed_snr_ge_7: number;
+    n_off_target_blends_snr_ge_7: number;
+    note: string;
+  };
+};
+
+export type LongSearchPayload = {
+  generated_at: string;
+  survey_name: string;
+  method: string;
+  settings: Record<string, number | number[]>;
+  scope: {
+    n_stars: number;
+    n_stars_with_sectors: number;
+    n_sectors_searched: number;
+    sectors: number[];
+    n_cadences: number;
+    search_runtime_s: number;
+  };
+  counts: {
+    n_stars: number;
+    n_sectors_searched: number;
+    n_raw_peaks: number;
+    n_kept_peaks: number;
+    n_refined_events: number;
+    n_pool_events_snr_ge_5: number;
+    n_events_snr_ge_7: number;
+    n_stars_with_events: number;
+    n_events_matched_existing_ephemeris: number;
+    n_events_common_mode: number;
+    n_events_trend_suspect: number;
+    n_events_blend_or_off_target: number;
+    n_events_known_star_dip: number;
+    n_events_eclipsing_or_variable_dip: number;
+    n_single_transit_candidates: number;
+    n_planet_like_candidates: number;
+    n_long_period_candidates: number;
+    n_new_long_period_candidates: number;
+    n_supported_long_period_candidates: number;
+    n_pair_only_long_period_candidates: number;
+    events_by_classification: Record<string, number>;
+    long_period_by_classification: Record<string, number>;
+  };
+  single_transit_candidates: LongSearchEvent[];
+  long_period_candidates: LongPeriodPair[];
+  new_long_period_candidates: LongPeriodPair[];
+  events: LongSearchEvent[];
+  validation: LongSearchValidation | null;
+};
+
 export type ValidationPayload = {
   generated_at: string;
   pipeline: string;

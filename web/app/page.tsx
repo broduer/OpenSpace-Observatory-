@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   getCandidatePayload,
+  getLongSearch,
   getPixelCheck,
   getRecentPlanets,
   getSummary,
@@ -34,6 +35,7 @@ export default function HomePage() {
   const validation = getValidation();
   const recent = getRecentPlanets();
   const pixelCheck = getPixelCheck();
+  const longSearch = getLongSearch();
 
   if (!summary || !payload) {
     return (
@@ -384,8 +386,151 @@ export default function HomePage() {
         </section>
       )}
 
+      {/* Single-transit and long-period search */}
+      {longSearch && (
+        <section id="longsearch" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-4 pt-2 sm:px-8">
+          <div className="max-w-3xl">
+            <p className="text-[13px] font-medium text-signal-300">
+              Single-transit and long-period search · {fmtNum(longSearch.scope.n_sectors_searched)} sectors
+            </p>
+            <h2 className="mt-2 font-display text-4xl text-mist-50 sm:text-[2.9rem] sm:leading-tight">
+              What about dips that do not repeat?
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-mist-300">
+              A periodic search misses a star that dims only once or twice in the archive. We scanned all{" "}
+              {fmtNum(longSearch.scope.n_sectors_searched)} cached 2-minute sectors of the {longSearch.scope.n_stars}{" "}
+              flagged stars with a long 1.8-day detrending window and a box matched filter, and kept events with local
+              depth SNR ≥ {fmtNum(Number(longSearch.settings.detection_snr), 1)}. Each event was compared with every
+              ephemeris the periodic pipeline evaluated and tested for common-mode systematics, trends in the standard
+              flattened residual, and an off-target centroid shift.
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-mist-400">
+              {fmtNum(longSearch.counts.n_events_snr_ge_7)} events passed the SNR cut.{" "}
+              {fmtNum(longSearch.counts.n_events_matched_existing_ephemeris)} are predicted by an existing ephemeris,{" "}
+              {longSearch.counts.n_events_common_mode} are common-mode systematics, {longSearch.counts.n_events_trend_suspect}{" "}
+              are trend suspects, and {longSearch.counts.n_events_known_star_dip} fall on known objects.{" "}
+              {longSearch.counts.n_single_transit_candidates === 0
+                ? "No unmatched single-transit candidate survived."
+                : `${longSearch.counts.n_single_transit_candidates} unmatched single-transit candidate survived: ${longSearch.single_transit_candidates.map((s) => s.id).join(", ")}.`}{" "}
+              Pairing clean unmatched events for P ≥ {fmtNum(Number(longSearch.settings.long_period_min_days), 0)} days{" "}
+              {longSearch.counts.n_long_period_candidates === 0
+                ? "found no pair that passes the duration, depth and missed-epoch checks."
+                : `found ${longSearch.counts.n_long_period_candidates} pairs (${longSearch.counts.n_new_long_period_candidates} not predicted by an existing ephemeris).`}{" "}
+              <Link href="/methods#longsearch" className="link-underline">
+                Method, validation and limits
+              </Link>
+              .
+            </p>
+          </div>
+          {longSearch.single_transit_candidates.map((cand) => (
+            <article key={`${cand.id}-${cand.sector}-${cand.tc_btjd}`} className="panel mt-6 rounded-2xl p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+                    Single-transit candidate (not confirmed)
+                  </p>
+                  <h3 className="mt-1 font-display text-3xl text-mist-50">{cand.id}</h3>
+                  <p className="tnum mt-1 text-xs text-mist-400">
+                    TIC {cand.tic} · Sector {cand.sector} · BJD {fmtNum(cand.tc_btjd, 3)} · star label{" "}
+                    <code>{cand.star_label}</code>
+                  </p>
+                </div>
+                <Link
+                  href={`/candidates/${cand.id}`}
+                  className="link-underline inline-flex min-h-8 items-center text-sm font-semibold text-mist-100"
+                >
+                  Candidate page
+                </Link>
+              </div>
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t hairline pt-4 sm:grid-cols-3 lg:grid-cols-6">
+                <div>
+                  <dt className="text-[11px] text-mist-500">Local depth</dt>
+                  <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                    {fmtNum(cand.depth_ppm, 0)} ± {fmtNum(cand.depth_err_ppm, 0)} ppm
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-mist-500">Duration</dt>
+                  <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">{fmtNum(cand.duration_hours, 1)} h</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-mist-500">Local SNR</dt>
+                  <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">{fmtNum(cand.snr, 1)}σ</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-mist-500">Standard residual</dt>
+                  <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                    {cand.resid_depth_ppm != null ? `${fmtNum(cand.resid_depth_ppm, 0)} ppm` : "—"}
+                    {cand.resid_ratio != null ? ` (${fmtNum(cand.resid_ratio, 2)}×)` : ""}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-mist-500">Implied radius if on target</dt>
+                  <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                    {cand.implied_radius_rjup != null ? `${fmtNum(cand.implied_radius_rjup, 2)} R♃` : "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-mist-500">Centroid offset</dt>
+                  <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                    {cand.centroid
+                      ? `${fmtNum(cand.centroid.offset_px, 3)} px (${fmtNum(cand.centroid.significance, 1)}σ)`
+                      : "—"}
+                  </dd>
+                </div>
+              </dl>
+              <p className="mt-4 text-xs leading-relaxed text-mist-400">
+                One dip in Sector {cand.sector} that no existing ephemeris predicts. The standard 0.75-day residual
+                confirms the dip, the centroid agrees with the target, and{" "}
+                {cand.n_coincident > 1
+                  ? `it shares its window with ${cand.n_coincident - 1} other flagged star${cand.n_coincident - 1 === 1 ? "" : "s"}, below the common-mode threshold of ${Number(longSearch.settings.coincidence_min_stars)}.`
+                  : `no other flagged star dims in the same window (common-mode threshold ${Number(longSearch.settings.coincidence_min_stars)}).`}{" "}
+                {cand.flags.length > 0 ? `Flags: ${cand.flags.join(", ")}. ` : "No warning flags. "}
+                An unmatched single dip is not a planet: radial-velocity or pixel-level follow-up is needed to tell
+                a transit from a blend or a stellar event.
+              </p>
+            </article>
+          ))}
+          {longSearch.validation && (
+            <div className="mt-6 rounded-2xl border hairline bg-night-950/40 p-5 sm:p-6">
+              <div className="grid gap-5 lg:grid-cols-12">
+                <div className="lg:col-span-4">
+                  <p className="font-display text-2xl text-mist-50">Can the single-event search be trusted?</p>
+                  <p className="mt-2 text-xs leading-relaxed text-mist-400">
+                    We injected single box dips at three positions in 10 real cached sectors and ran the same search.
+                    Recovery requires the right time, a fitted duration within 0.5–1.8× and SNR ≥ 7. A single dip is
+                    much harder than a stacked periodic signal: these light curves have median noise around 1000 ppm
+                    per 2-minute cadence.
+                  </p>
+                </div>
+                <div className="lg:col-span-8">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {longSearch.validation.injection_recovery.summary.map((row) => (
+                      <div key={row.depth_ppm} className="rounded-xl border hairline bg-night-950/50 p-4">
+                        <p className="tnum text-xs text-mist-400">{fmtNum(row.depth_ppm, 0)} ppm · 1.9–12 h</p>
+                        <p className="tnum mt-1 font-display text-3xl text-mist-50">
+                          {row.rate != null ? `${Math.round(row.rate * 100)}%` : "—"}
+                        </p>
+                        <p className="tnum mt-1 text-[11px] text-mist-500">
+                          {row.n_recovered} of {row.n} recovered · {row.n_clean} clean
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
+                    Even deep single dips (2400 ppm) are recovered in fewer than half of the trials because of noise,
+                    red-noise trends and detrending attenuation of 12-hour events. Shallow single transits below about
+                    1000 ppm are therefore incomplete; the periodic pipeline remains the main way to find them.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Validation summary */}
-      <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8">
+      <section className="mx-auto max-w-7xl px-5 pb-16 pt-6 sm:px-8">
         <div className="panel rounded-2xl p-6 sm:p-8">
           <div className="grid gap-8 lg:grid-cols-12">
             <div className="lg:col-span-4">

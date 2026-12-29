@@ -4,6 +4,7 @@ import type {
   Candidate,
   CandidatePayload,
   CandidateSlim,
+  LongSearchPayload,
   MapTarget,
   PixelCandidate,
   PixelCheckPayload,
@@ -56,6 +57,10 @@ export function getValidation(): ValidationPayload | null {
 
 export function getPixelCheck(): PixelCheckPayload | null {
   return cached("pixel_check", () => readJson<PixelCheckPayload>("pixel_check.json"));
+}
+
+export function getLongSearch(): LongSearchPayload | null {
+  return cached("longsearch", () => readJson<LongSearchPayload>("longsearch.json"));
 }
 
 export function getPixelCandidate(id: string): PixelCandidate | null {
