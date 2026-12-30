@@ -2,13 +2,24 @@ import type {
   ValidationBinaryDiagnostics,
   ValidationBlindDiscovery,
   ValidationBlockSummary,
+  ValidationGlobalBlind,
   ValidationMultiYearCompact,
+  ValidationNullPeriodSearch,
   ValidationRateRow,
 } from "@/lib/types";
 
 type MultiYearData = Pick<
   ValidationMultiYearCompact,
-  "stars" | "planet" | "binary" | "blend" | "method" | "runtime_s" | "blind_discovery" | "binary_diagnostics"
+  | "stars"
+  | "planet"
+  | "binary"
+  | "blend"
+  | "method"
+  | "runtime_s"
+  | "blind_discovery"
+  | "global_blind"
+  | "null_period_search"
+  | "binary_diagnostics"
 >;
 
 const KINDS = [
@@ -133,6 +144,8 @@ function OverallCard({ block, kind }: { block: ValidationBlockSummary | null | u
     ? overall.detection_rate
     : (overall.not_planet_candidate_rate ?? overall.rejection_rate);
   const noisy = block?.pixel_check?.noisy_check?.summary?.overall;
+  const realNeighbor = block?.pixel_check?.real_neighbor_check?.summary?.overall;
+  const realControls = block?.pixel_check?.real_neighbor_check?.controls?.overall;
   const nullCal = block?.pixel_check?.calibration?.null;
   return (
     <div className="rounded-xl border hairline bg-night-950/40 p-4">
@@ -155,6 +168,13 @@ function OverallCard({ block, kind }: { block: ValidationBlockSummary | null | u
         <p className="tnum mt-1 text-[11px] leading-relaxed text-mist-300">
           Noisy shot-noise repeat: {noisy.pixel_recovered}/{noisy.n} ({pct(noisy.pixel_rate)}) off-target; null
           calibration {nullCal?.off_target_flags ?? "—"}/{nullCal?.n ?? "—"} flagged.
+        </p>
+      ) : null}
+      {kind.key === "blend" && realNeighbor?.n ? (
+        <p className="tnum mt-1 text-[11px] leading-relaxed text-mist-300">
+          Real-neighbour source repeat: {realNeighbor.pixel_recovered}/{realNeighbor.n} ({pct(realNeighbor.pixel_rate)})
+          off-target; controls {realControls?.off_target_flags ?? "—"}/{realControls?.n ?? "—"} flagged,{" "}
+          {realControls?.detected ?? "—"}/{realControls?.n ?? "—"} detected.
         </p>
       ) : null}
     </div>
@@ -207,6 +227,159 @@ function BlindDiscoveryBlock({ blind }: { blind?: ValidationBlindDiscovery | nul
         This subset checks period recovery only; labels are not rerun.
       </p>
     </div>
+  );
+}
+
+function GlobalBlindBlock({ global }: { global?: ValidationGlobalBlind | null }) {
+  const overall = global?.summary?.overall;
+  if (!global || !overall?.n) return null;
+  const comp = global.summary?.comparison_3_20;
+  const bin2040 = (global.summary?.by_period ?? []).find((r) => r.period_bin === "20-40 d");
+  const perBin = (global.summary?.by_period ?? [])
+    .filter((r) => r.n > 0)
+    .map((r) => `${r.period_bin} ${r.recovered}/${r.n} (${pct(r.rate)})`)
+    .join(" · ");
+  const grid = global.grid;
+  const trials = grid?.trial_periods_per_case_min != null && grid?.trial_periods_per_case_max != null
+    ? grid.trial_periods_per_case_min === grid.trial_periods_per_case_max
+      ? `${grid.trial_periods_per_case_min.toLocaleString("en-US")}`
+      : `${grid.trial_periods_per_case_min.toLocaleString("en-US")}-${grid.trial_periods_per_case_max.toLocaleString("en-US")}`
+    : "—";
+  return (
+    <div className="mt-4 min-w-0 border-t hairline pt-3">
+      <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">
+        Full multi-year global blind BLS (0.5-40 d)
+      </h4>
+      <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
+        {global.method ?? "Coarse global multi-year BLS search over 0.5-40 d."}
+      </p>
+      <div className="mt-2">
+        <table className="w-full border-collapse text-left text-[10px] sm:text-xs">
+          <thead>
+            <tr className="align-bottom text-[10px] text-mist-400 sm:text-[11px]">
+              <th scope="col" className="py-1 pr-1 font-semibold sm:pr-2">Slice</th>
+              <th scope="col" className="px-1 py-1 text-right font-semibold sm:px-2">
+                54-day blind (same cases)
+              </th>
+              <th scope="col" className="py-1 pl-1 text-right font-semibold sm:pl-2">
+                Full global 0.5-40 d
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-t-2 hairline">
+              <td className="whitespace-nowrap py-1.5 pr-1 text-mist-200 sm:pr-2">3-20 d</td>
+              <td className="tnum px-1 py-1.5 text-right align-top text-mist-200 sm:px-2">
+                <span className="block whitespace-nowrap">{comp?.previous_recovered ?? "—"}/{comp?.previous_n ?? "—"}</span>
+                <span className="block text-[10px] text-mist-500">({pct(comp?.previous_rate)})</span>
+              </td>
+              <td className="tnum py-1.5 pl-1 text-right align-top text-mint-200 sm:pl-2">
+                <span className="block whitespace-nowrap">{comp?.recovered ?? "—"}/{comp?.n ?? "—"}</span>
+                <span className="block text-[10px] text-mist-500">({pct(comp?.rate)})</span>
+              </td>
+            </tr>
+            <tr className="border-t hairline">
+              <td className="whitespace-nowrap py-1.5 pr-1 text-mist-200 sm:pr-2">20-40 d</td>
+              <td className="px-1 py-1.5 text-right align-top text-mist-500 sm:px-2">not tested</td>
+              <td className="tnum py-1.5 pl-1 text-right align-top text-mint-200 sm:pl-2">
+                <span className="block whitespace-nowrap">{bin2040?.recovered ?? "—"}/{bin2040?.n ?? "—"}</span>
+                <span className="block text-[10px] text-mist-500">({pct(bin2040?.rate)})</span>
+              </td>
+            </tr>
+            <tr className="border-t hairline">
+              <td className="whitespace-nowrap py-1.5 pr-1 text-mist-200 sm:pr-2">All cases</td>
+              <td className="tnum px-1 py-1.5 text-right align-top text-mist-400 sm:px-2">
+                <span className="block whitespace-nowrap">{comp?.previous_recovered ?? "—"}/{comp?.previous_n ?? "—"}</span>
+                <span className="block text-[10px] text-mist-500">3-20 d only</span>
+              </td>
+              <td className="tnum py-1.5 pl-1 text-right align-top text-mint-200 sm:pl-2">
+                <span className="block whitespace-nowrap">{overall.recovered}/{overall.n}</span>
+                <span className="block text-[10px] text-mist-500">({pct(overall.rate)})</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="tnum mt-2 text-[11px] leading-relaxed text-mist-500">
+        By bin: {perBin || "—"}. Grid: {grid?.bin_minutes ?? "—"}-minute bins, {trials} trial periods per
+        case, {(grid?.total_trial_periods ?? 0).toLocaleString("en-US")} across cases, frequency factor{" "}
+        {grid?.frequency_factor ?? "—"}, oversampling {grid?.oversample ?? "—"}, duration{" "}
+        {(grid?.durations_days ?? []).join(", ") || "—"} d; top peak only is refined on the full 2-minute curve.{" "}
+        Count: {global.n_cases}; stars: {global.n_stars}; depth: {(global.depths_ppm ?? []).join(", ")} ppm;
+        runtime: {Math.round(global.runtime_s ?? 0)} s. The factor-200 grid is about 100x coarser than the survey
+        factor-2 grid; 30-minute bins replace the 2-minute search curve, one duration replaces eight survey
+        durations, only 600 ppm is tested, a full-resolution factor-2 multi-year grid is not run, and labels are
+        not rerun. Percentages are truncated.
+      </p>
+    </div>
+  );
+}
+
+function NullPeriodSearchBlock({ data }: { data?: ValidationNullPeriodSearch | null }) {
+  const survey = data?.survey_grid;
+  const globalGrid = data?.global_multi_year_grid;
+  if (!data || !survey?.n_curves) return null;
+  const thresholds = survey.thresholds ?? [];
+  const rows = thresholds.map((row) => {
+    const globalRow = (globalGrid?.thresholds ?? []).find((g) => g.threshold === row.threshold);
+    return { threshold: row.threshold, survey: row, global: globalRow };
+  });
+  return (
+    <section className="min-w-0 rounded-xl border hairline bg-night-950/30 p-4 sm:p-5" aria-label="Null period-search calibration">
+      <h3 className="font-display text-xl text-mist-50">Full-grid null period search</h3>
+      <p className="mt-1 text-xs leading-relaxed text-mist-400">
+        {data.method ?? "Real BLS search on unmodified curves with no injection."}
+      </p>
+      <div className="mt-3">
+        <table className="w-full border-collapse text-left text-[10px] sm:text-xs">
+          <thead>
+            <tr className="align-bottom text-[10px] text-mist-400 sm:text-[11px]">
+              <th scope="col" className="py-1 pr-1 font-semibold sm:pr-2">Threshold (depth SNR)</th>
+              <th scope="col" className="px-1 py-1 text-right font-semibold sm:px-2">
+                Survey grid 0.5-13 d ({survey.n_curves} curves)
+              </th>
+              <th scope="col" className="py-1 pl-1 text-right font-semibold sm:pl-2">
+                Coarse 0.5-40 d ({globalGrid?.n_curves ?? "—"} curves)
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ threshold, survey: s, global: g }) => (
+              <tr key={threshold} className="border-t hairline">
+                <td className="whitespace-nowrap py-1.5 pr-1 text-mist-200 sm:pr-2">≥ {threshold}</td>
+                <td className="tnum py-1.5 px-1 text-right align-top text-mist-100 sm:px-2">
+                  <span className="block whitespace-nowrap">{s.n_above}/{s.n}</span>
+                  <span className="block text-[10px] text-mist-500">({pct(s.rate)})</span>
+                </td>
+                <td className="tnum py-1.5 pl-1 text-right align-top text-mist-100 sm:pl-2">
+                  {g ? (
+                    <>
+                      <span className="block whitespace-nowrap">{g.n_above}/{g.n}</span>
+                      <span className="block text-[10px] text-mist-500">({pct(g.rate)})</span>
+                    </>
+                  ) : "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="tnum mt-2 text-[11px] leading-relaxed text-mist-500">
+        Survey grid: {survey.grid?.n_periods_min?.toLocaleString("en-US") ?? "—"}–
+        {survey.grid?.n_periods_max?.toLocaleString("en-US") ?? "—"} trial periods per curve
+        ({(survey.grid?.total_trial_periods ?? 0).toLocaleString("en-US")} total); top SNR median{" "}
+        {num(survey.top_snr_median, 1)}, max {num(survey.top_snr_max, 1)}; runtime {Math.round(survey.runtime_s ?? 0)} s.
+        Coarse multi-year grid: {globalGrid?.grid?.n_periods_min?.toLocaleString("en-US") ?? "—"} trial periods per
+        curve; top SNR median {num(globalGrid?.top_snr_median, 1)}, max {num(globalGrid?.top_snr_max, 1)}; runtime{" "}
+        {Math.round(globalGrid?.runtime_s ?? 0)} s. Total runtime {Math.round(data.runtime_s ?? 0)} s.{" "}
+        Limits: the survey grid covers only the {survey.n_stars} weak-signal stars' {survey.n_curves} cached
+        single-sector curves (not the full 356-star survey) and 0.5-13 d; the multi-year grid uses only{" "}
+        {globalGrid?.n_curves ?? "—"} unmodified curves on the coarse 30-minute, factor-200, one-duration grid.
+        Unmodified real curves may contain real weak astrophysical signals or variability that a period search
+        cannot separate from algorithmic false alarms; this calibration does not confirm any candidate.
+        Percentages are truncated.
+      </p>
+    </section>
   );
 }
 
@@ -300,6 +473,9 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
   const noisyCheck = pixelCheck.noisy_check;
   const noisyOverall = noisyCheck?.summary?.overall;
   const noisyControls = noisyCheck?.controls?.overall;
+  const realCheck = pixelCheck.real_neighbor_check;
+  const realOverall = realCheck?.summary?.overall;
+  const realControls = realCheck?.controls?.overall;
   const calibration = pixelCheck.calibration;
   const offsetStats = calibration?.offset_snr;
   const nullCal = calibration?.null;
@@ -362,7 +538,7 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
       {noisyCheck && (
         <div className="mt-4 min-w-0 border-t hairline pt-3">
           <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">
-            Noisy shot-noise repeat (same cases)
+            Idealized, noisy and real-neighbour repeats (same cases)
           </h4>
           <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
             {noisyCheck.method ?? "Same blend cases with shot noise added to the injected component."}
@@ -381,25 +557,41 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
                     <tr className="align-bottom text-[10px] text-mist-400 sm:text-[11px]">
                       <th scope="col" className="py-1 pr-1 font-semibold sm:pr-2">Slice</th>
                       <th scope="col" className="px-1 py-1 text-right font-semibold sm:px-2">Idealized</th>
-                      <th scope="col" className="py-1 pl-1 text-right font-semibold sm:pl-2">Noisy shot noise</th>
+                      <th scope="col" className="px-1 py-1 text-right font-semibold sm:px-2">Noisy</th>
+                      <th scope="col" className="py-1 pl-1 text-right font-semibold sm:pl-2">Real neighbour</th>
                     </tr>
                   </thead>
                   <tbody>
                     {[
-                      { label: "All cases", ideal: summary.overall, noisy: noisyOverall },
+                      { label: "All cases", ideal: summary.overall, noisy: noisyOverall, real: realOverall },
                       ...(noisyCheck.summary?.by_depth ?? []).map((nrow) => ({
                         label: `${nrow.depth_ppm} ppm`,
                         ideal: (summary.by_depth ?? []).find((r) => r.depth_ppm === nrow.depth_ppm),
                         noisy: nrow,
+                        real: (realCheck?.summary?.by_depth ?? []).find((r) => r.depth_ppm === nrow.depth_ppm),
                       })),
                     ].map((row, idx) => (
                       <tr key={`${row.label}-${idx}`} className={idx === 0 ? "border-t-2 hairline" : "border-t hairline"}>
                         <td className="whitespace-nowrap py-1.5 pr-1 text-mist-200 sm:pr-2">{row.label}</td>
-                        <td className="tnum whitespace-nowrap px-1 py-1.5 text-right text-mist-200 sm:px-2">
-                          {row.ideal ? `${row.ideal.pixel_recovered}/${row.ideal.n} (${pct(row.ideal.pixel_rate)})` : "—"}
+                        <td className="tnum px-1 py-1.5 text-right align-top text-mist-200 sm:px-2">
+                          {row.ideal ? (
+                            <>
+                              <span className="block whitespace-nowrap">{row.ideal.pixel_recovered}/{row.ideal.n}</span>
+                              <span className="block text-[10px] text-mist-500">({pct(row.ideal.pixel_rate)})</span>
+                            </>
+                          ) : "—"}
                         </td>
-                        <td className="tnum whitespace-nowrap py-1.5 pl-1 text-right text-mint-200 sm:pl-2">
-                          {row.noisy.pixel_recovered}/{row.noisy.n} ({pct(row.noisy.pixel_rate)})
+                        <td className="tnum px-1 py-1.5 text-right align-top text-mint-200 sm:px-2">
+                          <span className="block whitespace-nowrap">{row.noisy.pixel_recovered}/{row.noisy.n}</span>
+                          <span className="block text-[10px] text-mist-500">({pct(row.noisy.pixel_rate)})</span>
+                        </td>
+                        <td className="tnum py-1.5 pl-1 text-right align-top text-mint-200 sm:pl-2">
+                          {row.real ? (
+                            <>
+                              <span className="block whitespace-nowrap">{row.real.pixel_recovered}/{row.real.n}</span>
+                              <span className="block text-[10px] text-mist-500">({pct(row.real.pixel_rate)})</span>
+                            </>
+                          ) : "—"}
                         </td>
                       </tr>
                     ))}
@@ -417,6 +609,29 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
               ) : null}
             </>
           ) : null}
+          {realCheck && (
+            <div className="mt-3 min-w-0 border-t hairline pt-2">
+              <p className="text-[11px] leading-relaxed text-mist-400">
+                <span className="font-semibold text-mist-300">Real-neighbour repeat:</span>{" "}
+                {realCheck.method ?? "Continuous neighbour source with its own out-of-transit flux and shot noise."}
+              </p>
+              {realCheck.status && realCheck.status !== "ok" && (
+                <p className="mt-2 rounded-lg border hairline bg-night-950/60 px-3 py-2 text-[11px] leading-relaxed text-coral-300">
+                  Real-neighbour repeat status: {realCheck.status}
+                  {realCheck.errors?.length ? ` · ${realCheck.errors.join("; ")}` : ""}.
+                </p>
+              )}
+              {realControls?.n ? (
+                <p className="tnum mt-2 text-[11px] leading-relaxed text-mist-400">
+                  <span className="font-semibold text-mist-300">Real-neighbour on-target controls:</span>{" "}
+                  {realControls.off_target_flags}/{realControls.n} flagged off-target (
+                  {pct(realControls.off_target_rate)}); {realControls.detected}/{realControls.n} detected at pixel
+                  level ({pct(realControls.detection_rate)}). Max offset {num(realControls.offset_px_max)} px; min
+                  depth SNR {num(realControls.depth_snr_min, 1)}.
+                </p>
+              ) : null}
+            </div>
+          )}
         </div>
       )}
       {calibration && (
@@ -483,21 +698,24 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
       <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
         Percentages are truncated, never rounded up. One real TPF sector per star (Sector {pixelCheck.sector ?? "—"}),
         with a shifted target PSF added to real pixels as the neighbour; the idealized channel adds no extra neighbour
-        photon noise and the noisy repeat adds shot noise only to the injected component. Formal pixel variances
-        ignore pixel covariance; the null check covers fixed ephemerides only and does not measure a period-search
-        false-alarm rate. This is a validation subset, not the candidate pixel screen, and it does not confirm any
-        candidate.
+        photon noise, the noisy repeat adds shot noise only to the injected component, and the real-neighbour repeat
+        adds a continuous source with its own out-of-transit flux and shot noise (assumed flux ratio 2 for blend
+        cases and 1 for unshifted target controls) but still uses a shifted target PSF. Formal pixel variances ignore
+        pixel covariance; the fixed-ephemeris pixel null check does not measure a period-search false-alarm rate
+        (the separate full-grid null period-search section does). This is a validation subset, not the candidate
+        pixel screen, and it does not confirm any candidate.
       </p>
     </div>
   );
 }
 
 function DetailBlock({
-  block, kind, blind, diagnostics,
+  block, kind, blind, globalBlind, diagnostics,
 }: {
   block: ValidationBlockSummary | null | undefined;
   kind: (typeof KINDS)[number];
   blind?: ValidationBlindDiscovery | null;
+  globalBlind?: ValidationGlobalBlind | null;
   diagnostics?: ValidationBinaryDiagnostics | null;
 }) {
   const summary = block?.summary;
@@ -540,6 +758,7 @@ function DetailBlock({
         </p>
       )}
       {kind.key === "planet" && <BlindDiscoveryBlock blind={blind} />}
+      {kind.key === "planet" && <GlobalBlindBlock global={globalBlind} />}
       {kind.key === "binary" && <BinaryDiagnosticsBlock diagnostics={diagnostics} />}
       {kind.key === "blend" && <PixelChannelBlock pixelCheck={block?.pixel_check} />}
       {block?.runtime_s != null && (
@@ -560,6 +779,11 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
   }
   const stars = data.stars ?? [];
   const blindOverall = data.blind_discovery?.summary?.overall;
+  const globalOverall = data.global_blind?.summary?.overall;
+  const globalComp = data.global_blind?.summary?.comparison_3_20;
+  const global2040 = (data.global_blind?.summary?.by_period ?? []).find((r) => r.period_bin === "20-40 d");
+  const surveyNull = data.null_period_search?.survey_grid;
+  const globalNull = data.null_period_search?.global_multi_year_grid;
   const diag = data.binary_diagnostics;
   return (
     <div className="space-y-4">
@@ -588,7 +812,7 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
               );
             })}
           </div>
-          {(blindOverall?.n || diag?.odd_even) && (
+          {(blindOverall?.n || globalOverall?.n || surveyNull?.n_curves || diag?.odd_even) && (
             <div className="rounded-xl border hairline bg-night-950/30 p-4 text-[11px] leading-relaxed text-mist-400">
               {blindOverall?.n ? (
                 <p className="tnum">
@@ -599,6 +823,38 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
                   2%, next to known-ephemeris {blindOverall.known_ephemeris_recovered}/{blindOverall.n}{" "}
                   ({pct(blindOverall.known_ephemeris_rate)}) on the same cases. Excluded bins:{" "}
                   {(data.blind_discovery?.excluded_period_bins ?? []).join(", ")}; labels not rerun.
+                </p>
+              ) : null}
+              {globalOverall?.n ? (
+                <p className="tnum mt-1.5">
+                  <span className="font-semibold text-mist-300">
+                    Full multi-year global BLS (n={globalOverall.n}, 0.5-40 d, coarse grid):
+                  </span>{" "}
+                  {globalOverall.recovered}/{globalOverall.n} ({pct(globalOverall.rate)}) within 2%, including
+                  20-40 d {global2040?.recovered ?? "—"}/{global2040?.n ?? "—"} ({pct(global2040?.rate)});
+                  3-20 d {globalComp?.recovered ?? "—"}/{globalComp?.n ?? "—"} ({pct(globalComp?.rate)}) vs{" "}
+                  {globalComp?.previous_recovered ?? "—"}/{globalComp?.previous_n ?? "—"} ({
+                    pct(globalComp?.previous_rate)
+                  }) for the 54-day subset.{" "}
+                  {(data.global_blind?.grid?.total_trial_periods ?? 0).toLocaleString("en-US")} trials; runtime{" "}
+                  {Math.round(data.global_blind?.runtime_s ?? 0)} s; factor 200, 30-minute bins, one duration, top
+                  peak only; labels not rerun.
+                </p>
+              ) : null}
+              {surveyNull?.n_curves ? (
+                <p className="tnum mt-1.5">
+                  <span className="font-semibold text-mist-300">
+                    Full-grid null period search (no injection):
+                  </span>{" "}
+                  survey grid {surveyNull.n_curves} unmodified weak-signal curves:{" "}
+                  {(surveyNull.thresholds ?? []).map((r) => (
+                    <span key={r.threshold}>
+                      SNR ≥ {r.threshold}: {r.n_above}/{r.n} ({pct(r.rate)});{" "}
+                    </span>
+                  ))}
+                  coarse multi-year grid {globalNull?.n_curves ?? "—"} curves: top SNR max{" "}
+                  {num(globalNull?.top_snr_max, 1)}; runtime {Math.round(data.null_period_search?.runtime_s ?? 0)} s.
+                  Not the full 356-star survey; real weak signals cannot be separated from false alarms.
                 </p>
               ) : null}
               {diag?.odd_even && diag?.v_shape ? (
@@ -617,10 +873,13 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
       ) : (
         <>
           <p className="rounded-xl border hairline bg-night-950/30 px-4 py-3 text-[11px] leading-relaxed text-mist-400">
-            All 256 main multi-year cases are vetted and classified at the known injected ephemeris. A separate
-            12-case subset (600 ppm, 3-20 d bins) checks blind period discovery with 54-day BLS plus multi-year
-            local refinement; the 20-40 d bin and a full multi-year global BLS search are not tested, and labels
-            are not rerun in that subset.
+            All 256 main multi-year cases are vetted and classified at the known injected ephemeris. A 12-case
+            subset (600 ppm, 3-20 d bins) checks blind period discovery with 54-day BLS plus multi-year local
+            refinement. A separate 16-case coarse global multi-year BLS grid covers 0.5-40 d including the 20-40 d
+            bin with 30-minute bins, one fixed duration, frequency factor 200 and top-peak refinement; a
+            full-resolution factor-2 multi-year grid is not run. A separate full-grid null period search runs the
+            real search on unmodified weak-signal single-sector curves and the 4 quiet multi-year curves. Labels are
+            not rerun in either search subset.
           </p>
           <div className="space-y-4">
             {KINDS.map((kind) => (
@@ -629,10 +888,12 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
                 block={data[kind.key]}
                 kind={kind}
                 blind={data.blind_discovery}
+                globalBlind={data.global_blind}
                 diagnostics={data.binary_diagnostics}
               />
             ))}
           </div>
+          <NullPeriodSearchBlock data={data.null_period_search} />
         </>
       )}
       {!compact && stars.length > 0 && (
@@ -647,12 +908,16 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
         <p className="text-[11px] leading-relaxed text-mist-500">
           Rates by depth, period and covered-transit count for planets, binaries and blends injected into real
           multi-year light curves. Main cases are vetted and classified at the known injected ephemeris; a
-          limited blind subset (12 cases, 600 ppm, 3-20 d bins) reruns period discovery, and the 20-40 d bin is
-          not covered. The blend card also shows the pixel-level difference-image subset on real TPF pixels, its
-          noisy shot-noise repeat and offset-SNR/null calibration, with the old centroid rate kept next to it.
-          Binary diagnostics replay alternate odd/even and V-shape conditions without changing rules. Full
-          tables on the Methods page show the not-labelled-planet and detected rates for every slice, the
-          label mixes and the limits (also at /methods#limits).
+          12-case blind subset (600 ppm, 3-20 d bins) reruns 54-day period discovery, and a separate 16-case
+          coarse global multi-year BLS grid covers 0.5-40 d including 20-40 d (30-minute bins, one duration,
+          frequency factor 200, top-peak refinement; full-resolution factor-2 multi-year grid not run). A
+          full-grid null period search runs the real search on unmodified weak-signal survey curves and the 4 quiet
+          multi-year curves. The blend card also shows the pixel-level difference-image subset on real TPF pixels,
+          its noisy shot-noise repeat, a real-neighbour source repeat with its own out-of-transit flux and shot
+          noise, and offset-SNR/null calibration, with the old centroid rate kept next to it. Binary diagnostics
+          replay alternate odd/even and V-shape conditions without changing rules. Full tables on the Methods
+          page show the not-labelled-planet and detected rates for every slice, the label mixes and the limits
+          (also at /methods#limits).
         </p>
       )}
     </div>

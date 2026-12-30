@@ -511,6 +511,8 @@ export type ValidationPixelCase = {
   centroid_rejected: boolean;
   noise_seed?: number;
   timedel_s?: number;
+  neighbor_flux_ratio?: number;
+  neighbor_in_transit_dimming_fraction?: number;
 };
 
 export type ValidationPixelOffsetStats = {
@@ -613,6 +615,11 @@ export type ValidationPixelNoisyCheck = {
   errors?: string[];
 };
 
+export type ValidationPixelRealNeighborCheck = ValidationPixelNoisyCheck & {
+  flux_ratio?: number;
+  seed_offsets?: { blend: number; controls: number };
+};
+
 export type ValidationBlendPixelCheck = {
   method?: string;
   status?: string;
@@ -623,6 +630,7 @@ export type ValidationBlendPixelCheck = {
   summary?: ValidationPixelSummary;
   controls?: ValidationPixelControls | null;
   noisy_check?: ValidationPixelNoisyCheck | null;
+  real_neighbor_check?: ValidationPixelRealNeighborCheck | null;
   calibration?: ValidationPixelCalibration | null;
   runtime_s?: number;
   errors?: string[];
@@ -654,6 +662,105 @@ export type ValidationBlindDiscovery = {
   excluded_period_bins?: string[];
   summary?: { overall: ValidationBlindRow; by_period: ValidationBlindRow[] } | null;
   cases?: Array<Record<string, unknown>>;
+  runtime_s?: number;
+};
+
+export type ValidationGlobalBlindRow = {
+  n: number;
+  recovered: number;
+  rate: number | null;
+  period_within_2pct: number;
+  period_within_2pct_rate: number | null;
+  max_period_rel_error: number | null;
+  snr_min: number | null;
+  snr_median: number | null;
+  snr_max: number | null;
+  period_bin?: string;
+  period_min_days?: number;
+  period_max_days?: number;
+};
+
+export type ValidationGlobalBlindComparison = {
+  n: number;
+  recovered: number;
+  rate: number | null;
+  previous_n: number;
+  previous_recovered: number;
+  previous_rate: number | null;
+  previous_method?: string;
+  same_cases?: boolean;
+};
+
+export type ValidationGlobalBlind = {
+  method?: string;
+  status?: string;
+  n_cases?: number;
+  n_expected?: number;
+  n_stars?: number;
+  depths_ppm?: number[];
+  period_bins?: string[];
+  excluded_period_bins?: string[];
+  grid?: {
+    pmin_days?: number;
+    pmax_days?: number;
+    bin_minutes?: number;
+    durations_days?: number[];
+    frequency_factor?: number;
+    oversample?: number;
+    trial_periods_per_case_min?: number | null;
+    trial_periods_per_case_max?: number | null;
+    total_trial_periods?: number;
+    refine?: string;
+  };
+  summary?: {
+    overall: ValidationGlobalBlindRow;
+    by_period: ValidationGlobalBlindRow[];
+    comparison_3_20: ValidationGlobalBlindComparison;
+  } | null;
+  cases?: Array<Record<string, unknown>>;
+  runtime_s?: number;
+};
+
+export type ValidationNullThresholdRow = {
+  threshold: number;
+  n: number;
+  n_above: number;
+  rate: number | null;
+};
+
+export type ValidationNullGrid = {
+  method?: string;
+  status?: string;
+  n_curves?: number;
+  n_expected?: number;
+  n_stars?: number;
+  n_sectors?: number;
+  n_with_peak?: number;
+  grid?: {
+    pmin_days?: number;
+    pmax_days?: number;
+    bin_minutes?: number;
+    durations_days?: number[];
+    frequency_factor?: number;
+    oversample?: number;
+    n_periods_min?: number | null;
+    n_periods_max?: number | null;
+    total_trial_periods?: number;
+  };
+  top_snr_min?: number | null;
+  top_snr_median?: number | null;
+  top_snr_max?: number | null;
+  thresholds?: ValidationNullThresholdRow[];
+  cases?: Array<Record<string, unknown>>;
+  errors?: string[];
+  runtime_s?: number;
+};
+
+export type ValidationNullPeriodSearch = {
+  method?: string;
+  thresholds?: number[];
+  survey_grid?: ValidationNullGrid | null;
+  global_multi_year_grid?: ValidationNullGrid | null;
   runtime_s?: number;
 };
 
@@ -714,6 +821,8 @@ export type ValidationMultiYearCompact = {
   binary?: ValidationBlockSummary | null;
   blend?: ValidationBlockSummary | null;
   blind_discovery?: ValidationBlindDiscovery | null;
+  global_blind?: ValidationGlobalBlind | null;
+  null_period_search?: ValidationNullPeriodSearch | null;
   binary_diagnostics?: ValidationBinaryDiagnostics | null;
   runtime_s?: number;
 };
@@ -781,6 +890,10 @@ export type ValidationMultiYearPayload = {
   planet: ValidationMultiYearBlock;
   binary: ValidationMultiYearBlock;
   blend: ValidationMultiYearBlock;
+  blind_discovery?: ValidationBlindDiscovery | null;
+  global_blind?: ValidationGlobalBlind | null;
+  null_period_search?: ValidationNullPeriodSearch | null;
+  binary_diagnostics?: ValidationBinaryDiagnostics | null;
   runtime_s?: number;
 };
 
