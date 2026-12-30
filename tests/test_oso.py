@@ -2677,6 +2677,19 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertEqual(out["controls"]["overall"]["n"], 1)
         self.assertEqual(out["controls"]["overall"]["off_target_flags"], 0)
         self.assertTrue(out["controls"]["overall"]["detected"] >= 1)
+        real = out["real_neighbor_check"]
+        self.assertEqual(real["status"], "ok")
+        self.assertEqual(real["flux_ratio"], validate.MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO)
+        self.assertEqual(real["n_cases"], 1)
+        self.assertEqual(real["cases"][0]["neighbor_flux_ratio"], 2.0)
+        self.assertAlmostEqual(real["cases"][0]["neighbor_in_transit_dimming_fraction"],
+                               12000e-6 / 2.0, places=9)
+        self.assertTrue(real["cases"][0]["pixel_recovered"])
+        self.assertEqual(real["controls"]["overall"]["n"], 1)
+        self.assertEqual(real["controls"]["overall"]["off_target_flags"], 0)
+        self.assertIn(real["controls"]["overall"]["detected"], (0, 1))
+        self.assertIn("own out-of-transit flux", real["method"])
+        self.assertIn("shifted target PSF, not a measured neighbour PSF", real["method"])
         self.assertIn("Pixel-level difference-image channel", out["method"])
         self.assertIn("unshifted target PSF", out["method"])
         json.dumps(out, default=str)
@@ -2688,6 +2701,8 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertEqual(missing["summary"]["overall"]["n"], 0)
         self.assertIsNone(missing["summary"]["overall"]["pixel_rate"])
         self.assertEqual(missing["controls"]["overall"]["n"], 0)
+        self.assertEqual(missing["real_neighbor_check"]["status"], "unavailable")
+        self.assertEqual(missing["real_neighbor_check"]["n_cases"], 0)
         self.assertEqual(len(missing["errors"]), 1)
         self.assertIn("OSO-901", missing["errors"][0])
         partial_cases = blend_cases + [{**blend_cases[0], "star_id": "OSO-999", "tic": 999999}]
@@ -2791,6 +2806,152 @@ class TestValidationMultiYear(unittest.TestCase):
         expected_sigma = float(np.sqrt(abs(-0.001 * 200000.0 * 0.7) / 120.0))
         self.assertAlmostEqual(float(np.std(draws)), expected_sigma, delta=0.15)
 
+    def test_pixel_neighbor_source_injection_has_steady_flux_and_shot_noise(self):
+        psf = np.zeros((3, 3))
+        psf[1, 1] = 0.7
+        psf[1, 2] = 0.3
+        base = np.ones((4, 3, 3))
+        signal_frac = np.array([0.0, 0.0, -0.001, 0.0])
+        a = validate._pixel_neighbor_source_injection(
+            base, signal_frac, 200000.0, psf, 2.0, 120.0, np.random.default_rng(11))
+        b = validate._pixel_neighbor_source_injection(
+            base, signal_frac, 200000.0, psf, 2.0, 120.0, np.random.default_rng(11))
+        np.testing.assert_allclose(a, b)
+        self.assertEqual(a.shape, base.shape)
+        # Out-of-transit source flux is always present: ratio 2 x 0.7 x 200000 e-/s.
+        self.assertGreater(a[0, 1, 1] - base[0, 1, 1], 250000.0)
+        self.assertGreater(a[0, 1, 2] - base[0, 1, 2], 100000.0)
+        self.assertGreater(a[3, 1, 1] - base[3, 1, 1], 250000.0)
+        # In-transit fractional dimming reduces the source component.
+        self.assertLess(a[2, 1, 1], a[0, 1, 1] - 100.0)
+        # Pixels outside the PSF get no source flux or noise.
+        np.testing.assert_allclose(a[:, 0, :], base[:, 0, :])
+        np.testing.assert_allclose(a[:, 2, :], base[:, 2, :])
+        # Empirical noise follows sigma = sqrt(|component| / timedel_s).
+        draws = np.array([
+            validate._pixel_neighbor_source_injection(
+                base[:1], signal_frac[:1], 200000.0, psf, 2.0, 120.0,
+                np.random.default_rng(i))[0, 1, 1]
+            for i in range(600)
+        ])
+        expected_mean = 1.0 + 2.0 * 200000.0 * 0.7
+        expected_sigma = float(np.sqrt(expected_mean / 120.0))
+        self.assertAlmostEqual(float(np.mean(draws)), expected_mean, delta=30.0)
+        self.assertAlmostEqual(float(np.std(draws)), expected_sigma, delta=30.0)
+        # On-target control model uses flux ratio 1 and unshifted target PSF.
+        c1 = validate._pixel_neighbor_source_injection(
+            base, np.zeros(4), 200000.0, psf, 1.0, 120.0, np.random.default_rng(3))
+        self.assertGreater(c1[0, 1, 1] - base[0, 1, 1], 130000.0)
+
+    def test_bin_flux_curve_global_blind_case_and_summary(self):
+        t = np.arange(0.0, 2.0, 1.0 / 1440.0)
+        y = np.ones_like(t)
+        tb, yb = validate._bin_flux_curve(t, y, 30.0)
+        self.assertEqual(len(tb), 96)
+        np.testing.assert_allclose(tb[:3], np.array([14.5, 44.5, 74.5]) / 1440.0)
+        np.testing.assert_allclose(yb, 1.0)
+        peaks = [
+            types.SimpleNamespace(period=28.3, duration=0.15, t0=1.0, depth=0.0006, depth_snr=20.0, power=22.0),
+            types.SimpleNamespace(period=14.2, duration=0.15, t0=1.0, depth=0.0006, depth_snr=10.0, power=11.0),
+        ]
+        refine_calls = []
+
+        def fake_refine(tt, ff, sigma, period, duration):
+            refine_calls.append((period, duration))
+            return {"period": period * 1.0001, "t0": 1.0, "duration": duration,
+                    "depth": 0.0006, "depth_snr": 22.0, "power": 22.0}
+
+        fake_inject = {
+            "time": np.arange(0.0, 4.0, 1.0 / 720.0), "resid": np.zeros(2880),
+            "sector": np.array([108] * 1440 + [109] * 1440),
+        }
+        fake_bls = lambda *a, **k: {"peaks": peaks, "n_periods": 544910, "baseline_days": 4.0,
+                                      "runtime_s": 16.0}
+        star = {"id": "OSO-901", "tic": 901001, "baseline_years": 6.0, "sectors": [108, 109]}
+        ephem = {"period_bin": "20-40 d", "period_days": 28.3, "t0": 1.0, "duration_days": 0.15}
+        with mock.patch.object(validate, "_inject_multi_year", return_value=fake_inject), \
+             mock.patch.object(validate.transit, "find_bls_peaks", fake_bls), \
+             mock.patch.object(validate.extension, "refine_ephemeris", side_effect=fake_refine):
+            case = validate._run_global_blind_case(star, [{"meta": {"sector": 108}}], ephem, 600.0,
+                                                   config.DEFAULT_CONFIG)
+        self.assertEqual(refine_calls, [(28.3, 0.15)])
+        self.assertEqual(case["search_n_periods"], 544910)
+        self.assertEqual(case["search_n_points"], 192)
+        self.assertEqual(case["search_n_points_full"], 2880)
+        self.assertTrue(case["period_within_2pct"])
+        self.assertTrue(case["blind_period_recovered"])
+        self.assertEqual(case["selected_from"], "refined")
+        self.assertAlmostEqual(case["blind_refined_period_days"], 28.3 * 1.0001, places=3)
+        summary = validate._summarize_global_blind(
+            [case],
+            [{"star_id": "OSO-901", "period_bin": "20-40 d", "blind_period_recovered": True}],
+        )
+        self.assertEqual(summary["overall"]["n"], 1)
+        self.assertEqual(summary["overall"]["recovered"], 1)
+        self.assertEqual([r["period_bin"] for r in summary["by_period"]],
+                         [pb["key"] for pb in validate.MULTI_YEAR_PERIOD_BINS])
+        self.assertEqual(summary["by_period"][3]["recovered"], 1)
+        comp = summary["comparison_3_20"]
+        self.assertEqual((comp["n"], comp["previous_n"], comp["same_cases"]), (0, 1, False))
+        method = validate._global_blind_method(config.DEFAULT_CONFIG, [case], 1)
+        self.assertIn("0.5-40 d", method)
+        self.assertIn("including 20-40 d", method)
+        self.assertIn("544,910 trial periods per case", method)
+        self.assertIn("about 100x coarser", method)
+        self.assertIn("30-minute bins", method)
+        self.assertIn("single 0.15-day duration", method)
+        self.assertIn("104 million", method)
+
+    def test_null_period_search_thresholds_and_grids(self):
+        rows = validate._null_threshold_rows([6.4, 6.5, 7.0, 9.9, 10.0])
+        self.assertEqual([r["threshold"] for r in rows], list(validate.MULTI_YEAR_NULL_THRESHOLDS))
+        self.assertEqual([r["n_above"] for r in rows], [4, 3, 2, 2, 1])
+        self.assertAlmostEqual(rows[0]["rate"], 4.0 / 5.0)
+        self.assertEqual(validate._null_threshold_rows([])[0]["rate"], None)
+
+        peak = types.SimpleNamespace(period=7.1, t0=1.0, duration=0.15, depth=1e-3,
+                                     depth_snr=7.8, power=7.8)
+        fake_bls = lambda *a, **k: {"peaks": [peak], "n_periods": 1000, "runtime_s": 0.1}
+        proc = {"time": np.arange(100.0), "flat": np.ones(100), "baseline_days": 20.0,
+                "flat_scatter": 1e-4}
+        record = {"id": "OSO-901", "tic": 901001, "label": "weak_signal", "sectors_used": [1, 2]}
+        with mock.patch.object(validate.tess, "_load_proc_cache", return_value=proc), \
+             mock.patch.object(validate.transit, "find_bls_peaks", fake_bls):
+            survey = validate._run_null_survey_grid(config.DEFAULT_CONFIG, [record])
+        self.assertEqual(survey["status"], "ok")
+        self.assertEqual((survey["n_curves"], survey["n_stars"], survey["n_sectors"]), (2, 1, 2))
+        self.assertEqual(survey["grid"]["total_trial_periods"], 2000)
+        self.assertEqual(survey["thresholds"][2]["n_above"], 2)
+        self.assertAlmostEqual(survey["thresholds"][2]["rate"], 1.0)
+        self.assertIn("not the full 356-star survey", survey["method"])
+        self.assertIn("real weak astrophysical signals", survey["method"])
+
+        star = {"id": "OSO-901", "tic": 901001, "label": "weak_signal", "sectors": [1, 2]}
+        procs = [{"meta": {"sector": 1}}, {"meta": {"sector": 2}}]
+        st_time = np.arange(0.0, 2.0, 1.0 / 720.0)
+        fake_stitched = {"time": st_time, "resid": np.zeros(len(st_time)),
+                         "baseline_days": 2190.0}
+        with mock.patch.object(validate.tess, "stitch_sectors", return_value=fake_stitched), \
+             mock.patch.object(validate.transit, "find_bls_peaks", fake_bls):
+            glob = validate._run_null_global_grid(config.DEFAULT_CONFIG, [star], {"OSO-901": (star, procs)})
+        self.assertEqual(glob["status"], "ok")
+        self.assertEqual(glob["n_curves"], 1)
+        self.assertEqual(glob["grid"]["total_trial_periods"], 1000)
+        self.assertEqual(glob["thresholds"][2]["n_above"], 1)
+        self.assertIn("only 4 multi-year curves", glob["method"])
+        with mock.patch.object(validate.tess, "_load_proc_cache", return_value=proc), \
+             mock.patch.object(validate.tess, "stitch_sectors", return_value=fake_stitched), \
+             mock.patch.object(validate.transit, "find_bls_peaks", fake_bls):
+            combined = validate._run_null_period_search(
+                config.DEFAULT_CONFIG, [record], [star], {"OSO-901": (star, procs)})
+        self.assertEqual(combined["thresholds"], list(validate.MULTI_YEAR_NULL_THRESHOLDS))
+        self.assertEqual(combined["survey_grid"]["n_curves"], 2)
+        self.assertEqual(combined["global_multi_year_grid"]["n_curves"], 1)
+        self.assertIn("cannot separate real weak astrophysical", combined["method"])
+        empty = validate._empty_null_period_search(config.DEFAULT_CONFIG)
+        self.assertEqual(empty["survey_grid"]["status"], "unavailable")
+        self.assertEqual(empty["global_multi_year_grid"]["status"], "unavailable")
+
     def test_pixel_offset_and_null_calibration_helpers(self):
         cases = [
             {"offset_px": 3.0, "offset_err_px": 0.1, "offset_snr": 30.0},
@@ -2882,8 +3043,10 @@ class TestValidationMultiYear(unittest.TestCase):
             empty_base, empty_planet, _, _ = validate._multi_year_methods(config.DEFAULT_CONFIG, [])
         self.assertIn("known injected ephemeris", base)
         self.assertIn("Full period discovery is not rerun for the 256 known-ephemeris cases", base)
-        self.assertIn("limited blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement", base)
-        self.assertIn("20-40 d bin and a full multi-year global blind search are not tested", base)
+        self.assertIn("separate blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement", base)
+        self.assertIn("16-case coarse global multi-year grid", base)
+        self.assertIn("includes the 20-40 d bin", base)
+        self.assertIn("A full-resolution factor-2 multi-year grid is not run", base)
         self.assertNotIn("extended-baseline period refinement is not tested", base)
         self.assertIn("111 and 222 ppm", planet)
         self.assertIn("periods 12.0-14.0 d", planet)
@@ -3012,9 +3175,28 @@ class TestValidationMultiYear(unittest.TestCase):
                     "blind_period_recovered": True, "runtime_s": 0.0,
                 }
 
+            def fake_global(star, procs, ephem, depth, cfg):
+                return {
+                    "star_id": star["id"], "tic": int(star["tic"]), "period_bin": ephem["period_bin"],
+                    "injected_depth_ppm": float(depth), "injected_period_days": float(ephem["period_days"]),
+                    "search_n_periods": 1234, "search_n_points": 50, "search_n_points_full": 100,
+                    "blind_initial_period_days": float(ephem["period_days"]),
+                    "blind_refined_period_days": float(ephem["period_days"]),
+                    "blind_snr": 20.0, "period_rel_error": 0.0, "period_within_2pct": True,
+                    "blind_period_recovered": True, "selected_from": "refined", "runtime_s": 0.0,
+                }
+
+            def fake_null(cfg, records, stars, loaded_curves):
+                grid = {"status": "ok", "n_curves": 0, "n_stars": 0, "thresholds": [],
+                        "grid": {"total_trial_periods": 0}, "cases": [], "errors": [], "runtime_s": 0.0}
+                return {"method": "stub null search", "thresholds": list(validate.MULTI_YEAR_NULL_THRESHOLDS),
+                        "survey_grid": dict(grid), "global_multi_year_grid": dict(grid), "runtime_s": 0.0}
+
             with mock.patch.object(config, "CACHE_DIR", cache), \
                  mock.patch.object(validate, "VETTED_RAW_PATH", raw), \
                  mock.patch.object(validate, "_run_multi_year_blind_case", side_effect=fake_blind), \
+                 mock.patch.object(validate, "_run_global_blind_case", side_effect=fake_global), \
+                 mock.patch.object(validate, "_run_null_period_search", side_effect=fake_null), \
                  mock.patch.object(validate, "MULTI_YEAR_PERIOD_BINS", period_bins), \
                  mock.patch.object(validate, "MULTI_YEAR_PLANET_DEPTHS_PPM", (600.0,)), \
                  mock.patch.object(validate, "MULTI_YEAR_BINARY_DEPTHS_PPM", (12000.0,)), \
@@ -3113,13 +3295,36 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertEqual(cal["offset_snr"]["on_target_noisy"]["n"], 1)
             self.assertEqual(cal["null"]["n"], 1)
             self.assertEqual(cal["null"]["off_target_flags"], 0)
-            self.assertIn("do not measure a full period-search false-alarm rate", cal["caveat"])
+            self.assertIn("they do not measure a period-search false-alarm rate", cal["caveat"])
+            self.assertIn("the separate full-grid null period-search block does", cal["caveat"])
+            real = pixel_check["real_neighbor_check"]
+            self.assertEqual(real["status"], "ok")
+            self.assertEqual(real["flux_ratio"], validate.MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO)
+            self.assertEqual(real["n_cases"], 1)
+            self.assertEqual(real["summary"]["overall"]["n"], 1)
+            self.assertTrue(real["cases"][0]["pixel_recovered"])
+            self.assertAlmostEqual(real["cases"][0]["neighbor_in_transit_dimming_fraction"],
+                                   12000e-6 / 2.0, places=9)
+            self.assertEqual(real["controls"]["overall"]["n"], 1)
+            self.assertEqual(real["controls"]["overall"]["off_target_flags"], 0)
+            self.assertIn(real["controls"]["overall"]["detected"], (0, 1))
             blind = result["blind_discovery"]
             self.assertEqual(blind["n_cases"], 1)
             self.assertEqual(blind["n_expected"], 1)
             self.assertEqual(blind["summary"]["overall"]["n"], 1)
             self.assertEqual(blind["summary"]["overall"]["known_ephemeris_recovered"], 1)
             self.assertTrue(blind["cases"][0]["known_ephemeris_recovered"])
+            glob = result["global_blind"]
+            self.assertEqual(glob["status"], "ok")
+            self.assertEqual((glob["n_cases"], glob["n_expected"]), (1, 1))
+            self.assertEqual(glob["grid"]["total_trial_periods"], 1234)
+            self.assertEqual(glob["summary"]["overall"]["recovered"], 1)
+            self.assertEqual(glob["summary"]["comparison_3_20"]["previous_recovered"], 1)
+            self.assertTrue(glob["summary"]["comparison_3_20"]["same_cases"])
+            self.assertIn("including 20-40 d", glob["method"])
+            null_search = result["null_period_search"]
+            self.assertEqual(null_search["survey_grid"]["status"], "ok")
+            self.assertEqual(null_search["thresholds"], list(validate.MULTI_YEAR_NULL_THRESHOLDS))
             self.assertTrue(result["binary_diagnostics"]["rules_unchanged"])
             self.assertEqual(result["binary_diagnostics"]["odd_even"]["controls"]["planet_n"], 1)
             self.assertEqual(result["binary_diagnostics"]["v_shape"]["n"], 1)
@@ -3153,11 +3358,15 @@ class TestValidationMultiYear(unittest.TestCase):
                 block = {"summary": {}, "cases": [{"tic": 1}]}
                 pixel_check = {"status": "ok", "cases": [{"star_id": "OSO-901"}],
                                "noisy_check": {"status": "ok", "cases": []},
+                               "real_neighbor_check": {"status": "ok", "cases": []},
                                "calibration": {"offset_snr": {}, "null": {"cases": []}}}
                 blend = {**block, "pixel_check": pixel_check}
                 return {"method": "stub", "stars": [], "ephemerides": [],
                         "planet": block, "binary": block, "blend": blend,
                         "blind_discovery": {"status": "ok", "cases": []},
+                        "global_blind": {"status": "ok", "cases": []},
+                        "null_period_search": {"status": "ok", "survey_grid": {},
+                                               "global_multi_year_grid": {}},
                         "binary_diagnostics": {"rules_unchanged": True,
                                                 "odd_even": {"n": 0}, "v_shape": {"n": 0}}}
 
@@ -3172,10 +3381,12 @@ class TestValidationMultiYear(unittest.TestCase):
                 second = validate.run_validation(config.DEFAULT_CONFIG, force=False)
                 self.assertEqual(calls, {"pc": 1, "inj": 1, "my": 1})
                 self.assertEqual(second["multi_year_injection"], first["multi_year_injection"])
-                for missing in ("noisy_check", "calibration", "blind_discovery", "binary_diagnostics"):
+                for missing in ("noisy_check", "real_neighbor_check", "calibration",
+                                "blind_discovery", "global_blind", "null_period_search",
+                                "binary_diagnostics"):
                     stale = json.loads(val_path.read_text())
                     stale_my = stale["multi_year_injection"]
-                    if missing in ("noisy_check", "calibration"):
+                    if missing in ("noisy_check", "real_neighbor_check", "calibration"):
                         del stale_my["blend"]["pixel_check"][missing]
                     else:
                         del stale_my[missing]
@@ -3209,17 +3420,23 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("multi_year_injection", self.summary["validation"])
         notes = " ".join(self.val["notes"])
         self.assertIn("Multi-year injection tests inject known ephemerides", notes)
-        self.assertIn("only a limited 12-case blind subset at 600 ppm in the 3-20 d bins reruns period discovery", notes)
-        self.assertIn("20-40 d bin and full multi-year global BLS are not tested", notes)
+        self.assertIn("a 12-case blind subset at 600 ppm in the 3-20 d bins reruns period discovery", notes)
+        self.assertIn("a separate 16-case coarse global multi-year BLS grid covers 0.5-40 d including 20-40 d", notes)
+        self.assertIn("a full-resolution factor-2 multi-year grid is not run", notes)
+        self.assertIn("A full-grid null period-search calibration runs the real search on unmodified weak-signal single-sector curves", notes)
         self.assertIn("pixel-level difference-image channel on a 64-case single-sector TPF subset", notes)
-        self.assertIn("noisy shot-noise repeat and offset-SNR/null calibration", notes)
+        self.assertIn("a real-neighbour source repeat with its own out-of-transit flux and shot noise", notes)
+        self.assertIn("synthetic shot-noise repeat", notes)
+        self.assertIn("offset-SNR/null calibration", notes)
         self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", notes)
         self.assertIn("candidate pixel screen and Gaia-neighbour checks are separate", notes)
         method = self.my["method"]
         self.assertIn("known injected ephemeris", method)
         self.assertIn("Full period discovery is not rerun for the 256 known-ephemeris cases", method)
-        self.assertIn("limited blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement", method)
-        self.assertIn("20-40 d bin and a full multi-year global blind search are not tested", method)
+        self.assertIn("separate blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement", method)
+        self.assertIn("16-case coarse global multi-year grid", method)
+        self.assertIn("includes the 20-40 d bin", method)
+        self.assertIn("A full-resolution factor-2 multi-year grid is not run", method)
         self.assertNotIn("extended-baseline period refinement is not tested", method)
         self.assertIn("300, 600 and 1200 ppm", self.my["planet"]["method"])
         self.assertIn("3000, 6000 and 12000 ppm", self.my["binary"]["method"])
@@ -3482,6 +3699,180 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("top BLS peak (ranked by BLS power)", blind["method"])
         self.assertIn("within 2% of the injected period at depth SNR >= 7.5", blind["method"])
 
+    def test_real_neighbor_pixel_repeat_has_own_flux_and_shot_noise(self):
+        pixel = self.my["blend"]["pixel_check"]
+        real = pixel["real_neighbor_check"]
+        self.assertEqual(real["status"], "ok")
+        self.assertEqual(real["flux_ratio"], 2.0)
+        self.assertEqual(real["seed_offsets"], {"blend": 200000, "controls": 300000})
+        self.assertEqual((real["sector"], real["n_cases"]), (108, 64))
+        self.assertEqual(len(real["cases"]), 64)
+        original = {
+            (c["star_id"], c["period_bin"], c["injected_depth_ppm"]): c
+            for c in self.my["blend"]["cases"]
+        }
+        seen = set()
+        for idx, case in enumerate(real["cases"]):
+            key = (case["star_id"], case["period_bin"], case["injected_depth_ppm"])
+            self.assertIn(key, original)
+            seen.add(key)
+            src = original[key]
+            self.assertEqual(case["centroid_label"], src["label"])
+            self.assertEqual(case["centroid_recovered"], src["recovered"])
+            self.assertEqual(case["centroid_rejected"], src["rejected"])
+            self.assertEqual(case["neighbor_flux_ratio"], 2.0)
+            self.assertAlmostEqual(case["neighbor_in_transit_dimming_fraction"],
+                                   float(case["injected_depth_ppm"]) * 1e-6 / 2.0, places=12)
+            self.assertEqual(case["noise_seed"], 20261230 + 200000 + idx)
+            self.assertAlmostEqual(case["timedel_s"], 120.0, places=3)
+            self.assertEqual(case["pixel_recovered"], case["verdict"] == "off_target")
+            self.assertEqual(case["sector"], 108)
+        self.assertEqual(len(seen), 64)
+        self.assertEqual(real["summary"], validate._summarize_pixel_check(real["cases"]))
+        overall = real["summary"]["overall"]
+        self.assertEqual((overall["n"], overall["pixel_recovered"], overall["centroid_recovered"]), (64, 64, 30))
+        self.assertAlmostEqual(overall["pixel_rate"], 1.0)
+        self.assertEqual([r["pixel_recovered"] for r in real["summary"]["by_depth"]], [16, 16, 16, 16])
+        controls = real["controls"]["overall"]
+        self.assertEqual((controls["n"], controls["off_target_flags"], controls["detected"]), (48, 0, 48))
+        self.assertAlmostEqual(controls["off_target_rate"], 0.0)
+        self.assertAlmostEqual(controls["detection_rate"], 1.0)
+        self.assertAlmostEqual(controls["offset_px_max"], 0.384, places=6)
+        self.assertAlmostEqual(controls["depth_snr_min"], 3.9, places=6)
+        self.assertEqual(real["cases"][0]["noise_seed"], 20261230 + 200000)
+        self.assertIn("own out-of-transit flux", real["method"])
+        self.assertIn("independent Gaussian shot noise", real["method"])
+        self.assertIn("shifted target PSF, not a measured neighbour PSF", real["method"])
+        self.assertIn("flux ratio is assumed", real["method"])
+        self.assertIn("formal errors still ignore pixel covariance", real["method"])
+        self.assertGreater(real["runtime_s"], 0.0)
+
+    def test_full_global_multi_year_blind_subset(self):
+        block = self.my["global_blind"]
+        self.assertEqual(block["status"], "ok")
+        self.assertEqual((block["n_cases"], block["n_expected"], block["n_stars"]), (16, 16, 4))
+        self.assertEqual(block["depths_ppm"], [600.0])
+        self.assertEqual(block["period_bins"], ["3-5 d", "5-10 d", "10-20 d", "20-40 d"])
+        self.assertEqual(block["excluded_period_bins"], [])
+        grid = block["grid"]
+        self.assertEqual((grid["pmin_days"], grid["pmax_days"], grid["bin_minutes"]),
+                         (0.5, 40.0, 30.0))
+        self.assertEqual(grid["durations_days"], [0.15])
+        self.assertEqual((grid["frequency_factor"], grid["oversample"]), (200.0, 5))
+        self.assertEqual(len(block["cases"]), 16)
+        self.assertEqual(len({(c["star_id"], c["period_bin"]) for c in block["cases"]}), 16)
+        trials = [c["search_n_periods"] for c in block["cases"]]
+        self.assertTrue(all(t > 100000 for t in trials))
+        self.assertEqual(grid["trial_periods_per_case_min"], min(trials))
+        self.assertEqual(grid["trial_periods_per_case_max"], max(trials))
+        self.assertEqual(grid["total_trial_periods"], sum(trials))
+        for case in block["cases"]:
+            self.assertEqual(case["injected_depth_ppm"], 600.0)
+            self.assertIn(case["period_bin"], block["period_bins"])
+            self.assertGreater(case["search_n_points"], 1000)
+            self.assertGreater(case["search_n_points_full"], case["search_n_points"])
+            if case["blind_period_recovered"]:
+                self.assertLessEqual(case["period_rel_error"], 0.02)
+            if case["period_rel_error"] is not None:
+                self.assertEqual(case["period_within_2pct"], case["period_rel_error"] <= 0.02)
+            self.assertEqual(case["blind_period_recovered"],
+                             bool(case["period_within_2pct"] and (case["blind_snr"] or 0.0) >= 7.5))
+        summary = validate._summarize_global_blind(block["cases"], self.my["blind_discovery"]["cases"])
+        self.assertEqual(summary, block["summary"])
+        overall = summary["overall"]
+        self.assertEqual(overall["n"], 16)
+        self.assertEqual(overall["recovered"], 16)
+        self.assertAlmostEqual(overall["rate"], 1.0)
+        self.assertAlmostEqual(overall["max_period_rel_error"], 0.001297, places=6)
+        self.assertAlmostEqual(grid["trial_periods_per_case_min"], 294812)
+        self.assertAlmostEqual(grid["trial_periods_per_case_max"], 566859)
+        self.assertEqual(grid["total_trial_periods"], 7805964)
+        self.assertEqual([r["period_bin"] for r in summary["by_period"]], block["period_bins"])
+        self.assertEqual([r["n"] for r in summary["by_period"]], [4, 4, 4, 4])
+        row2040 = summary["by_period"][3]
+        self.assertEqual(row2040["n"], 4)
+        self.assertEqual(row2040["recovered"], 4)
+        self.assertEqual([r["recovered"] for r in summary["by_period"]], [4, 4, 4, 4])
+        comp = summary["comparison_3_20"]
+        self.assertEqual((comp["n"], comp["previous_n"], comp["previous_recovered"]), (12, 12, 12))
+        self.assertTrue(comp["same_cases"])
+        self.assertEqual(comp["recovered"], sum(1 for c in block["cases"]
+                                                if c["period_bin"] != "20-40 d" and c["blind_period_recovered"]))
+        self.assertIn("0.5-40 d", block["method"])
+        self.assertIn("including 20-40 d", block["method"])
+        self.assertIn("30-minute bins", block["method"])
+        self.assertIn("single 0.15-day duration", block["method"])
+        self.assertIn("frequency factor 200", block["method"])
+        self.assertIn("104 million", block["method"])
+        self.assertIn("labels are not rerun", block["method"])
+        self.assertGreater(block["runtime_s"], 0.0)
+
+    def test_full_grid_null_period_search_calibration(self):
+        block = self.my["null_period_search"]
+        self.assertEqual(block["thresholds"], [6.5, 7.0, 7.5, 8.0, 10.0])
+        survey = block["survey_grid"]
+        self.assertEqual(survey["status"], "ok")
+        self.assertEqual((survey["n_curves"], survey["n_expected"], survey["n_stars"]), (48, 48, 11))
+        self.assertEqual(survey["errors"], [])
+        self.assertEqual(len(survey["cases"]), 48)
+        self.assertEqual(len({(c["star_id"], c["sector"]) for c in survey["cases"]}), 48)
+        self.assertTrue(all(c["label"] == "weak_signal" for c in survey["cases"]))
+        grid = survey["grid"]
+        self.assertEqual((grid["pmin_days"], grid["pmax_days"]), (0.5, 13.0))
+        self.assertEqual(len(grid["durations_days"]), 8)
+        self.assertEqual((grid["frequency_factor"], grid["oversample"]), (2.0, 5))
+        trials = [c["search_n_periods"] for c in survey["cases"]]
+        self.assertEqual(grid["n_periods_min"], min(trials))
+        self.assertEqual(grid["n_periods_max"], max(trials))
+        self.assertEqual(grid["total_trial_periods"], sum(trials))
+        snrs = [c["top_depth_snr"] for c in survey["cases"]]
+        self.assertTrue(all(s is not None for s in snrs))
+        self.assertAlmostEqual(survey["top_snr_min"], min(snrs), places=9)
+        self.assertAlmostEqual(survey["top_snr_max"], max(snrs), places=9)
+        for row in survey["thresholds"]:
+            above = sum(1 for s in snrs if s >= row["threshold"])
+            self.assertEqual(row["n"], 48)
+            self.assertEqual(row["n_above"], above)
+            self.assertAlmostEqual(row["rate"], above / 48.0, places=12)
+        self.assertIn("unmodified single-sector curves", survey["method"])
+        self.assertIn("not the full 356-star survey", survey["method"])
+        self.assertIn("real weak astrophysical signals", survey["method"])
+
+        glob = block["global_multi_year_grid"]
+        self.assertEqual(glob["status"], "ok")
+        self.assertEqual((glob["n_curves"], glob["n_stars"]), (4, 4))
+        self.assertEqual(len(glob["cases"]), 4)
+        self.assertEqual(len({c["star_id"] for c in glob["cases"]}), 4)
+        self.assertEqual(glob["errors"], [])
+        ggrid = glob["grid"]
+        self.assertEqual((ggrid["pmin_days"], ggrid["pmax_days"], ggrid["bin_minutes"]),
+                         (0.5, 40.0, 30.0))
+        self.assertEqual(ggrid["durations_days"], [0.15])
+        self.assertEqual((ggrid["frequency_factor"], ggrid["oversample"]), (200.0, 5))
+        gsnrs = [c["top_depth_snr"] for c in glob["cases"]]
+        self.assertEqual(ggrid["total_trial_periods"], sum(c["search_n_periods"] for c in glob["cases"]))
+        for row in glob["thresholds"]:
+            above = sum(1 for s in gsnrs if s >= row["threshold"])
+            self.assertEqual(row["n"], 4)
+            self.assertEqual(row["n_above"], above)
+            self.assertAlmostEqual(row["rate"], above / 4.0, places=12)
+        self.assertEqual([r["n_above"] for r in survey["thresholds"]], [19, 16, 11, 6, 5])
+        self.assertAlmostEqual(survey["top_snr_min"], 4.51, places=2)
+        self.assertAlmostEqual(survey["top_snr_median"], 5.965, places=2)
+        self.assertAlmostEqual(survey["top_snr_max"], 13.8, places=2)
+        self.assertEqual(survey["grid"]["total_trial_periods"], 1205720)
+        self.assertEqual((survey["grid"]["n_periods_min"], survey["grid"]["n_periods_max"]), (15058, 105499))
+        self.assertEqual((glob["n_curves"], glob["n_stars"]), (4, 4))
+        self.assertEqual(ggrid["total_trial_periods"], 1951491)
+        self.assertEqual([r["n_above"] for r in glob["thresholds"]], [2, 1, 1, 1, 0])
+        self.assertAlmostEqual(glob["top_snr_median"], 6.3, places=2)
+        self.assertAlmostEqual(glob["top_snr_max"], 8.52, places=2)
+        self.assertIn("4 multi-year curves", glob["method"])
+        self.assertIn("factor-200", glob["method"])
+        self.assertIn("Full-grid null period-search false-alarm calibration", block["method"])
+        self.assertIn("cannot separate real weak astrophysical", block["method"])
+        self.assertGreater(block["runtime_s"], 0.0)
+
     def test_noisy_pixel_repeat_and_offset_null_calibration(self):
         pixel = self.my["blend"]["pixel_check"]
         ideal = pixel["summary"]["overall"]
@@ -3540,7 +3931,8 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual((on_n["pull_within_2sigma"], on_n["pull_within_2sigma_rate"]), (23, 23.0 / 48.0))
         self.assertIn("ignores pixel covariance", cal["method"])
         self.assertIn("do not confirm any candidate", cal["caveat"])
-        self.assertIn("do not measure a full period-search false-alarm rate", cal["caveat"])
+        self.assertIn("they do not measure a period-search false-alarm rate", cal["caveat"])
+        self.assertIn("the separate full-grid null period-search block does", cal["caveat"])
         null = cal["null"]
         self.assertEqual((null["n"], null["off_target_flags"], null["abs_depth_snr_ge_3"]), (16, 0, 0))
         self.assertEqual(null["detected"], 0)
@@ -3604,6 +3996,13 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual(compact_pixel["noisy_check"]["controls"], full_pixel["noisy_check"]["controls"])
         self.assertEqual(compact_pixel["noisy_check"]["seed"], full_pixel["noisy_check"]["seed"])
         self.assertNotIn("cases", compact_pixel["noisy_check"])
+        compact_real = compact_pixel["real_neighbor_check"]
+        full_real = full_pixel["real_neighbor_check"]
+        self.assertEqual(compact_real["summary"], full_real["summary"])
+        self.assertEqual(compact_real["controls"], full_real["controls"])
+        self.assertEqual(compact_real["flux_ratio"], full_real["flux_ratio"])
+        self.assertEqual(compact_real["seed_offsets"], full_real["seed_offsets"])
+        self.assertNotIn("cases", compact_real)
         self.assertEqual(compact_pixel["calibration"]["offset_snr"], full_pixel["calibration"]["offset_snr"])
         self.assertEqual(compact_pixel["calibration"]["caveat"], full_pixel["calibration"]["caveat"])
         self.assertNotIn("cases", compact_pixel["calibration"]["null"])
@@ -3611,6 +4010,22 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual(compact["blind_discovery"]["summary"], self.my["blind_discovery"]["summary"])
         self.assertEqual(compact["blind_discovery"]["n_cases"], 12)
         self.assertNotIn("cases", compact["blind_discovery"])
+        compact_global = compact["global_blind"]
+        full_global = self.my["global_blind"]
+        self.assertEqual(compact_global["summary"], full_global["summary"])
+        self.assertEqual(compact_global["grid"], full_global["grid"])
+        self.assertEqual(compact_global["n_cases"], 16)
+        self.assertNotIn("cases", compact_global)
+        compact_null = compact["null_period_search"]
+        full_null = self.my["null_period_search"]
+        for grid_key in ("survey_grid", "global_multi_year_grid"):
+            for field in ("grid", "thresholds", "top_snr_min", "top_snr_median", "top_snr_max",
+                          "n_curves", "n_stars", "runtime_s"):
+                self.assertEqual(compact_null[grid_key][field], full_null[grid_key][field])
+        self.assertEqual(compact_null["survey_grid"]["thresholds"], full_null["survey_grid"]["thresholds"])
+        self.assertEqual(compact_null["global_multi_year_grid"]["thresholds"], full_null["global_multi_year_grid"]["thresholds"])
+        self.assertNotIn("cases", compact_null["survey_grid"])
+        self.assertNotIn("cases", compact_null["global_multi_year_grid"])
         self.assertEqual(compact["binary_diagnostics"], self.my["binary_diagnostics"])
         methods = " ".join(self.summary["methods"])
         self.assertIn("Multi-year injection-recovery uses four quiet weak-signal stars", methods)
@@ -3628,6 +4043,11 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("12/12 (100.0% truncated) recover the injected period within 2%", methods)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6% truncated)", methods)
         self.assertIn("A noisy repeat adds independent Gaussian shot noise", methods)
+        self.assertIn("A real-neighbour repeat adds a continuous source PSF at 2 x the target aperture flux", methods)
+        self.assertIn("own out-of-transit flux and shot noise", methods)
+        self.assertIn("The neighbour PSF is still a shifted target PSF and the flux ratio is assumed", methods)
+        self.assertIn("A separate full multi-year global blind BLS subset covers all four period bins including 20-40 d", methods)
+        self.assertIn("A separate full-grid null period-search calibration runs the real BLS search on unmodified curves", methods)
         self.assertIn("base seed 20261230 with per-case offsets", methods)
         self.assertIn("64/64 (100.0% truncated) off-target, with noisy on-target controls flagged off-target 0/48 and detected 48/48 (100.0% truncated)", methods)
         self.assertIn("Offset-SNR calibration against nominal 3 px", methods)
@@ -3651,7 +4071,12 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("bias -0.1435 px", caveats)
         self.assertIn("pull within 2 sigma 0/64 (0.0% truncated)", caveats)
         self.assertIn("Null calibration (no injection, 16 fixed ephemerides) flags 0/16 off-target", caveats)
-        self.assertIn("does not prove a period-search false-alarm rate", caveats)
+        self.assertIn("is separate from the full-grid period-search calibration", caveats)
+        self.assertIn("A real-neighbour repeat adds a continuous source PSF at 2 x the target aperture flux", caveats)
+        self.assertIn("A coarse full multi-year global blind BLS grid covers 0.5-40 d including 20-40 d", caveats)
+        self.assertIn("Full-grid null period-search calibration (no injection) gives false-alarm rates", caveats)
+        self.assertIn("this is not the full 356-star survey", caveats)
+        self.assertIn("cannot be separated from algorithmic false alarms", caveats)
         self.assertIn("Binary diagnostic replay (labels and rules unchanged)", caveats)
         self.assertIn("odd/even flags 48/48 (100.0% truncated) vs 31/48 current", caveats)
         self.assertIn("V-shape flags 48/48 (100.0% truncated) vs 22/48 current", caveats)
@@ -3687,11 +4112,20 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("12-case blind subset at 600 ppm in 3-20 d tests period discovery", home)
         self.assertIn("not-labelled-planet rate, the detected rate and the final label counts", home)
         self.assertIn("pixel-level difference-image rate on real TPF pixels sits next to the old centroid rate", home)
-        self.assertIn("noisy shot-noise repeat and offset-SNR and null calibration", home)
+        self.assertIn("noisy shot-noise repeat, a real-neighbour source repeat with its own out-of-transit flux and shot noise", home)
+        self.assertIn("16-case coarse full multi-year global BLS grid covers 0.5-40 d including 20-40 d", home)
+        self.assertIn("full-grid null period search runs the real search on 48 unmodified weak-signal survey curves", home)
         self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", home)
-        self.assertIn("A separate 12-case subset (600 ppm, 3-20 d bins) searches blindly", methods_page)
-        self.assertIn("the 20-40 d bin and a full multi-year global BLS search are not tested", methods_page)
-        self.assertIn("repeats it with injected-component shot noise and reports offset-SNR and null calibration", methods_page)
+        self.assertIn("A 12-case subset (600 ppm, 3-20 d bins) searches blindly", methods_page)
+        self.assertIn("16-case coarse full multi-year global BLS grid covers 0.5-40 d including the 20-40 d bin", methods_page)
+        self.assertIn("full-resolution factor-2 multi-year global BLS grid is not run", methods_page)
+        self.assertIn("repeats it with injected-component shot noise and with a continuous real-neighbour source", methods_page)
+        self.assertIn("Full multi-year global blind BLS (0.5-40 d)", comp)
+        self.assertIn("Full-grid null period search", comp)
+        self.assertIn("Idealized, noisy and real-neighbour repeats (same cases)", comp)
+        self.assertIn("Real-neighbour repeat", comp)
+        self.assertIn("factor-200 grid is about 100x coarser", comp)
+        self.assertIn("own out-of-transit flux", comp)
         self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", methods_page)
         self.assertIn("final label counts", methods_page)
         self.assertIn("pixel-level difference-image channel on a 64-case single-sector TPF subset", methods_page)
@@ -3699,7 +4133,7 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("Pixel-level difference-image channel (same cases)", comp)
         self.assertIn("Pixel difference image", comp)
         self.assertIn("On-target planet controls:", comp)
-        self.assertIn("Noisy shot-noise repeat (same cases)", comp)
+        self.assertIn("Idealized, noisy and real-neighbour repeats (same cases)", comp)
         self.assertIn("Offset-SNR and null calibration", comp)
         self.assertIn("Binary diagnostic replay (rules unchanged)", comp)
         self.assertIn("Blind period discovery subset", comp)
@@ -3796,7 +4230,7 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("0/144 injected controls", docs)
         self.assertIn("not adopted classifiers or confirmation rules", docs)
         self.assertIn("the noisy shot-noise repeat also gives 64/64", docs)
-        self.assertIn("0/48 on-target controls flagged off-target (48/48 detected)", docs)
+        self.assertIn("0/48 on-target controls flagged off-target and 48/48 detected", docs)
         self.assertIn("shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold", home)
         self.assertIn("odd/even and V-shape recovery is low", home)
         self.assertIn("main multi-year cases use a known ephemeris", home)

@@ -815,10 +815,32 @@ up:
     period error 0.3612%), next to **known-ephemeris label recovery 11/12 (91.6%,
     truncated)** on the same cases (3–5 d 4/4, 5–10 d 3/4, 10–20 d 4/4; the one label miss,
     OSO-153 5–10 d, is still recovered in period, so 1 case is blind-only and 11 are both).
-    The 20–40 d bin is excluded because the 54-day baseline cannot cover two transits
-    above about 27 d and a full multi-year global BLS grid is not run. Labels are not
-    rerun in this subset; the known-ephemeris column is label recovery from the 256-case
-    block. Runtime 101.7 s.
+    The 20–40 d bin is excluded from this 54-day subset because the 54-day baseline
+    cannot cover two transits above about 27 d; it is covered by the coarse global
+    multi-year grid below, while a full-resolution factor-2 multi-year grid is not run.
+    Labels are not rerun in this subset; the known-ephemeris column is label recovery
+    from the 256-case block. Runtime 101.7 s.
+  * **Full multi-year global blind BLS (16 cases, 600 ppm, 0.5–40 d):** the same 4 stars
+    × all four period bins including 20–40 d at 600 ppm (16 cases, no period-bin
+    exclusion). Each injected multi-year curve is flattened per sector and binned to
+    30-minute flux averages (4,365 search points per case), then searched blindly over
+    0.5–40 d with one fixed 0.15-day duration, frequency factor 200 and oversampling 5
+    (294,812–566,859 trial periods per case depending on the star's baseline; 7,805,964
+    trials across the 16 cases). The top BLS power peak is refined on the full 2-minute
+    flattened multi-year curve with the extended-baseline local BLS without using the
+    injected period. Recovery means the selected refined period is within 2% of the
+    injected period at depth SNR ≥ 7.5. **16/16 (100.0%) recovered within 2%** (4/4 in
+    each bin, including **20–40 d 4/4**; maximum relative period error 0.1297%; refined
+    SNR min/median/max 14.21/27.59/62.28), next to **12/12 (100.0%) on the same 12 cases
+    in 3–20 d**, equal to the earlier 54-day blind subset's 12/12 (100.0%). Runtime
+    232.2 s for the 16-case block. Limits: the factor-200 grid is about 100× coarser in
+    frequency than the survey factor-2 autoperiod grid; a full-resolution factor-2
+    0.5–40 d grid would need about 104 million periods per case (16.2 million for 3–40 d
+    and 1.3 million for 20–40 d) and is not run. The search uses 30-minute bins instead
+    of the 2-minute search curve, one fixed duration instead of the eight survey
+    durations, only 600 ppm injections, only 4 quiet stars with sparse sector coverage,
+    and refines only the top power peak; labels are not rerun, and other stars, periods
+    below 0.5 d and periods above 40 d are not tested.
   * **Blend pixel noisy repeat, offset-SNR and null calibration:** the same 64 blend
     cases and 48 on-target controls as the idealized channel, but each injection adds
     independent Gaussian shot noise to the injected PSF component with
@@ -842,6 +864,41 @@ up:
     −2.5/−0.2/1.2, offset SNR median 1.2 and max 2.6, all 16 inconclusive. The null trials
     cover only fixed ephemerides on quiet stars; they do not measure a full period-search
     false-alarm rate and do not confirm any candidate.
+  * **Blend pixel real-neighbour repeat:** the same 64 blend cases and 48 controls, but
+    each cadence and pixel adds a continuous neighbouring source PSF at 2× the target
+    aperture flux with its own out-of-transit flux and independent Gaussian shot noise
+    (`variance_rate = |component| / timedel_s` per pixel and cadence; seed base 20261230
+    plus 200000 for blend cases and plus 300000 for controls). The neighbour dims by the
+    injected depth divided by 2 so the aperture dip equals the injected depth; base TPF
+    pixels keep their own target and background noise. On-target controls add the
+    unshifted target PSF at flux ratio 1 with its own flux and shot noise. **64/64
+    (100.0%) recovered off-target** (16/16 at each depth), **0/48 controls flagged
+    off-target**, 48/48 detected at pixel level (maximum offset 0.384 px; minimum depth
+    SNR 3.9); runtime 6.7 s. Limits: the neighbour PSF is still a shifted target PSF,
+    not a measured neighbour PSF; the flux ratio 2 is assumed; all cases use one Sector
+    108 TPF per star; formal errors ignore pixel covariance; labels are unchanged and
+    this does not confirm any candidate.
+  * **Full-grid null period-search calibration (unmodified curves, no injection):** two
+    real BLS searches on unmodified cached curves. (a) Survey single-sector grid: all 48
+    cached sectors of the 11 `weak_signal` stars (13 distinct sectors), searched with the
+    survey grid (0.5–13 d, 8 durations 0.03–0.30 d, frequency factor 2, oversampling 5;
+    15,058–105,499 trial periods per curve, 1,205,720 trials total). The top BLS peak per
+    curve is kept regardless of threshold; the false-alarm rate at a threshold is the
+    fraction of curves whose top peak depth SNR is at least that threshold. Top depth SNR
+    min/median/max 4.51/5.965/13.8; false-alarm rates: **6.5 19/48 (39.5%, truncated),
+    7.0 16/48 (33.3%), 7.5 11/48 (22.9%), 8.0 6/48 (12.5%), 10.0 5/48 (10.4%)**; runtime
+    202.6 s. (b) Coarse multi-year 0.5–40 d grid: the 4 unmodified quiet multi-year curves
+    on the same grid as the global blind subset (30-minute bins, one 0.15-day duration,
+    frequency factor 200, oversampling 5, 1,951,491 trials total, no local refinement):
+    top SNR min/median/max 5.55/6.30/8.52; rates **6.5 2/4 (50.0%), 7.0 1/4 (25.0%),
+    7.5 1/4 (25.0%), 8.0 1/4 (25.0%), 10.0 0/4 (0.0%)**; runtime 58.7 s; null block
+    total 261.3 s. Limits: the survey grid covers only 11 weak-signal stars (48 cached
+    sectors), not the full 356-star survey, and only single-sector 0.5–13 d baselines; the
+    multi-year grid covers only 4 curves on the coarse factor-200, 30-minute,
+    one-duration grid, not the full-resolution factor-2 multi-year grid. Unmodified real
+    curves may contain real weak astrophysical signals or variability that a period
+    search cannot separate from algorithmic false alarms, so these are measured rates on
+    this subset, not pure noise false-alarm rates, and they do not confirm any candidate.
   * **Binary diagnostic replay (rules and labels unchanged):** the measured stored binary
     and planet cases are replayed with alternate conditions; each drops one guard from an
     existing rule. Odd/even condition `odd_even_sigma > 3.5 and odd_even_fraction > 0.15`
@@ -855,16 +912,23 @@ up:
     0/48 planet). These are post-hoc diagnostics on this injected set, not adopted
     classifiers or confirmation rules, and they do not prove low false-flag rates on real
     variable stars.
-  * The multi-year stage runs 256 main cases plus the 64-case pixel subset (idealized and
-    noisy), the 12-case blind subset and the binary diagnostic replay in 241 s in this
-    environment (pixel channel 3.7 s, blind subset 101.7 s); the full
-    `oso validate --force` run took about 6 minutes. Unit tests cover the injection profile
-    and channels, duration law, coverage scoring, star selection, slice summaries, cache
-    gating, the pixel-level difference-image helper, synthetic off-target/on-target
-    controls, channel summaries, the noisy injection/noise model, offset-SNR and null
-    calibration, blind period selection and summary, binary diagnostic replay rules and
-    controls, an end-to-end synthetic multi-year run (including the pixel check, noisy
-    repeat, calibration, blind subset and diagnostics), and repo-level agreement between
+  * The multi-year stage runs 256 main cases plus the 64-case pixel subset (idealized,
+    noisy and real-neighbour), the 12-case 54-day blind subset, the 16-case coarse global
+    multi-year blind subset, the full-grid null period-search calibration and the binary
+    diagnostic replay in 767 s (about 12.8 minutes) in this environment: pixel channel
+    10.5 s (idealized/controls 1.5 s, noisy 2.2 s, real-neighbour 6.7 s, null calibration
+    0.1 s), 54-day blind subset 101.7 s, global blind subset 232.2 s, null period search
+    261.3 s (survey 202.6 s, coarse multi-year null 58.7 s). The full
+    `oso validate --force` run took 14 minutes 40 seconds (04:37:25–04:52:05 here). Unit
+    tests cover the injection profile and channels, duration law, coverage scoring, star
+    selection, slice summaries, cache gating, the pixel-level difference-image helper,
+    synthetic off-target/on-target controls, channel summaries, the noisy injection/noise
+    model, the real-neighbour steady-flux and shot-noise model, offset-SNR and null
+    calibration, blind period selection and summary, flux binning, global blind case and
+    summary helpers, null threshold rows and both null grids, binary diagnostic replay
+    rules and controls, an end-to-end synthetic multi-year run (including the pixel check,
+    noisy and real-neighbour repeats, calibration, 54-day blind subset, global blind
+    block, null period search and diagnostics), and repo-level agreement between
     `results/validation.json`, `results/summary.json` and the web copies.
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
   2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three positions in
@@ -950,10 +1014,13 @@ check (no network), always recomputes, writes `results/dossiers.json` and copies
 The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`. `oso validate`
 writes `results/validation.json`; without `--force` a cached file is reused only when the
 positive-control, single-sector injection and all three multi-year injection blocks have
-cases, and `--force` recomputes. The multi-year stage took 241 s here (256 light-curve
-cases, the 64-case pixel channel with idealized and noisy passes in 3.7 s, the 12-case
-blind subset in 101.7 s and the binary diagnostic replay) and the full validate run about
-6 minutes; it reuses a cached file only when those blocks are present.
+cases, and the pixel real-neighbour repeat, global blind subset, full-grid null period
+search and binary diagnostics are present; `--force` recomputes. The multi-year stage
+took 767 s here (256 light-curve cases, the 64-case pixel channel with idealized, noisy
+and real-neighbour passes in 10.5 s, the 54-day blind subset in 101.7 s, the 16-case
+coarse global blind subset in 232.2 s, the null period search in 261.3 s and the binary
+diagnostic replay) and the full validate run 14 minutes 40 seconds; it reuses a cached
+file only when those blocks are present.
 
 ## 8. Known limitations
 
@@ -999,11 +1066,24 @@ blind subset in 101.7 s and the binary diagnostic replay) and the full validate 
   the 3–5, 5–10 and 10–20 d bins does run blind discovery (54-day BLS then multi-year
   local refinement): 12/12 periods recovered within 2% (maximum relative error 0.3612%),
   next to 11/12 (91.6%, truncated) known-ephemeris label recovery on the same cases. That
-  subset checks period recovery only, does not rerun labels, excludes the 20–40 d bin
-  (the 54-day baseline cannot cover two transits above about 27 d) and does not run a
-  full multi-year global BLS search. It uses four quiet stars with sparse sector coverage (101.7–105.1 d of data
-  in four sectors across 5.8–8.0 yr, with multi-year gaps) and periods 3.7–29.7 d; completeness at
-  shorter or longer periods, other stars or denser cadences is not measured. Planet
+  54-day subset checks period recovery only, does not rerun labels, and excludes the
+  20–40 d bin because the 54-day baseline cannot cover two transits above about 27 d. A
+  separate 16-case coarse full multi-year global BLS grid covers 0.5–40 d including
+  20–40 d: **16/16 (100.0%) recovered within 2%** (4/4 in every bin, including 20–40 d
+  4/4; maximum relative period error 0.1297%; 7,805,964 trial periods; runtime 232.2 s),
+  and on the same 12 cases in 3–20 d it recovers 12/12 (100.0%), equal to the 54-day
+  subset's 12/12. That global grid uses 30-minute bins, one fixed 0.15-day duration,
+  frequency factor 200 (about 100× coarser than the survey factor-2 grid), top-peak-only
+  refinement, only 600 ppm injections and the same four quiet stars; a full-resolution
+  factor-2 multi-year global BLS grid (about 104 million trial periods per case over
+  0.5–40 d) is not run, and labels are not rerun. The four stars have sparse sector
+  coverage (101.7–105.1 d of data in four sectors across 5.8–8.0 yr, with multi-year gaps)
+  and periods 3.7–29.7 d; completeness at shorter or longer periods, other stars or denser
+  cadences is not measured. The full-grid null period search checks 48 unmodified
+  weak-signal single-sector curves (0.5–13 d, survey factor-2 grid) and only 4 unmodified
+  curves on the coarse 0.5–40 d global grid; it is not the full 356-star survey, covers no
+  full-resolution factor-2 multi-year null grid, and cannot separate real weak
+  astrophysical signals or variability from algorithmic false alarms. Planet
   recovery is 43/48 and two misses are below threshold at 300 ppm with four transits
   (SNR ≈ 6.3), while three planet injections on OSO-153 fail the sector-consistency rule
   (hard `sector_inconsistent`). Binary false-positive recovery is incomplete: shallow
@@ -1018,21 +1098,31 @@ blind subset in 101.7 s and the binary diagnostic replay) and the full validate 
   32 shallow blends are labelled planet candidates in the light-curve centroid channel;
   real candidates depend on the separate Gaia-neighbour, variability and pixel-level
   candidate checks (§4c, §4f) to catch such blends. At 24000 ppm two cases are
-  classified as eclipsing binaries before the blend rule. The new pixel-level
+  classified as eclipsing binaries before the blend rule.   The new pixel-level
   difference-image channel on the same 64 cases (Sector 108, one TPF per star) recovers
-  64/64 off-target and flags 0/48 on-target planet controls, and the noisy repeat (shot
-  noise added only to the injected component, base seed 20261230 with per-case offsets) also
-  gives 64/64 with 0/48
-  controls flagged off-target. That is still a single-sector synthetic-neighbour test
-  (shifted target PSF, not a real neighbour star): real blends with a real neighbour
-  PSF, at other separations or in other sectors are not measured. Offset-SNR calibration
-  against nominal 3 px gives off-target median offset 2.8565 px (bias −0.1435 px) and
-  offset SNR median 867.0 but pull within 2σ 0/64 for idealized and noisy cases; formal
-  errors ignore pixel covariance, so offset SNR is not an absolute error calibration.
-  Null calibration (16 fixed ephemerides, no injection) flags 0/16 off-target and 0/16 at
-  |depth SNR| ≥ 3, but covers only quiet stars and fixed ephemerides and does not prove a
-  period-search false-alarm rate or confirm candidates. The candidate pixel screen (§4c)
-  covers only planet candidates and does not change labels.
+  64/64 off-target and flags 0/48 on-target planet controls; the noisy repeat (shot
+  noise added only to the injected component, base seed 20261230 with per-case offsets)
+  also gives 64/64 with 0/48 controls flagged; and the real-neighbour repeat (continuous
+  source PSF at 2× target aperture flux with its own out-of-transit flux and shot noise,
+  controls at flux ratio 1, base seed 20261230 + 200000/300000 + index, runtime 6.7 s)
+  gives 64/64 off-target with 0/48 controls flagged and 48/48 detected. All three are
+  still single-sector synthetic-neighbour tests: the neighbour PSF is a shifted target
+  PSF with no measured neighbour PSF, the real-neighbour flux ratio is assumed, and real
+  blends at other separations, flux ratios or sectors are not measured. Offset-SNR
+  calibration against nominal 3 px gives off-target median offset 2.8565 px (bias
+  −0.1435 px) and offset SNR median 867.0 but pull within 2σ 0/64 for idealized and noisy
+  cases; formal errors ignore pixel covariance, so offset SNR is not an absolute error
+  calibration. Null calibration (16 fixed ephemerides, no injection) flags 0/16
+  off-target and 0/16 at |depth SNR| ≥ 3, covers only quiet stars and fixed ephemerides,
+  and does not prove a period-search false-alarm rate or confirm candidates. The separate
+  full-grid null period search runs the real search on unmodified curves (48 weak-signal
+  single-sector curves, 0.5–13 d factor-2 grid: top SNR 4.51–13.8 with false-alarm rates
+  39.5% at 6.5, 33.3% at 7.0, 22.9% at 7.5, 12.5% at 8.0 and 10.4% at 10.0, truncated;
+  4 coarse multi-year curves: top SNR 5.55–8.52 with rates 50.0% at 6.5, 25.0% at 7.0–8.0
+  and 0.0% at 10.0): it covers only those subsets, and unmodified weak-signal curves may
+  contain real astrophysical signals or variability that cannot be separated from
+  algorithmic false alarms, so it is not a pure-noise rate and does not confirm candidates.
+  The candidate pixel screen (§4c) covers only planet candidates and does not change labels.
 * Binary diagnostic replay is post-hoc on the injected set: odd/even flags 48/48 vs 31/48
   current and V-shape flags 48/48 vs 22/48 current, with 0/144 injected controls flagged
   by either. The alternate conditions are not adopted classifiers or confirmation rules,
@@ -1095,14 +1185,23 @@ blind subset in 101.7 s and the binary diagnostic replay) and the full validate 
   injected centroid shift is 0.009-0.018 px, so the light-curve centroid channel
   recovers 0/32 of these cases (all 32 are labelled `planet_candidate`). The
   pixel-level difference-image channel recovers 64/64 injected blend cases off-target
-  on its 64-case single-sector subset, and the noisy shot-noise repeat also gives 64/64
-  with 0/48 on-target controls flagged off-target (48/48 detected). Off-target offset is
-  median 2.86 px against nominal 3.0 px (bias −0.1435 px; median formal error 0.003 px):
-  offset SNR median 867 but pull within 2σ 0/64, so offset SNR is not an absolute error
-  calibration. The 16 fixed-ephemeris null trials flag 0/16 off-target (0/16 with
-  |depth SNR| ≥ 3) and do not measure a period-search false-alarm rate. Formal pixel
-  errors ignore covariance, the neighbour is still a synthetic shifted target PSF, shot
-  noise is added only to the injected component, and none of this confirms real candidates.
+  on its 64-case single-sector subset; the noisy shot-noise repeat also gives 64/64; and
+  the real-neighbour repeat (continuous source PSF at 2× target aperture flux with its
+  own out-of-transit flux and shot noise, controls at flux ratio 1) gives 64/64 with
+  0/48 on-target controls flagged off-target and 48/48 detected (maximum offset 0.384 px;
+  minimum depth SNR 3.9; runtime 6.7 s). Off-target offset is median 2.86 px against
+  nominal 3.0 px (bias −0.1435 px; median formal error 0.003 px): offset SNR median 867
+  but pull within 2σ 0/64, so offset SNR is not an absolute error calibration. The 16
+  fixed-ephemeris null trials flag 0/16 off-target (0/16 with |depth SNR| ≥ 3) and do not
+  measure a period-search false-alarm rate. The separate full-grid null period search
+  gives rates against threshold on 48 unmodified weak-signal single-sector curves (0.5–13 d
+  factor-2 grid: 19/48 at 6.5, 16/48 at 7.0, 11/48 at 7.5, 6/48 at 8.0, 5/48 at 10.0) and
+  on 4 unmodified coarse multi-year curves (2/4 at 6.5, 1/4 at 7.0–8.0, 0/4 at 10.0); it
+  is not the full 356-star survey, uses only 4 coarse factor-200 curves for multi-year
+  baselines, and cannot separate real weak astrophysical signals from algorithmic false
+  alarms. Formal pixel errors ignore covariance; all three pixel runs are still
+  synthetic-neighbour tests (shifted target PSF; the real-neighbour flux ratio is
+  assumed), and none of this confirms real candidates.
 * **Odd/even and V-shape recovery is low:** odd/even 31/48 (64.5%, truncated), V-shape
   22/48 (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary
   eclipses recover 48/48. A post-hoc diagnostic replay (rules and labels unchanged) that
@@ -1116,5 +1215,18 @@ blind subset in 101.7 s and the binary diagnostic replay) and the full validate 
   at 600 ppm in the 3–5, 5–10 and 10–20 d bins runs 54-day BLS plus multi-year local
   refinement and recovers the injected period within 2% for 12/12 (100.0%), next to
   known-ephemeris label recovery 11/12 (91.6%, truncated) on the same cases. The 20–40 d
-  bin is excluded, a full multi-year global BLS search is not run, and labels are not
-  rerun in that subset.
+  bin is excluded from that 54-day subset, but a separate coarse 16-case full multi-year
+  global BLS grid covers 0.5–40 d including 20–40 d: **16/16 (100.0%) recovered within 2%**
+  (4/4 in every bin including 20–40 d 4/4; maximum relative error 0.1297%; 7,805,964 trial
+  periods; runtime 232.2 s), and on the same 12 cases in 3–20 d it recovers 12/12 (100.0%),
+  equal to the 54-day subset. That grid uses 30-minute bins, one fixed 0.15-day duration,
+  frequency factor 200 (about 100× coarser), top-peak-only refinement, 600 ppm only and
+  4 quiet stars; a full-resolution factor-2 multi-year global BLS grid is not run and
+  labels are not rerun. Full-grid null period search on unmodified curves: survey grid
+  0.5–13 d on 48 weak-signal single-sector curves (11 stars) gives false-alarm rates
+  19/48 (39.5%, truncated) at 6.5, 16/48 (33.3%) at 7.0, 11/48 (22.9%) at 7.5, 6/48
+  (12.5%) at 8.0 and 5/48 (10.4%) at 10.0; the coarse 0.5–40 d grid on only 4 unmodified
+  multi-year curves gives 2/4 (50.0%) at 6.5, 1/4 (25.0%) at 7.0–8.0 and 0/4 (0.0%) at
+  10.0. This is not the full 356-star survey, and unmodified weak-signal curves may
+  contain real signals or variability that cannot be separated from algorithmic false
+  alarms.
