@@ -171,6 +171,13 @@ def read_tpf(path: Path) -> dict[str, Any]:
                 raise ValueError("TPF FITS file has no PIXELS extension")
             data = hdul[1].data
             n = len(data)
+            timedel_s = 120.0
+            try:
+                td = float(hdul[1].header.get("TIMEDEL"))
+                if np.isfinite(td) and td > 0:
+                    timedel_s = td * 86400.0
+            except (TypeError, ValueError):
+                pass
             time = _fits_col(data, "TIME", n, float)
             try:
                 flux = np.array(data["FLUX"], dtype=np.float64)
@@ -217,6 +224,7 @@ def read_tpf(path: Path) -> dict[str, Any]:
         "pos2": pos2[good][order][keep],
         "aperture": aperture,
         "pixel_scale_arcsec": float(pixel_scale),
+        "timedel_s": float(timedel_s),
         "n_clean": int(keep.sum()),
         # Raw finite-time rows for the coverage audit: used cadences, manual
         # exclude, other quality flags, missing pointing, and true gaps.

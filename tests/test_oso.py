@@ -7,6 +7,7 @@ import json
 import math
 import pathlib
 import tempfile
+import types
 import unittest
 from collections import Counter
 from unittest import mock
@@ -958,6 +959,7 @@ def _write_synthetic_tpf(path, *, depth=0.003, neighbor=None, neighbor_flux=0.1,
         fits.Column(name="POS_CORR2", format="E", array=py.astype(np.float32)),
     ]
     hdu1 = fits.BinTableHDU.from_columns(cols, name="PIXELS")
+    hdu1.header["TIMEDEL"] = 2.0 / 1440.0
     hdu2 = fits.ImageHDU(aperture, name="APERTURE")
     hdu2.header["CDELT1"] = -0.00586
     hdu2.header["CDELT2"] = 0.00586
@@ -1001,6 +1003,7 @@ class TestPixelCheck(unittest.TestCase):
             self.assertFalse(np.any((tpf["time"] >= 0.2) & (tpf["time"] <= 0.3)))
             self.assertLess(tpf["n_clean"], 720)
             self.assertAlmostEqual(tpf["pixel_scale_arcsec"], 0.00586 * 3600.0, places=3)
+            self.assertAlmostEqual(tpf["timedel_s"], 120.0, places=6)
 
     def test_synthetic_on_target_recovers_depth_and_position(self):
         with tempfile.TemporaryDirectory() as td:
@@ -2457,6 +2460,7 @@ def _pixel_tpf(tic=901001, t_start=0.0, n_days=20.0, noise=0.002, seed=0):
     return {
         "time": t, "flux": flux, "flux_err": np.full_like(flux, noise),
         "pos1": zeros, "pos2": zeros, "aperture": aperture, "pixel_scale_arcsec": 21.0,
+        "timedel_s": 120.0,
     }
 
 
@@ -2694,6 +2698,177 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertEqual(partial["n_cases"], 1)
         self.assertEqual(len(partial["cases"]), 1)
 
+    def test_blind_discovery_selects_top_power_peak_and_refines_it_once(self):
+        peaks = [
+            types.SimpleNamespace(period=14.2, duration=0.2, t0=1.0, depth=0.001, depth_snr=80.0, power=10.0),
+            types.SimpleNamespace(period=7.1, duration=0.15, t0=2.0, depth=0.0006, depth_snr=20.0, power=40.0),
+        ]
+        refine_calls = []
+
+        def fake_refine(t, f, sigma, period, duration):
+            refine_calls.append((period, duration))
+            return {"period": period * 1.001, "t0": 2.0, "duration": duration,
+                    "depth": 0.0006, "depth_snr": 20.0, "power": 40.0, "n_periods_tested": 9}
+
+        star = {"id": "OSO-901", "tic": 901001, "baseline_years": 6.0, "sectors": [108, 109, 1, 2]}
+        procs = [{"meta": {"sector": 108}}, {"meta": {"sector": 109}}]
+        ephem = {"period_bin": "5-10 d", "period_days": 7.1, "t0": 2.0, "duration_days": 0.15}
+        fake_inject = {
+            "time": np.arange(20.0), "flux": np.ones(20),
+            "sector": np.array([108] * 10 + [109] * 10),
+        }
+        fake_bls = lambda *a, **k: {"peaks": peaks, "n_periods": 123}
+        with mock.patch.object(validate, "_inject_multi_year", return_value=fake_inject), \
+             mock.patch.object(validate.transit, "find_bls_peaks", fake_bls), \
+             mock.patch.object(validate.extension, "refine_ephemeris", side_effect=fake_refine):
+            case = validate._run_multi_year_blind_case(star, procs, ephem, 600.0, config.DEFAULT_CONFIG)
+        self.assertEqual(refine_calls, [(7.1, 0.15)])
+        self.assertEqual(case["n_refined_candidates"], 1)
+        self.assertAlmostEqual(case["blind_initial_period_days"], 7.1)
+        self.assertAlmostEqual(case["blind_refined_period_days"], 7.1071)
+        self.assertAlmostEqual(case["period_rel_error"], 0.001, places=6)
+        self.assertTrue(case["period_within_2pct"])
+        self.assertTrue(case["blind_period_recovered"])
+        self.assertEqual(case["search_sectors"], [108, 109])
+        self.assertEqual(case["blind_depth_ppm"], 600.0)
+        # No peaks means no selected period and no recovery.
+        with mock.patch.object(validate, "_inject_multi_year", return_value=fake_inject), \
+             mock.patch.object(validate.transit, "find_bls_peaks", lambda *a, **k: {"peaks": [], "n_periods": 0}):
+            empty = validate._run_multi_year_blind_case(star, procs, ephem, 600.0, config.DEFAULT_CONFIG)
+        self.assertIsNone(empty["blind_refined_period_days"])
+        self.assertFalse(empty["period_within_2pct"])
+        self.assertFalse(empty["blind_period_recovered"])
+
+    def test_blind_summary_accepts_known_ephemeris_case_fields(self):
+        rows = [
+            {"period_bin": "3-5 d", "blind_period_recovered": True, "period_within_2pct": True,
+             "period_rel_error": 0.001, "known_ephemeris_recovered": True},
+            {"period_bin": "3-5 d", "blind_period_recovered": True, "period_within_2pct": True,
+             "period_rel_error": 0.004, "known_recovered": False},
+            {"period_bin": "5-10 d", "blind_period_recovered": False, "period_within_2pct": False,
+             "period_rel_error": 0.1, "known_recovered": True},
+        ]
+        summary = validate._summarize_blind_discovery(rows)
+        overall = summary["overall"]
+        self.assertEqual(overall["n"], 3)
+        self.assertEqual(overall["blind_period_recovered"], 2)
+        self.assertEqual(overall["period_within_2pct"], 2)
+        self.assertEqual(overall["known_ephemeris_recovered"], 2)
+        self.assertEqual(overall["both_recovered"], 1)
+        self.assertEqual(overall["blind_only_recovered"], 1)
+        self.assertEqual(overall["known_only_recovered"], 1)
+        self.assertAlmostEqual(overall["max_period_rel_error"], 0.1)
+        self.assertEqual([r["period_bin"] for r in summary["by_period"]],
+                         list(validate.MULTI_YEAR_BLIND_PERIOD_BINS))
+        self.assertEqual([r["n"] for r in summary["by_period"]], [2, 1, 0])
+        self.assertIsNone(summary["by_period"][2]["blind_period_rate"])
+
+    def test_pixel_noisy_injection_is_seeded_and_scales_with_signal(self):
+        psf = np.zeros((3, 3))
+        psf[1, 1] = 0.7
+        psf[1, 2] = 0.3
+        base = np.ones((4, 3, 3))
+        signal = np.full(4, -0.001)
+        a = validate._pixel_noisy_injection(base, signal, 200000.0, psf, 120.0, np.random.default_rng(7))
+        b = validate._pixel_noisy_injection(base, signal, 200000.0, psf, 120.0, np.random.default_rng(7))
+        np.testing.assert_allclose(a, b)
+        self.assertEqual(a.shape, base.shape)
+        # Pixels outside the PSF get the deterministic component only, no noise.
+        np.testing.assert_allclose(a[:, 0, :], base[:, 0, :])
+        np.testing.assert_allclose(a[:, 2, :], base[:, 2, :])
+        # An in-PSF pixel gets the component plus shot noise of the expected scale.
+        np.testing.assert_allclose(a[:, 1, 2] - base[:, 1, 2], -60.0, rtol=0.0, atol=3.0 * np.sqrt(60.0 / 120.0))
+        # Zero signal adds nothing.
+        zero = validate._pixel_noisy_injection(base, np.zeros(4), 200000.0, psf, 120.0, np.random.default_rng(1))
+        np.testing.assert_allclose(zero, base)
+        # Empirical noise at the main pixel follows sigma = sqrt(|component| / timedel_s).
+        draws = np.array([
+            validate._pixel_noisy_injection(base[:1], signal[:1], 200000.0, psf, 120.0,
+                                            np.random.default_rng(i))[0, 1, 1] - (1.0 - 0.001 * 200000.0 * 0.7)
+            for i in range(400)
+        ])
+        self.assertAlmostEqual(float(np.mean(draws)), 0.0, delta=0.15)
+        expected_sigma = float(np.sqrt(abs(-0.001 * 200000.0 * 0.7) / 120.0))
+        self.assertAlmostEqual(float(np.std(draws)), expected_sigma, delta=0.15)
+
+    def test_pixel_offset_and_null_calibration_helpers(self):
+        cases = [
+            {"offset_px": 3.0, "offset_err_px": 0.1, "offset_snr": 30.0},
+            {"offset_px": 2.8, "offset_err_px": 0.05, "offset_snr": 56.0},
+            {"offset_px": None, "offset_err_px": None, "offset_snr": None},
+        ]
+        stats = validate._pixel_offset_calibration(cases, 3.0)
+        self.assertEqual(stats["n"], 3)
+        self.assertEqual(stats["nominal_offset_px"], 3.0)
+        self.assertAlmostEqual(stats["offset_px_median"], 2.9)
+        self.assertAlmostEqual(stats["offset_bias_px"], -0.1)
+        self.assertAlmostEqual(stats["offset_err_px_median"], 0.075)
+        self.assertAlmostEqual(stats["offset_snr_median"], 43.0)
+        self.assertEqual(stats["pull_within_2sigma"], 1)
+        self.assertAlmostEqual(stats["pull_within_2sigma_rate"], 0.5)
+        self.assertAlmostEqual(stats["pull_median"], -2.0)
+        empty = validate._pixel_offset_calibration([], 0.0)
+        self.assertEqual(empty["n"], 0)
+        self.assertIsNone(empty["offset_px_median"])
+        null_cases = [
+            {"depth_snr": -1.0, "offset_px": 0.5, "offset_snr": 1.0, "verdict": "inconclusive", "detected": False},
+            {"depth_snr": 3.2, "offset_px": 1.4, "offset_snr": 3.5, "verdict": "off_target", "detected": True},
+            {"depth_snr": 1.2, "offset_px": 0.2, "offset_snr": 0.5, "verdict": "on_target", "detected": False},
+            {"depth_snr": 0.0, "offset_px": None, "offset_snr": None, "verdict": "inconclusive", "detected": False},
+        ]
+        null = validate._summarize_pixel_null(null_cases)
+        self.assertEqual(null["n"], 4)
+        self.assertEqual(null["off_target_flags"], 1)
+        self.assertAlmostEqual(null["off_target_rate"], 0.25)
+        self.assertEqual(null["detected"], 1)
+        self.assertEqual(null["abs_depth_snr_ge_3"], 1)
+        self.assertEqual(null["depth_snr_min"], -1.0)
+        self.assertEqual(null["depth_snr_max"], 3.2)
+        self.assertEqual(null["verdict_counts"], {"inconclusive": 2, "off_target": 1, "on_target": 1})
+
+    def test_binary_diagnostic_replay_rules_and_controls(self):
+        binary_cases = [
+            {"binary_subtype": "odd_even", "label": "planet_candidate", "odd_even_sigma": 4.0,
+             "odd_even_fraction": 0.2, "ingress_frac": 0.1, "injected_depth_ppm": 3000.0},
+            {"binary_subtype": "odd_even", "label": "eclipsing_binary_candidate", "odd_even_sigma": 4.0,
+             "odd_even_fraction": 0.2, "ingress_frac": 0.1, "injected_depth_ppm": 6000.0},
+            {"binary_subtype": "odd_even", "label": "eclipsing_binary_candidate", "odd_even_sigma": 2.0,
+             "odd_even_fraction": 0.2, "ingress_frac": 0.1, "injected_depth_ppm": 12000.0},
+            {"binary_subtype": "v_shape", "label": "planet_candidate", "odd_even_sigma": 1.0,
+             "odd_even_fraction": 0.05, "ingress_frac": 0.4, "injected_depth_ppm": 3000.0},
+            {"binary_subtype": "v_shape", "label": "eclipsing_binary_candidate", "odd_even_sigma": 1.0,
+             "odd_even_fraction": 0.05, "ingress_frac": 0.2, "injected_depth_ppm": 12000.0},
+            {"binary_subtype": "secondary_eclipse", "label": "eclipsing_binary_candidate", "odd_even_sigma": 1.0,
+             "odd_even_fraction": 0.05, "ingress_frac": 0.1, "injected_depth_ppm": 3000.0},
+        ]
+        planet_cases = [
+            {"label": "planet_candidate", "odd_even_sigma": 1.0, "odd_even_fraction": 0.05,
+             "ingress_frac": 0.1, "injected_depth_ppm": 6000.0},
+            {"label": "planet_candidate", "odd_even_sigma": 1.0, "odd_even_fraction": 0.05,
+             "ingress_frac": 0.1, "injected_depth_ppm": 12000.0},
+        ]
+        before = json.dumps([binary_cases, planet_cases], sort_keys=True)
+        diag = validate._binary_diagnostic_pass(binary_cases, planet_cases, config.DEFAULT_CONFIG)
+        self.assertEqual(json.dumps([binary_cases, planet_cases], sort_keys=True), before)
+        self.assertTrue(diag["rules_unchanged"])
+        self.assertIn("post-hoc", diag["method"])
+        oe = diag["odd_even"]
+        self.assertEqual((oe["n"], oe["current_recovered"], oe["diagnostic_flagged"]), (3, 2, 2))
+        self.assertEqual((oe["current_missed"], oe["caught_of_current_misses"], oe["extra_over_current"]), (1, 1, 1))
+        self.assertEqual(oe["controls"]["other_binary_n"], 3)
+        self.assertEqual(oe["controls"]["other_binary_flags"], 0)
+        self.assertEqual(oe["controls"]["planet_n"], 2)
+        self.assertEqual(oe["controls"]["planet_flags"], 0)
+        self.assertEqual(oe["controls"]["total_n"], 5)
+        self.assertEqual(oe["controls"]["total_flags"], 0)
+        v = diag["v_shape"]
+        self.assertEqual((v["n"], v["current_recovered"], v["diagnostic_flagged"]), (2, 1, 1))
+        self.assertEqual((v["current_missed"], v["caught_of_current_misses"], v["extra_over_current"]), (1, 1, 1))
+        self.assertEqual(v["controls"]["other_binary_n"], 4)
+        self.assertEqual(v["controls"]["other_binary_flags"], 0)
+        self.assertEqual(v["controls"]["total_n"], 6)
+        self.assertEqual(v["controls"]["total_flags"], 0)
+
     def test_method_text_uses_constants_and_ephemerides(self):
         ephems = [{"period_bin": "10-20 d", "period_days": 12.0, "n_transits_covered": 7},
                   {"period_bin": "10-20 d", "period_days": 14.0, "n_transits_covered": 9}]
@@ -2706,7 +2881,10 @@ class TestValidationMultiYear(unittest.TestCase):
             base, planet, binary, blend = validate._multi_year_methods(config.DEFAULT_CONFIG, ephems)
             empty_base, empty_planet, _, _ = validate._multi_year_methods(config.DEFAULT_CONFIG, [])
         self.assertIn("known injected ephemeris", base)
-        self.assertIn("extended-baseline period refinement is not tested", base)
+        self.assertIn("Full period discovery is not rerun for the 256 known-ephemeris cases", base)
+        self.assertIn("limited blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement", base)
+        self.assertIn("20-40 d bin and a full multi-year global blind search are not tested", base)
+        self.assertNotIn("extended-baseline period refinement is not tested", base)
         self.assertIn("111 and 222 ppm", planet)
         self.assertIn("periods 12.0-14.0 d", planet)
         self.assertIn("7-9 covered transits", planet)
@@ -2819,8 +2997,24 @@ class TestValidationMultiYear(unittest.TestCase):
             }]
             raw.write_text(json.dumps(records))
             period_bins = ({"key": "10-20 d", "lo": 10.0, "hi": 20.0, "center": 14.2},)
+
+            def fake_blind(star, procs, ephem, depth, cfg):
+                return {
+                    "star_id": star["id"], "tic": int(star["tic"]), "period_bin": ephem["period_bin"],
+                    "injected_depth_ppm": float(depth), "injected_period_days": float(ephem["period_days"]),
+                    "baseline_years": float(star.get("baseline_years") or 0.0),
+                    "n_sectors": len(star.get("sectors") or []),
+                    "search_sectors": [108, 109], "search_n_periods": 0, "bls_peaks": [],
+                    "blind_initial_period_days": float(ephem["period_days"]),
+                    "blind_refined_period_days": float(ephem["period_days"]),
+                    "blind_snr": 20.0, "blind_refined": True, "n_refined_candidates": 1,
+                    "period_rel_error": 0.0, "period_within_2pct": True,
+                    "blind_period_recovered": True, "runtime_s": 0.0,
+                }
+
             with mock.patch.object(config, "CACHE_DIR", cache), \
                  mock.patch.object(validate, "VETTED_RAW_PATH", raw), \
+                 mock.patch.object(validate, "_run_multi_year_blind_case", side_effect=fake_blind), \
                  mock.patch.object(validate, "MULTI_YEAR_PERIOD_BINS", period_bins), \
                  mock.patch.object(validate, "MULTI_YEAR_PLANET_DEPTHS_PPM", (600.0,)), \
                  mock.patch.object(validate, "MULTI_YEAR_BINARY_DEPTHS_PPM", (12000.0,)), \
@@ -2902,6 +3096,33 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertEqual(pixel_check["controls"]["overall"]["n"], 1)
             self.assertEqual(pixel_check["controls"]["overall"]["off_target_flags"], 0)
             self.assertEqual(pixel_check["controls"]["overall"]["detected"], 1)
+            noisy = pixel_check["noisy_check"]
+            self.assertEqual(noisy["status"], "ok")
+            self.assertEqual(noisy["seed"], validate.MULTI_YEAR_PIXEL_NOISE_SEED)
+            self.assertEqual(noisy["n_cases"], 1)
+            self.assertEqual(noisy["summary"]["overall"]["n"], 1)
+            self.assertTrue(noisy["cases"][0]["pixel_recovered"])
+            self.assertEqual(noisy["cases"][0]["timedel_s"], 120.0)
+            self.assertEqual(noisy["controls"]["overall"]["n"], 1)
+            self.assertEqual(noisy["controls"]["overall"]["off_target_flags"], 0)
+            cal = pixel_check["calibration"]
+            self.assertEqual(cal["offset_nominal_px"], 3.0)
+            self.assertEqual(cal["offset_snr"]["off_target_idealized"]["n"], 1)
+            self.assertEqual(cal["offset_snr"]["off_target_noisy"]["n"], 1)
+            self.assertEqual(cal["offset_snr"]["on_target_idealized"]["n"], 1)
+            self.assertEqual(cal["offset_snr"]["on_target_noisy"]["n"], 1)
+            self.assertEqual(cal["null"]["n"], 1)
+            self.assertEqual(cal["null"]["off_target_flags"], 0)
+            self.assertIn("do not measure a full period-search false-alarm rate", cal["caveat"])
+            blind = result["blind_discovery"]
+            self.assertEqual(blind["n_cases"], 1)
+            self.assertEqual(blind["n_expected"], 1)
+            self.assertEqual(blind["summary"]["overall"]["n"], 1)
+            self.assertEqual(blind["summary"]["overall"]["known_ephemeris_recovered"], 1)
+            self.assertTrue(blind["cases"][0]["known_ephemeris_recovered"])
+            self.assertTrue(result["binary_diagnostics"]["rules_unchanged"])
+            self.assertEqual(result["binary_diagnostics"]["odd_even"]["controls"]["planet_n"], 1)
+            self.assertEqual(result["binary_diagnostics"]["v_shape"]["n"], 1)
             for kind in ("planet", "binary", "blend"):
                 summary = result[kind]["summary"]
                 overall = summary["overall"]
@@ -2930,9 +3151,15 @@ class TestValidationMultiYear(unittest.TestCase):
             def fake_my(cfg):
                 calls["my"] += 1
                 block = {"summary": {}, "cases": [{"tic": 1}]}
-                blend = {**block, "pixel_check": {"status": "ok", "cases": [{"star_id": "OSO-901"}]}}
+                pixel_check = {"status": "ok", "cases": [{"star_id": "OSO-901"}],
+                               "noisy_check": {"status": "ok", "cases": []},
+                               "calibration": {"offset_snr": {}, "null": {"cases": []}}}
+                blend = {**block, "pixel_check": pixel_check}
                 return {"method": "stub", "stars": [], "ephemerides": [],
-                        "planet": block, "binary": block, "blend": blend}
+                        "planet": block, "binary": block, "blend": blend,
+                        "blind_discovery": {"status": "ok", "cases": []},
+                        "binary_diagnostics": {"rules_unchanged": True,
+                                                "odd_even": {"n": 0}, "v_shape": {"n": 0}}}
 
             with mock.patch.object(validate, "VALIDATION_PATH", val_path), \
                  mock.patch.object(validate, "_positive_control", fake_pc), \
@@ -2970,12 +3197,18 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("multi_year_injection", self.summary["validation"])
         notes = " ".join(self.val["notes"])
         self.assertIn("Multi-year injection tests inject known ephemerides", notes)
-        self.assertIn("do not rerun period discovery", notes)
+        self.assertIn("only a limited 12-case blind subset at 600 ppm in the 3-20 d bins reruns period discovery", notes)
+        self.assertIn("20-40 d bin and full multi-year global BLS are not tested", notes)
         self.assertIn("pixel-level difference-image channel on a 64-case single-sector TPF subset", notes)
+        self.assertIn("noisy shot-noise repeat and offset-SNR/null calibration", notes)
+        self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", notes)
         self.assertIn("candidate pixel screen and Gaia-neighbour checks are separate", notes)
         method = self.my["method"]
         self.assertIn("known injected ephemeris", method)
-        self.assertIn("extended-baseline period refinement is not tested", method)
+        self.assertIn("Full period discovery is not rerun for the 256 known-ephemeris cases", method)
+        self.assertIn("limited blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement", method)
+        self.assertIn("20-40 d bin and a full multi-year global blind search are not tested", method)
+        self.assertNotIn("extended-baseline period refinement is not tested", method)
         self.assertIn("300, 600 and 1200 ppm", self.my["planet"]["method"])
         self.assertIn("3000, 6000 and 12000 ppm", self.my["binary"]["method"])
         self.assertIn("3000, 6000, 12000 and 24000 ppm", self.my["blend"]["method"])
@@ -3204,6 +3437,145 @@ class TestValidationWebData(unittest.TestCase):
             self.assertEqual(row["detected"], 16)
         self.assertIn("On-target controls", controls["method"])
 
+    def test_blind_discovery_subset_reports_period_and_known_rates(self):
+        blind = self.my["blind_discovery"]
+        self.assertEqual(blind["status"], "ok")
+        self.assertEqual((blind["n_cases"], blind["n_expected"], blind["n_stars"]), (12, 12, 4))
+        self.assertEqual(blind["depths_ppm"], [600.0])
+        self.assertEqual(blind["period_bins"], ["3-5 d", "5-10 d", "10-20 d"])
+        self.assertEqual(blind["excluded_period_bins"], ["20-40 d"])
+        overall = blind["summary"]["overall"]
+        self.assertEqual((overall["n"], overall["blind_period_recovered"], overall["period_within_2pct"]), (12, 12, 12))
+        self.assertAlmostEqual(overall["blind_period_rate"], 1.0)
+        self.assertEqual(overall["known_ephemeris_recovered"], 11)
+        self.assertAlmostEqual(overall["known_ephemeris_rate"], 11.0 / 12.0, places=12)
+        self.assertEqual((overall["both_recovered"], overall["blind_only_recovered"], overall["known_only_recovered"]), (11, 1, 0))
+        self.assertLessEqual(overall["max_period_rel_error"], 0.02)
+        self.assertEqual([r["period_bin"] for r in blind["summary"]["by_period"]],
+                         ["3-5 d", "5-10 d", "10-20 d"])
+        self.assertEqual([r["blind_period_recovered"] for r in blind["summary"]["by_period"]], [4, 4, 4])
+        self.assertEqual([r["known_ephemeris_recovered"] for r in blind["summary"]["by_period"]], [4, 3, 4])
+        self.assertEqual(len(blind["cases"]), 12)
+        self.assertEqual(len({(c["star_id"], c["period_bin"]) for c in blind["cases"]}), 12)
+        for case in blind["cases"]:
+            self.assertEqual(case["injected_depth_ppm"], 600.0)
+            self.assertTrue(case["blind_period_recovered"])
+            self.assertTrue(case["period_within_2pct"])
+            self.assertLessEqual(case["period_rel_error"], 0.02)
+            self.assertGreaterEqual(case["blind_snr"], 7.5)
+            self.assertIn("known_ephemeris_recovered", case)
+            self.assertEqual(case["search_sectors"], [108, 109])
+        misses = [c for c in blind["cases"] if not c["known_ephemeris_recovered"]]
+        self.assertEqual([(c["star_id"], c["period_bin"]) for c in misses], [("OSO-153", "5-10 d")])
+        self.assertIn("top BLS peak (ranked by BLS power)", blind["method"])
+        self.assertIn("within 2% of the injected period at depth SNR >= 7.5", blind["method"])
+
+    def test_noisy_pixel_repeat_and_offset_null_calibration(self):
+        pixel = self.my["blend"]["pixel_check"]
+        ideal = pixel["summary"]["overall"]
+        self.assertEqual((ideal["n"], ideal["pixel_recovered"], ideal["centroid_recovered"]), (64, 64, 30))
+        noisy = pixel["noisy_check"]
+        self.assertEqual(noisy["status"], "ok")
+        self.assertEqual((noisy["sector"], noisy["n_cases"], noisy["seed"]),
+                         (108, 64, validate.MULTI_YEAR_PIXEL_NOISE_SEED))
+        self.assertEqual(noisy["seed"], 20261230)
+        self.assertEqual(len(noisy["cases"]), 64)
+        self.assertEqual([c["noise_seed"] for c in noisy["cases"]],
+                         [20261230 + i for i in range(64)])
+        for case in noisy["cases"]:
+            self.assertAlmostEqual(case["timedel_s"], 120.0, places=3)
+            self.assertEqual(case["sector"], 108)
+        no = noisy["summary"]["overall"]
+        self.assertEqual((no["n"], no["pixel_recovered"], no["centroid_recovered"], no["both_recovered"]), (64, 64, 30, 30))
+        self.assertAlmostEqual(no["pixel_rate"], 1.0)
+        self.assertEqual([r["n"] for r in noisy["summary"]["by_depth"]], [16, 16, 16, 16])
+        self.assertEqual([r["pixel_recovered"] for r in noisy["summary"]["by_depth"]], [16, 16, 16, 16])
+        nc = noisy["controls"]["overall"]
+        self.assertEqual((nc["n"], nc["off_target_flags"], nc["detected"]), (48, 0, 48))
+        self.assertAlmostEqual(nc["off_target_rate"], 0.0)
+        self.assertAlmostEqual(nc["detection_rate"], 1.0)
+        self.assertAlmostEqual(nc["offset_px_max"], 0.413, places=6)
+        self.assertAlmostEqual(nc["depth_snr_min"], 5.3, places=6)
+        self.assertIn("sigma_rate = sqrt(|signal x F_target x PSF| / timedel_s)", noisy["method"])
+        self.assertIn("neighbour is still a shifted target PSF, not a real neighbour star", noisy["method"])
+
+        cal = pixel["calibration"]
+        self.assertEqual(cal["offset_nominal_px"], 3.0)
+        off_i = cal["offset_snr"]["off_target_idealized"]
+        off_n = cal["offset_snr"]["off_target_noisy"]
+        on_i = cal["offset_snr"]["on_target_idealized"]
+        on_n = cal["offset_snr"]["on_target_noisy"]
+        self.assertEqual((off_i["n"], off_n["n"], on_i["n"], on_n["n"]), (64, 64, 48, 48))
+        self.assertAlmostEqual(off_i["offset_px_median"], 2.8565, places=6)
+        self.assertAlmostEqual(off_i["offset_bias_px"], -0.1435, places=6)
+        self.assertAlmostEqual(off_i["offset_err_px_median"], 0.003, places=6)
+        self.assertAlmostEqual(off_i["offset_snr_median"], 867.0, places=6)
+        self.assertAlmostEqual(off_i["offset_snr_min"], 109.5, places=6)
+        self.assertAlmostEqual(off_i["offset_snr_max"], 3663.7, places=6)
+        self.assertAlmostEqual(off_i["pull_median"], -44.0, places=6)
+        self.assertEqual((off_i["pull_within_2sigma"], off_i["pull_within_2sigma_rate"]), (0, 0.0))
+        self.assertAlmostEqual(off_n["offset_px_median"], 2.8565, places=6)
+        self.assertAlmostEqual(off_n["offset_snr_median"], 867.1, places=6)
+        self.assertEqual((off_n["pull_within_2sigma"], off_n["pull_within_2sigma_rate"]), (0, 0.0))
+        self.assertAlmostEqual(on_i["offset_px_median"], 0.129, places=6)
+        self.assertAlmostEqual(on_i["offset_px_max"], 0.413, places=6)
+        self.assertAlmostEqual(on_i["offset_err_px_median"], 0.0565, places=6)
+        self.assertAlmostEqual(on_i["offset_snr_median"], 2.05, places=6)
+        self.assertAlmostEqual(on_i["offset_snr_max"], 5.2, places=6)
+        self.assertEqual((on_i["pull_within_2sigma"], on_i["pull_within_2sigma_rate"]), (23, 23.0 / 48.0))
+        self.assertAlmostEqual(on_n["offset_px_median"], 0.1295, places=6)
+        self.assertAlmostEqual(on_n["offset_snr_median"], 2.1, places=6)
+        self.assertEqual((on_n["pull_within_2sigma"], on_n["pull_within_2sigma_rate"]), (23, 23.0 / 48.0))
+        self.assertIn("ignores pixel covariance", cal["method"])
+        self.assertIn("do not confirm any candidate", cal["caveat"])
+        self.assertIn("do not measure a full period-search false-alarm rate", cal["caveat"])
+        null = cal["null"]
+        self.assertEqual((null["n"], null["off_target_flags"], null["abs_depth_snr_ge_3"]), (16, 0, 0))
+        self.assertEqual(null["detected"], 0)
+        self.assertEqual((null["depth_snr_min"], null["depth_snr_median"], null["depth_snr_max"]), (-2.5, -0.2, 1.2))
+        self.assertEqual((null["offset_snr_median"], null["offset_snr_max"]), (1.2, 2.6))
+        self.assertEqual(null["verdict_counts"], {"inconclusive": 16})
+        self.assertEqual(len(null["cases"]), 16)
+
+    def test_binary_diagnostic_replay_numbers_and_controls(self):
+        diag = self.my["binary_diagnostics"]
+        self.assertTrue(diag["rules_unchanged"])
+        self.assertIn("post-hoc", diag["method"])
+        self.assertIn("not adopted classifiers", diag["method"])
+        self.assertIn("do not prove low false-flag rates on real variable stars", diag["method"])
+        oe = diag["odd_even"]
+        self.assertEqual(oe["condition"], "odd_even_sigma > 3.5 and odd_even_fraction > 0.15")
+        self.assertEqual((oe["n"], oe["current_recovered"], oe["current_missed"], oe["diagnostic_flagged"]), (48, 31, 17, 48))
+        self.assertEqual((oe["extra_over_current"], oe["caught_of_current_misses"]), (17, 17))
+        self.assertAlmostEqual(oe["current_rate"], 31.0 / 48.0, places=12)
+        self.assertAlmostEqual(oe["diagnostic_rate"], 1.0)
+        self.assertEqual(oe["by_depth"], [
+            {"depth_ppm": 3000.0, "n": 16, "current_recovered": 10, "diagnostic_flagged": 16},
+            {"depth_ppm": 6000.0, "n": 16, "current_recovered": 10, "diagnostic_flagged": 16},
+            {"depth_ppm": 12000.0, "n": 16, "current_recovered": 11, "diagnostic_flagged": 16},
+        ])
+        self.assertEqual(oe["controls"], {
+            "other_binary_subtypes": ["secondary_eclipse", "v_shape"],
+            "other_binary_n": 96, "other_binary_flags": 0,
+            "planet_n": 48, "planet_flags": 0, "total_n": 144, "total_flags": 0,
+        })
+        v = diag["v_shape"]
+        self.assertEqual(v["condition"], "ingress_frac > 0.38")
+        self.assertEqual((v["n"], v["current_recovered"], v["current_missed"], v["diagnostic_flagged"]), (48, 22, 26, 48))
+        self.assertEqual((v["extra_over_current"], v["caught_of_current_misses"]), (26, 26))
+        self.assertAlmostEqual(v["current_rate"], 22.0 / 48.0, places=12)
+        self.assertAlmostEqual(v["diagnostic_rate"], 1.0)
+        self.assertEqual(v["by_depth"], [
+            {"depth_ppm": 3000.0, "n": 16, "current_recovered": 0, "diagnostic_flagged": 16},
+            {"depth_ppm": 6000.0, "n": 16, "current_recovered": 6, "diagnostic_flagged": 16},
+            {"depth_ppm": 12000.0, "n": 16, "current_recovered": 16, "diagnostic_flagged": 16},
+        ])
+        self.assertEqual(v["controls"], {
+            "other_binary_subtypes": ["secondary_eclipse", "odd_even"],
+            "other_binary_n": 96, "other_binary_flags": 0,
+            "planet_n": 48, "planet_flags": 0, "total_n": 144, "total_flags": 0,
+        })
+
     def test_summary_and_methods_describe_multi_year_validation(self):
         compact = self.summary["validation"]["multi_year_injection"]
         self.assertEqual(len(compact["stars"]), 4)
@@ -3216,20 +3588,61 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual(compact_pixel["controls"], full_pixel["controls"])
         self.assertEqual(compact_pixel["n_cases"], 64)
         self.assertNotIn("cases", compact_pixel)
+        self.assertEqual(compact_pixel["noisy_check"]["summary"], full_pixel["noisy_check"]["summary"])
+        self.assertEqual(compact_pixel["noisy_check"]["controls"], full_pixel["noisy_check"]["controls"])
+        self.assertEqual(compact_pixel["noisy_check"]["seed"], full_pixel["noisy_check"]["seed"])
+        self.assertNotIn("cases", compact_pixel["noisy_check"])
+        self.assertEqual(compact_pixel["calibration"]["offset_snr"], full_pixel["calibration"]["offset_snr"])
+        self.assertEqual(compact_pixel["calibration"]["caveat"], full_pixel["calibration"]["caveat"])
+        self.assertNotIn("cases", compact_pixel["calibration"]["null"])
+        self.assertEqual(compact_pixel["calibration"]["null"]["n"], 16)
+        self.assertEqual(compact["blind_discovery"]["summary"], self.my["blind_discovery"]["summary"])
+        self.assertEqual(compact["blind_discovery"]["n_cases"], 12)
+        self.assertNotIn("cases", compact["blind_discovery"])
+        self.assertEqual(compact["binary_diagnostics"], self.my["binary_diagnostics"])
         methods = " ".join(self.summary["methods"])
         self.assertIn("Multi-year injection-recovery uses four quiet weak-signal stars", methods)
         self.assertIn("eclipsing-binary false positives at 3000, 6000 and 12000 ppm", methods)
         self.assertIn("blend false positives at 3000, 6000, 12000 and 24000 ppm", methods)
         self.assertIn("known injected ephemeris", methods)
-        self.assertIn("period discovery is not rerun", methods)
+        self.assertIn("the main 256-case block does not rerun period discovery", methods)
         self.assertIn("observed depth x 3 px", methods)
         self.assertIn("pixel-level difference-image channel on real TPF pixels", methods)
         self.assertIn("64/64 (100.0% truncated) off-target", methods)
         self.assertIn("30/64 (46.8% truncated)", methods)
         self.assertIn("flagged 0/48 on-target planet controls off-target", methods)
         self.assertIn("no extra neighbour photon noise", methods)
+        self.assertIn("A separate blind period-discovery subset (12 cases at 600 ppm in bins 3-5 d, 5-10 d, 10-20 d; 4 stars)", methods)
+        self.assertIn("12/12 (100.0% truncated) recover the injected period within 2%", methods)
+        self.assertIn("known-ephemeris label recovery 11/12 (91.6% truncated)", methods)
+        self.assertIn("A noisy repeat adds independent Gaussian shot noise", methods)
+        self.assertIn("64/64 (100.0% truncated) off-target, with noisy on-target controls flagged off-target 0/48 and detected 48/48 (100.0% truncated)", methods)
+        self.assertIn("Offset-SNR calibration against nominal 3 px", methods)
+        self.assertIn("2.8565 px (bias -0.1435 px; formal offset error median 0.003 px)", methods)
+        self.assertIn("offset SNR median 867.0 but pull within 2 sigma 0/64 (0.0% truncated)", methods)
+        self.assertIn("Null calibration (no injection, 16 fixed ephemerides)", methods)
+        self.assertIn("0/16 flagged off-target (0.0% truncated)", methods)
+        self.assertIn("Binary diagnostic replay (flags and labels unchanged)", methods)
+        self.assertIn("odd/even 31/48 (64.5% truncated) -> 48/48 (100.0% truncated)", methods)
+        self.assertIn("V-shape 22/48 (45.8% truncated) -> 48/48 (100.0% truncated)", methods)
+        self.assertIn("0/144 controls flagged", methods)
         caveats = " ".join(self.summary["caveats"])
         self.assertIn("Multi-year injection tests inject known ephemerides", caveats)
+        self.assertIn("the main 256-case block does not rerun period discovery", caveats)
+        self.assertIn("Blind period discovery on a 12-case subset at 600 ppm", caveats)
+        self.assertIn("12/12 (100.0% truncated)", caveats)
+        self.assertIn("known-ephemeris label recovery 11/12 (91.6% truncated)", caveats)
+        self.assertIn("A noisy repeat adds independent Gaussian shot noise", caveats)
+        self.assertIn("64/64 (100.0% truncated) off-target", caveats)
+        self.assertIn("bias -0.1435 px", caveats)
+        self.assertIn("pull within 2 sigma 0/64 (0.0% truncated)", caveats)
+        self.assertIn("Null calibration (no injection, 16 fixed ephemerides) flags 0/16 off-target", caveats)
+        self.assertIn("does not prove a period-search false-alarm rate", caveats)
+        self.assertIn("Binary diagnostic replay (labels and rules unchanged)", caveats)
+        self.assertIn("odd/even flags 48/48 (100.0% truncated) vs 31/48 current", caveats)
+        self.assertIn("V-shape flags 48/48 (100.0% truncated) vs 22/48 current", caveats)
+        self.assertIn("not adopted classifiers or confirmation rules", caveats)
+        self.assertIn("do not prove low false-flag rates on real variable stars", caveats)
         self.assertIn("0.02 px", caveats)
         self.assertIn("3000-6000 ppm", caveats)
         self.assertIn("0.009-0.018 px", caveats)
@@ -3249,21 +3662,33 @@ class TestValidationWebData(unittest.TestCase):
         home = " ".join((root / "web/app/page.tsx").read_text().split())
         methods_page = " ".join((root / "web/app/methods/page.tsx").read_text().split())
         self.assertIn("known injected ephemeris", comp)
-        self.assertIn("extended-baseline period refinement is not tested here", comp)
+        self.assertIn("All 256 main multi-year cases are vetted and classified at the known injected ephemeris", comp)
+        self.assertIn("12-case subset (600 ppm, 3-20 d bins) checks blind period discovery", comp)
+        self.assertNotIn("extended-baseline period refinement is not tested here", comp)
         self.assertIn("Not planet", comp)
         self.assertIn("Final labels:", comp)
         self.assertIn("not-labelled-planet and detected rates", comp)
         self.assertNotIn("Period refinement and blind discovery are covered by the single-sector test", comp)
         self.assertIn("known injected ephemeris", home)
+        self.assertIn("12-case blind subset at 600 ppm in 3-20 d tests period discovery", home)
         self.assertIn("not-labelled-planet rate, the detected rate and the final label counts", home)
         self.assertIn("pixel-level difference-image rate on real TPF pixels sits next to the old centroid rate", home)
-        self.assertIn("extended-baseline period refinement is not tested here", methods_page)
+        self.assertIn("noisy shot-noise repeat and offset-SNR and null calibration", home)
+        self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", home)
+        self.assertIn("A separate 12-case subset (600 ppm, 3-20 d bins) searches blindly", methods_page)
+        self.assertIn("the 20-40 d bin and a full multi-year global BLS search are not tested", methods_page)
+        self.assertIn("repeats it with injected-component shot noise and reports offset-SNR and null calibration", methods_page)
+        self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", methods_page)
         self.assertIn("final label counts", methods_page)
         self.assertIn("pixel-level difference-image channel on a 64-case single-sector TPF subset", methods_page)
-        self.assertIn("the centroid rate is kept for comparison", methods_page)
+        self.assertIn("The centroid rate is kept for comparison", methods_page)
         self.assertIn("Pixel-level difference-image channel (same cases)", comp)
         self.assertIn("Pixel difference image", comp)
         self.assertIn("On-target planet controls:", comp)
+        self.assertIn("Noisy shot-noise repeat (same cases)", comp)
+        self.assertIn("Offset-SNR and null calibration", comp)
+        self.assertIn("Binary diagnostic replay (rules unchanged)", comp)
+        self.assertIn("Blind period discovery subset", comp)
         self.assertIn("Percentages are truncated, never rounded up", comp)
         self.assertIn("Math.floor(rate * 100)", comp)
         self.assertNotIn("Math.round(rate * 100)", comp)
@@ -3294,7 +3719,7 @@ class TestValidationWebData(unittest.TestCase):
         readme = " ".join((root / "README.md").read_text().split())
         for bad in ("89.6%", "81.3%", "93.8%", "64.6%", "54.2%", "66.7%", "30/64 (46.9%)",
                     "43.8–50.0%", "88.9%", "77.8%", "11/120 (9.2%)", "56/120 (46.7%)",
-                    "9.2% at 600 ppm", "46.7% at 2400 ppm", "9.2%", "46.7%"):
+                    "9.2% at 600 ppm", "46.7% at 2400 ppm", "9.2%", "46.7%", "91.7%", "91.6%)"):
             self.assertNotIn(bad, docs)
             self.assertNotIn(bad, readme)
         self.assertIn("Percentages in this section are truncated, never rounded up", docs)
@@ -3303,10 +3728,18 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("31/48 (64.5%", docs)
         self.assertIn("11/120 (9.1%)", docs)
         self.assertIn("56/120 (46.6%)", docs)
+        self.assertIn("12/12 (100.0%) recovered within 2%", docs)
+        self.assertIn("known-ephemeris label recovery 11/12 (91.6%,", docs)
+        self.assertIn("pull within 2σ 0/64 (0.0%)", docs)
+        self.assertIn("pull within 2σ 23/48 (47.9%, truncated)", docs)
         self.assertIn("43/48 (89.5%) labelled planet candidate", readme)
         self.assertIn("30/64 (46.8%) labelled blend", readme)
         self.assertIn("11 / 120 (9.1%)", readme)
         self.assertIn("56 / 120 (46.6%)", readme)
+        self.assertIn("12/12 (100.0%) recovered within 2%", readme)
+        self.assertIn("known-ephemeris label recovery 11/12 (91.6%, truncated)", readme)
+        self.assertIn("Noisy repeat 64/64 (100.0%) off-target", readme)
+        self.assertIn("pull within 2σ 0/64 (0.0%)", readme)
         self.assertIn("Percentages on validation rates are truncated, never rounded up", readme)
         methods_raw = (root / "web/app/methods/page.tsx").read_text()
         home_raw = (root / "web/app/page.tsx").read_text()
@@ -3333,16 +3766,28 @@ class TestValidationWebData(unittest.TestCase):
             self.assertIn("0.02 px centroid threshold", text, name)
             self.assertIn("odd/even and v-shape recovery is low", text.lower(), name)
             self.assertIn("known ephemeris, not period discovery", text.lower(), name)
-            self.assertIn("extended-baseline period refinement is not tested", text, name)
+            self.assertIn("12/12 (100.0%)", text, name)
+            self.assertIn("11/12 (91.6%, truncated)", text, name)
+            self.assertIn("full multi-year global BLS", text, name)
             self.assertIn("synthetic-neighbour test", text, name)
         self.assertIn("0/32", docs)
         self.assertIn("64/64", docs)
+        self.assertIn("0/16 off-target", docs)
+        self.assertIn("bias −0.1435 px", docs)
+        self.assertIn("pull within 2σ 0/64", docs)
         self.assertIn("31/48 (64.5%, truncated)", docs)
         self.assertIn("22/48 (45.8%)", docs)
         self.assertIn("0/16 at 3000 ppm and 6/16 at 6000 ppm", docs)
+        self.assertIn("48/48 vs 22/48 current", docs)
+        self.assertIn("0/144 injected controls", docs)
+        self.assertIn("not adopted classifiers or confirmation rules", docs)
+        self.assertIn("the noisy shot-noise repeat also gives 64/64", docs)
+        self.assertIn("0/48 on-target controls flagged off-target (48/48 detected)", docs)
         self.assertIn("shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold", home)
         self.assertIn("odd/even and V-shape recovery is low", home)
-        self.assertIn("known ephemeris, not period discovery", home)
+        self.assertIn("main multi-year cases use a known ephemeris", home)
+        self.assertIn("12-case blind subset", home)
+        self.assertIn("Binary diagnostics replay alternate odd/even and V-shape conditions", home)
         self.assertIn('href="/methods#limits"', home)
         self.assertIn("Limits at a glance", home)
 
