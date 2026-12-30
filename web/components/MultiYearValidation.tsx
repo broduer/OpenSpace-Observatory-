@@ -73,40 +73,41 @@ function RateRows({ rows, compact = false }: { rows: ValidationRateRow[]; compac
     );
   }
   return (
-    <div className="overflow-x-auto thin-scroll">
-      <table className="w-full min-w-[330px] border-collapse text-left text-xs">
-        <thead>
-          <tr className="text-[11px] text-mist-400">
-            <th scope="col" className="py-1.5 pr-2 font-semibold">Slice</th>
-            <th scope="col" className="px-2 py-1.5 text-right font-semibold">n</th>
-            <th scope="col" className="px-2 py-1.5 text-right font-semibold">Recovered</th>
-            <th scope="col" className="px-2 py-1.5 text-right font-semibold" title="Not labelled planet candidate">Not planet</th>
-            <th scope="col" className="py-1.5 pl-2 text-right font-semibold">Detected</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const notPlanet = row.not_planet_candidate ?? row.rejected;
-            const notPlanetRate = row.not_planet_candidate_rate ?? row.rejection_rate;
-            return (
-              <tr key={sliceLabel(row)} className="border-t hairline">
-                <td className="py-2 pr-2 text-mist-200">{sliceLabel(row)}</td>
-                <td className="tnum px-2 py-2 text-right text-mist-400">{row.n}</td>
-                <td className="tnum whitespace-nowrap px-2 py-2 text-right text-mist-100">
-                  {row.recovered}/{row.n} <span className="text-mist-500">({pct(row.rate)})</span>
-                </td>
-                <td className="tnum whitespace-nowrap px-2 py-2 text-right text-mist-200">
-                  {notPlanet ?? "—"}/{row.n} <span className="text-mist-500">({pct(notPlanetRate)})</span>
-                </td>
-                <td className="tnum whitespace-nowrap py-2 pl-2 text-right text-mist-200">
-                  {row.detected ?? "—"}/{row.n} <span className="text-mist-500">({pct(row.detection_rate)})</span>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <table className="w-full border-collapse text-left text-[10px] sm:text-xs">
+      <thead>
+        <tr className="text-[10px] text-mist-400 sm:text-[11px]">
+          <th scope="col" className="py-1.5 pr-1 font-semibold sm:pr-2">Slice</th>
+          <th scope="col" className="hidden px-1 py-1.5 text-right font-semibold sm:table-cell sm:px-2">n</th>
+          <th scope="col" className="px-1 py-1.5 text-right font-semibold sm:px-2">Recovered</th>
+          <th scope="col" className="px-1 py-1.5 text-right font-semibold sm:px-2" title="Not labelled planet candidate">Not planet</th>
+          <th scope="col" className="py-1.5 pl-1 text-right font-semibold sm:pl-2">Detected</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => {
+          const notPlanet = row.not_planet_candidate ?? row.rejected;
+          const notPlanetRate = row.not_planet_candidate_rate ?? row.rejection_rate;
+          return (
+            <tr key={sliceLabel(row)} className="border-t hairline">
+              <td className="break-words py-2 pr-1 text-mist-200 sm:pr-2">{sliceLabel(row)}</td>
+              <td className="tnum hidden px-1 py-2 text-right text-mist-400 sm:table-cell sm:px-2">{row.n}</td>
+              <td className="tnum px-1 py-2 text-right align-top text-mist-100 sm:px-2">
+                <span className="whitespace-nowrap">{row.recovered}/{row.n}</span>
+                <span className="block text-[10px] text-mist-500 sm:inline sm:pl-1">({pct(row.rate)})</span>
+              </td>
+              <td className="tnum px-1 py-2 text-right align-top text-mist-200 sm:px-2">
+                <span className="whitespace-nowrap">{notPlanet ?? "—"}/{row.n}</span>
+                <span className="block text-[10px] text-mist-500 sm:inline sm:pl-1">({pct(notPlanetRate)})</span>
+              </td>
+              <td className="tnum py-2 pl-1 text-right align-top text-mist-200 sm:pl-2">
+                <span className="whitespace-nowrap">{row.detected ?? "—"}/{row.n}</span>
+                <span className="block text-[10px] text-mist-500 sm:inline sm:pl-1">({pct(row.detection_rate)})</span>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -216,7 +217,7 @@ function DetailBlock({ block, kind }: { block: ValidationBlockSummary | null | u
   const overall = summary.overall;
   const labelEntries = Object.entries(overall.label_counts ?? {});
   return (
-    <section className="rounded-xl border hairline bg-night-950/30 p-4 sm:p-5" aria-label={kind.title}>
+    <section className="min-w-0 rounded-xl border hairline bg-night-950/30 p-4 sm:p-5" aria-label={kind.title}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="font-display text-xl text-mist-50">{kind.title}</h3>
         <p className="tnum text-xs text-mist-300">
@@ -225,15 +226,15 @@ function DetailBlock({ block, kind }: { block: ValidationBlockSummary | null | u
       </div>
       <p className="mt-1.5 text-xs leading-relaxed text-mist-400">{block?.method ?? kind.blurb}</p>
       <div className="mt-3 grid gap-4 lg:grid-cols-3">
-        <div>
+        <div className="min-w-0">
           <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">By depth</h4>
           <RateRows rows={summary.by_depth} />
         </div>
-        <div>
+        <div className="min-w-0">
           <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">By period</h4>
           <RateRows rows={summary.by_period} />
         </div>
-        <div>
+        <div className="min-w-0">
           <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">By transit count</h4>
           <RateRows rows={summary.by_transits} />
         </div>

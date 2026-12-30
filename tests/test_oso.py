@@ -3261,6 +3261,23 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("Math.floor(rate * 100)", comp)
         self.assertNotIn("Math.round(rate * 100)", comp)
 
+    def test_multi_year_tables_fit_phone_width(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        raw = (root / "web/components/MultiYearValidation.tsx").read_text()
+        comp = " ".join(raw.split())
+        self.assertNotIn("min-w-[330px]", raw)
+        self.assertNotIn("overflow-x-auto", raw)
+        self.assertIn("w-full border-collapse text-left text-[10px] sm:text-xs", comp)
+        self.assertIn("hidden px-1 py-1.5 text-right font-semibold sm:table-cell", comp)
+        self.assertIn("block text-[10px] text-mist-500 sm:inline", comp)
+        self.assertIn("min-w-0 rounded-xl border hairline", comp)
+        methods_raw = (root / "web/app/methods/page.tsx").read_text()
+        limits_start = methods_raw.index('id="limits"')
+        limits_end = methods_raw.index("Classification rules", limits_start)
+        limits = " ".join(methods_raw[limits_start:limits_end].split())
+        self.assertIn("grid gap-4 lg:grid-cols-3", limits)
+        self.assertIn("panel min-w-0 rounded-2xl p-5", limits)
+
     def test_methods_and_docs_state_limits_plainly(self):
         root = pathlib.Path(__file__).resolve().parents[1]
         docs = " ".join((root / "docs/METHODS.md").read_text().split())
