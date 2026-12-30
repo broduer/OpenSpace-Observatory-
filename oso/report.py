@@ -266,7 +266,7 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
     if noisy_overall.get("n"):
         noisy_text = (
             f" A noisy repeat adds independent Gaussian shot noise to the injected component on the same "
-            f"{noisy_overall.get('n')} blend cases (seed {noisy.get('seed')}): "
+            f"{noisy_overall.get('n')} blend cases (base seed {noisy.get('seed')} with per-case offsets): "
             f"{noisy_overall.get('pixel_recovered')}/{noisy_overall.get('n')} "
             f"({_floor_pct(noisy_overall.get('pixel_rate'))} truncated) off-target, with noisy on-target controls "
             f"flagged off-target {noisy_controls.get('off_target_flags')}/{noisy_controls.get('n')} and detected "
@@ -384,7 +384,7 @@ def _validation_caveat(validation: dict[str, Any] | None) -> str:
     if noisy_overall.get("n"):
         text += (
             f" A noisy repeat adds independent Gaussian shot noise to the injected component on the same cases "
-            f"(fixed seed {noisy.get('seed')}) and recovers {noisy_overall.get('pixel_recovered')}/"
+            f"(base seed {noisy.get('seed')} with per-case offsets) and recovers {noisy_overall.get('pixel_recovered')}/"
             f"{noisy_overall.get('n')} ({_floor_pct(noisy_overall.get('pixel_rate'))} truncated) off-target, with "
             f"noisy on-target controls {noisy_controls.get('off_target_flags')}/{noisy_controls.get('n')} flagged "
             f"off-target and {noisy_controls.get('detected')}/{noisy_controls.get('n')} detected."

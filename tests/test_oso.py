@@ -3172,8 +3172,20 @@ class TestValidationMultiYear(unittest.TestCase):
                 second = validate.run_validation(config.DEFAULT_CONFIG, force=False)
                 self.assertEqual(calls, {"pc": 1, "inj": 1, "my": 1})
                 self.assertEqual(second["multi_year_injection"], first["multi_year_injection"])
+                for missing in ("noisy_check", "calibration", "blind_discovery", "binary_diagnostics"):
+                    stale = json.loads(val_path.read_text())
+                    stale_my = stale["multi_year_injection"]
+                    if missing in ("noisy_check", "calibration"):
+                        del stale_my["blend"]["pixel_check"][missing]
+                    else:
+                        del stale_my[missing]
+                    val_path.write_text(json.dumps(stale))
+                    before = dict(calls)
+                    validate.run_validation(config.DEFAULT_CONFIG, force=False)
+                    self.assertEqual(calls, {k: v + 1 for k, v in before.items()}, missing)
+                before = dict(calls)
                 validate.run_validation(config.DEFAULT_CONFIG, force=True)
-                self.assertEqual(calls, {"pc": 2, "inj": 2, "my": 2})
+                self.assertEqual(calls, {k: v + 1 for k, v in before.items()})
 
 
 class TestValidationWebData(unittest.TestCase):
@@ -3616,6 +3628,7 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("12/12 (100.0% truncated) recover the injected period within 2%", methods)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6% truncated)", methods)
         self.assertIn("A noisy repeat adds independent Gaussian shot noise", methods)
+        self.assertIn("base seed 20261230 with per-case offsets", methods)
         self.assertIn("64/64 (100.0% truncated) off-target, with noisy on-target controls flagged off-target 0/48 and detected 48/48 (100.0% truncated)", methods)
         self.assertIn("Offset-SNR calibration against nominal 3 px", methods)
         self.assertIn("2.8565 px (bias -0.1435 px; formal offset error median 0.003 px)", methods)
@@ -3633,6 +3646,7 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("12/12 (100.0% truncated)", caveats)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6% truncated)", caveats)
         self.assertIn("A noisy repeat adds independent Gaussian shot noise", caveats)
+        self.assertIn("base seed 20261230 with per-case offsets", caveats)
         self.assertIn("64/64 (100.0% truncated) off-target", caveats)
         self.assertIn("bias -0.1435 px", caveats)
         self.assertIn("pull within 2 sigma 0/64 (0.0% truncated)", caveats)

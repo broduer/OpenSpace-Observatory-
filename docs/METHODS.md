@@ -823,7 +823,8 @@ up:
     cases and 48 on-target controls as the idealized channel, but each injection adds
     independent Gaussian shot noise to the injected PSF component with
     `sigma_rate = sqrt(|signal × F_target × PSF| / timedel_s)` per pixel and cadence
-    (timedel from the TPF header, 120 s; fixed seed 20261230); the base real TPF keeps its
+    (timedel from the TPF header, 120 s; base seed 20261230 with per-case offsets: blend cases
+    20261230 + index, controls 20261230 + 100000 + index); the base real TPF keeps its
     own target and background noise. The neighbour is still a shifted target PSF, not a
     real neighbour star, and formal errors still ignore pixel covariance. **Noisy repeat:
     64/64 (100.0%) recovered off-target** (16/16 at each depth), identical to the idealized
@@ -1020,7 +1021,8 @@ blind subset in 101.7 s and the binary diagnostic replay) and the full validate 
   classified as eclipsing binaries before the blend rule. The new pixel-level
   difference-image channel on the same 64 cases (Sector 108, one TPF per star) recovers
   64/64 off-target and flags 0/48 on-target planet controls, and the noisy repeat (shot
-  noise added only to the injected component, fixed seed) also gives 64/64 with 0/48
+  noise added only to the injected component, base seed 20261230 with per-case offsets) also
+  gives 64/64 with 0/48
   controls flagged off-target. That is still a single-sector synthetic-neighbour test
   (shifted target PSF, not a real neighbour star): real blends with a real neighbour
   PSF, at other separations or in other sectors are not measured. Offset-SNR calibration
