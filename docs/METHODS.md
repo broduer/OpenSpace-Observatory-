@@ -718,9 +718,9 @@ up:
   Synthetic signals are added to the uncorrected cached `flux`, re-flattened per sector
   with the survey 0.75-day filter, stitched, and vetted and classified with the
   extended-baseline code at the known injected ephemeris (`transit.vet_transit_signal`
-  and `classify.classify_candidate` with an empty known-object dict). This tests
-  multi-year vetting and classification, not period discovery; the single-sector BLS
-  injection test covers blind discovery. Each star has four fixed ephemerides, one per
+  and `classify.classify_candidate` with an empty known-object dict). The 256 main cases
+  test multi-year vetting and classification at the known ephemeris; a separate 12-case
+  blind subset tests period discovery for 3–20 d at 600 ppm (see below). Each star has four fixed ephemerides, one per
   period bin 3–5, 5–10, 10–20 and 20–40 days (centers 3.9, 7.1, 14.2 and 28.3 days with
   a deterministic ±5% offset; periods 3.70–29.72 d). Duration follows the survey law
   `clip(0.10 (P/3.7)^(1/3) R_*^(2/3), 0.05, 0.22)` d, and the epoch maximizes fully
@@ -804,14 +804,67 @@ up:
     PSF (no extra neighbour photon noise), separate from the candidate pixel screen
     (§4c); a 64/64 result here does not confirm any candidate or guarantee recovery on
     real blends.
-  * The multi-year stage runs 256 cases plus the 64-case pixel subset in
-    134 s in this environment (pixel channel 1.7 s); the full `oso validate --force` run took
-    about 4 minutes. Unit tests cover the injection profile and channels, duration law,
-    coverage scoring, star selection, slice summaries, cache gating, the pixel-level
-    difference-image helper, synthetic off-target/on-target controls, channel summaries,
-    an end-to-end synthetic multi-year run (including the pixel check), and repo-level
-    agreement between `results/validation.json`, `results/summary.json` and the web
-    copies.
+  * **Blind period-discovery subset (12 cases, 600 ppm):** 4 stars × period bins 3–5,
+    5–10 and 10–20 d at 600 ppm (12 cases). Each injected multi-year curve is searched
+    blindly with the survey follow-up BLS grid (0.5–20 d, 3 durations, frequency factor
+    2, oversampling 5) on the 54-day Sector 108/109 baseline; the top peak ranked by BLS
+    power is then refined with the extended-baseline local BLS on the full stitched
+    multi-year curve without using the injected period. Recovery means the selected
+    refined period is within 2% of the injected period at depth SNR ≥ 7.5.
+    **12/12 (100.0%) recovered within 2%** (4/4 in each period bin; maximum relative
+    period error 0.3612%), next to **known-ephemeris label recovery 11/12 (91.6%,
+    truncated)** on the same cases (3–5 d 4/4, 5–10 d 3/4, 10–20 d 4/4; the one label miss,
+    OSO-153 5–10 d, is still recovered in period, so 1 case is blind-only and 11 are both).
+    The 20–40 d bin is excluded because the 54-day baseline cannot cover two transits
+    above about 27 d and a full multi-year global BLS grid is not run. Labels are not
+    rerun in this subset; the known-ephemeris column is label recovery from the 256-case
+    block. Runtime 101.7 s.
+  * **Blend pixel noisy repeat, offset-SNR and null calibration:** the same 64 blend
+    cases and 48 on-target controls as the idealized channel, but each injection adds
+    independent Gaussian shot noise to the injected PSF component with
+    `sigma_rate = sqrt(|signal × F_target × PSF| / timedel_s)` per pixel and cadence
+    (timedel from the TPF header, 120 s; fixed seed 20261230); the base real TPF keeps its
+    own target and background noise. The neighbour is still a shifted target PSF, not a
+    real neighbour star, and formal errors still ignore pixel covariance. **Noisy repeat:
+    64/64 (100.0%) recovered off-target** (16/16 at each depth), identical to the idealized
+    rate; **0/48 on-target controls flagged off-target**, 48/48 detected at pixel level
+    (maximum offset 0.413 px; minimum depth SNR 5.3); runtime 2.2 s. Offset-SNR
+    calibration against nominal 3 px: off-target median offset 2.8565 px (bias −0.1435 px),
+    median formal offset error 0.003 px, offset SNR median 867.0 (min 109.5, max 3663.7),
+    pull median −44, and **pull within 2σ 0/64 (0.0%)** for both idealized and noisy cases;
+    on-target median offset 0.129/0.130 px (max 0.413), median formal error 0.0565 px,
+    offset SNR median 2.05/2.10 (max 5.2), pull within 2σ 23/48 (47.9%, truncated). Formal
+    per-pixel variance ignores pixel covariance, so offset SNR is a noise-scale
+    significance, not an absolute error calibration. Null calibration uses 16 unmodified
+    real TPF trials (4 stars × 4 ephemerides, no injection) with the same thresholds:
+    **0/16 flagged off-target**, 0/16 with |depth SNR| ≥ 3, depth SNR min/median/max
+    −2.5/−0.2/1.2, offset SNR median 1.2 and max 2.6, all 16 inconclusive. The null trials
+    cover only fixed ephemerides on quiet stars; they do not measure a full period-search
+    false-alarm rate and do not confirm any candidate.
+  * **Binary diagnostic replay (rules and labels unchanged):** the measured stored binary
+    and planet cases are replayed with alternate conditions; each drops one guard from an
+    existing rule. Odd/even condition `odd_even_sigma > 3.5 and odd_even_fraction > 0.15`
+    (drops the sector-coherence downgrade): **48/48 (100.0%) flagged vs 31/48 (64.5%,
+    truncated) current**, catching 17/17 current misses; by depth current → diagnostic:
+    3000 ppm 10/16 → 16/16, 6000 ppm 10/16 → 16/16, 12000 ppm 11/16 → 16/16; controls
+    0/144 (0/96 other binary subtypes, 0/48 planet injections). V-shape condition
+    `ingress_frac > 0.38` (drops the depth > 0.3% cut): **48/48 (100.0%) vs 22/48 (45.8%,
+    truncated) current**, catching 26/26 current misses; by depth 3000 ppm 0/16 → 16/16,
+    6000 ppm 6/16 → 16/16, 12000 ppm 16/16 → 16/16; controls 0/144 (0/96 other binary,
+    0/48 planet). These are post-hoc diagnostics on this injected set, not adopted
+    classifiers or confirmation rules, and they do not prove low false-flag rates on real
+    variable stars.
+  * The multi-year stage runs 256 main cases plus the 64-case pixel subset (idealized and
+    noisy), the 12-case blind subset and the binary diagnostic replay in 241 s in this
+    environment (pixel channel 3.7 s, blind subset 101.7 s); the full
+    `oso validate --force` run took about 6 minutes. Unit tests cover the injection profile
+    and channels, duration law, coverage scoring, star selection, slice summaries, cache
+    gating, the pixel-level difference-image helper, synthetic off-target/on-target
+    controls, channel summaries, the noisy injection/noise model, offset-SNR and null
+    calibration, blind period selection and summary, binary diagnostic replay rules and
+    controls, an end-to-end synthetic multi-year run (including the pixel check, noisy
+    repeat, calibration, blind subset and diagnostics), and repo-level agreement between
+    `results/validation.json`, `results/summary.json` and the web copies.
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
   2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three positions in
   each of 10 real cached sectors and recovered with the same single-event search. Rates
@@ -856,7 +909,7 @@ up:
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso prepare    # selection and catalogues (network)
 .venv/bin/python -m oso survey     # BLS + Lomb-Scargle over the sample (network, resumable)
-.venv/bin/python -m oso validate   # positive control + single-sector and multi-year injection-recovery (~4 min)
+.venv/bin/python -m oso validate   # positive control + single-sector and multi-year injection-recovery (~6 min)
 .venv/bin/python -m oso vet        # full follow-up of flagged stars (network, resumable)
 .venv/bin/python -m oso extend     # re-vet flagged stars on all other public TESS sectors
 .venv/bin/python -m oso report     # results/ and web/public/data/
@@ -896,8 +949,10 @@ check (no network), always recomputes, writes `results/dossiers.json` and copies
 The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`. `oso validate`
 writes `results/validation.json`; without `--force` a cached file is reused only when the
 positive-control, single-sector injection and all three multi-year injection blocks have
-cases, and `--force` recomputes. The multi-year stage took 134 s here (256 light-curve
-cases plus the 64-case pixel channel) and the full validate run about 4 minutes.
+cases, and `--force` recomputes. The multi-year stage took 241 s here (256 light-curve
+cases, the 64-case pixel channel with idealized and noisy passes in 3.7 s, the 12-case
+blind subset in 101.7 s and the binary diagnostic replay) and the full validate run about
+6 minutes; it reuses a cached file only when those blocks are present.
 
 ## 8. Known limitations
 
@@ -937,10 +992,15 @@ cases plus the 64-case pixel channel) and the full validate run about 4 minutes.
   phase 0.5; thresholds SNR ≥ 5 and depth ≥ 15% of the primary; durations ≥ 0.2 P fail as
   `off_phase_unverifiable` because no independent phase remains), and no injection-recovery
   test of aliases on real sectors — only the synthetic harmonic alias control in §6.
-* The multi-year injection stage injects known ephemerides into real four-sector light
-  curves and measures the extended-baseline vetting and classification path only; it
-  does not rerun period discovery (the single-sector blind BLS injection test covers
-  discovery). It uses four quiet stars with sparse sector coverage (101.7–105.1 d of data
+* The main 256-case multi-year injection stage injects known ephemerides into real
+  four-sector light curves and measures the extended-baseline vetting and classification
+  path; it does not rerun period discovery. A separate 12-case blind subset at 600 ppm in
+  the 3–5, 5–10 and 10–20 d bins does run blind discovery (54-day BLS then multi-year
+  local refinement): 12/12 periods recovered within 2% (maximum relative error 0.3612%),
+  next to 11/12 (91.6%, truncated) known-ephemeris label recovery on the same cases. That
+  subset checks period recovery only, does not rerun labels, excludes the 20–40 d bin
+  (the 54-day baseline cannot cover two transits above about 27 d) and does not run a
+  full multi-year global BLS search. It uses four quiet stars with sparse sector coverage (101.7–105.1 d of data
   in four sectors across 5.8–8.0 yr, with multi-year gaps) and periods 3.7–29.7 d; completeness at
   shorter or longer periods, other stars or denser cadences is not measured. Planet
   recovery is 43/48 and two misses are below threshold at 300 ppm with four transits
@@ -959,11 +1019,23 @@ cases plus the 64-case pixel channel) and the full validate run about 4 minutes.
   candidate checks (§4c, §4f) to catch such blends. At 24000 ppm two cases are
   classified as eclipsing binaries before the blend rule. The new pixel-level
   difference-image channel on the same 64 cases (Sector 108, one TPF per star) recovers
-  64/64 off-target and flags 0/48 on-target planet controls, but it is a single-sector
-  synthetic-neighbour test (shifted target PSF, no extra neighbour photon noise): real
-  blends with neighbour shot noise, at other separations or in other sectors are not
-  measured. The candidate pixel screen (§4c) covers only planet candidates and does not
-  change labels.
+  64/64 off-target and flags 0/48 on-target planet controls, and the noisy repeat (shot
+  noise added only to the injected component, fixed seed) also gives 64/64 with 0/48
+  controls flagged off-target. That is still a single-sector synthetic-neighbour test
+  (shifted target PSF, not a real neighbour star): real blends with a real neighbour
+  PSF, at other separations or in other sectors are not measured. Offset-SNR calibration
+  against nominal 3 px gives off-target median offset 2.8565 px (bias −0.1435 px) and
+  offset SNR median 867.0 but pull within 2σ 0/64 for idealized and noisy cases; formal
+  errors ignore pixel covariance, so offset SNR is not an absolute error calibration.
+  Null calibration (16 fixed ephemerides, no injection) flags 0/16 off-target and 0/16 at
+  |depth SNR| ≥ 3, but covers only quiet stars and fixed ephemerides and does not prove a
+  period-search false-alarm rate or confirm candidates. The candidate pixel screen (§4c)
+  covers only planet candidates and does not change labels.
+* Binary diagnostic replay is post-hoc on the injected set: odd/even flags 48/48 vs 31/48
+  current and V-shape flags 48/48 vs 22/48 current, with 0/144 injected controls flagged
+  by either. The alternate conditions are not adopted classifiers or confirmation rules,
+  labels are unchanged, and these controls do not prove low false-flag rates on real
+  variable stars.
 * Eclipsing-binary and planet labels on the extended baseline use the same thresholds as
   the 54-day survey; when depths change between epochs or sectors, the label is kept
   only at low confidence (binary) or downgraded to `inconsistent_signal`. The same
@@ -1021,13 +1093,26 @@ cases plus the 64-case pixel channel) and the full validate run about 4 minutes.
   injected centroid shift is 0.009-0.018 px, so the light-curve centroid channel
   recovers 0/32 of these cases (all 32 are labelled `planet_candidate`). The
   pixel-level difference-image channel recovers 64/64 injected blend cases off-target
-  on its 64-case single-sector subset, but that is a synthetic-neighbour test (a
-  shifted target PSF added to real TPF pixels, with no extra neighbour photon noise)
-  and does not confirm real candidates.
+  on its 64-case single-sector subset, and the noisy shot-noise repeat also gives 64/64
+  with 0/48 on-target controls flagged off-target (48/48 detected). Off-target offset is
+  median 2.86 px against nominal 3.0 px (bias −0.1435 px; median formal error 0.003 px):
+  offset SNR median 867 but pull within 2σ 0/64, so offset SNR is not an absolute error
+  calibration. The 16 fixed-ephemeris null trials flag 0/16 off-target (0/16 with
+  |depth SNR| ≥ 3) and do not measure a period-search false-alarm rate. Formal pixel
+  errors ignore covariance, the neighbour is still a synthetic shifted target PSF, shot
+  noise is added only to the injected component, and none of this confirms real candidates.
 * **Odd/even and V-shape recovery is low:** odd/even 31/48 (64.5%, truncated), V-shape
   22/48 (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary
-  eclipses recover 48/48.
-* **Known ephemeris, not period discovery:** the multi-year stage vets and classifies
-  signals at the known injected ephemeris. Blind period discovery is covered only by
-  the single-sector injection test, and extended-baseline period refinement is not
-  tested here.
+  eclipses recover 48/48. A post-hoc diagnostic replay (rules and labels unchanged) that
+  drops the sector-coherence downgrade flags odd/even 48/48 vs 31/48 current (17/17
+  misses caught), and dropping the depth > 0.3% cut flags V-shape 48/48 vs 22/48 current
+  (26/26 misses caught); both flag 0/144 injected controls. These alternates are not
+  adopted classifiers or confirmation rules and do not prove low false-flag rates on
+  real variable stars.
+* **Known ephemeris, not period discovery (limited blind subset):** the 256 main multi-year cases vet
+  and classify signals at the known injected ephemeris. A separate 12-case blind subset
+  at 600 ppm in the 3–5, 5–10 and 10–20 d bins runs 54-day BLS plus multi-year local
+  refinement and recovers the injected period within 2% for 12/12 (100.0%), next to
+  known-ephemeris label recovery 11/12 (91.6%, truncated) on the same cases. The 20–40 d
+  bin is excluded, a full multi-year global BLS search is not run, and labels are not
+  rerun in that subset.
