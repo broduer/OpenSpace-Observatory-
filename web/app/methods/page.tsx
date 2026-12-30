@@ -144,6 +144,7 @@ export default function MethodsPage() {
         <nav aria-label="On this page" className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-sm">
           <a href="#pipeline" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pipeline</a>
           <a href="#validation" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Validation</a>
+          <a href="#limits" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Limits</a>
           <a href="#classification" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Classification rules</a>
           <a href="#pixel" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pixel check</a>
           <a href="#longsearch" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Single transits</a>
@@ -881,7 +882,8 @@ export default function MethodsPage() {
             Positive-control and injection tests check that the search and vetting code recovers signals it
             should find and rejects false positives. The multi-year block injects known ephemerides into real
             multi-year light curves and reports rates by depth, period and transit count. These tests check the
-            pipeline, not the nature of any individual candidate.
+            pipeline, not the nature of any individual candidate. The main weak spots are summarised under
+            <a href="#limits" className="link-underline ml-1 text-mist-100">Limits at a glance</a> below.
           </p>
         </div>
 
@@ -1023,6 +1025,44 @@ export default function MethodsPage() {
             <MultiYearValidation data={multiYear ?? {}} />
           </div>
         </div>
+      </section>
+
+      {/* Limits */}
+      <section id="limits" className="mt-16 scroll-mt-24">
+        <div className="border-b rule-strong pb-4">
+          <h2 className="font-display text-4xl text-mist-50">Limits at a glance</h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+            Three weak spots to keep in mind when reading the validation numbers and the candidate list.
+          </p>
+        </div>
+        <ul className="mt-6 grid gap-4 lg:grid-cols-3">
+          <li className="panel min-w-0 rounded-2xl p-5">
+            <p className="font-display text-xl text-mist-50">Shallow blends</p>
+            <p className="mt-2 text-sm leading-relaxed text-mist-300">
+              Shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold: the injected shift
+              is 0.009-0.018 px, so the light-curve centroid channel recovers 0/32 of these cases (all 32
+              are labelled planet candidates). The pixel-level difference-image channel recovers 64/64 on
+              its 64-case single-sector subset, but that is a synthetic-neighbour test (shifted target PSF,
+              no extra neighbour photon noise) and does not confirm real candidates.
+            </p>
+          </li>
+          <li className="panel min-w-0 rounded-2xl p-5">
+            <p className="font-display text-xl text-mist-50">Odd/even and V-shape</p>
+            <p className="mt-2 text-sm leading-relaxed text-mist-300">
+              Odd/even and V-shape recovery is low: odd/even 31/48 (64.5%, truncated) and V-shape 22/48
+              (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm. Secondary eclipses
+              recover 48/48.
+            </p>
+          </li>
+          <li className="panel min-w-0 rounded-2xl p-5">
+            <p className="font-display text-xl text-mist-50">Known ephemeris</p>
+            <p className="mt-2 text-sm leading-relaxed text-mist-300">
+              The multi-year stage tests a known ephemeris, not period discovery: signals are vetted and
+              classified at the known injected ephemeris. Blind period discovery is covered only by the
+              single-sector injection test, and extended-baseline period refinement is not tested here.
+            </p>
+          </li>
+        </ul>
       </section>
 
       {/* Classification */}

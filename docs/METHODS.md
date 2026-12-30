@@ -976,3 +976,20 @@ full validate run about 4 minutes.
 * No candidate is a confirmed planet. Follow-up requires full pixel-level PRF/centroid
   analysis (the first-pass TPF screen here is not sufficient), spectroscopy and
   radial-velocity confirmation by professional astronomers.
+
+## 9. Limits at a glance
+
+* **Shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold:** the
+  injected centroid shift is 0.009-0.018 px, so the light-curve centroid channel
+  recovers 0/32 of these cases (all 32 are labelled `planet_candidate`). The
+  pixel-level difference-image channel recovers 64/64 injected blend cases off-target
+  on its 64-case single-sector subset, but that is a synthetic-neighbour test (a
+  shifted target PSF added to real TPF pixels, with no extra neighbour photon noise)
+  and does not confirm real candidates.
+* **Odd/even and V-shape recovery is low:** odd/even 31/48 (64.5%, truncated), V-shape
+  22/48 (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary
+  eclipses recover 48/48.
+* **Known ephemeris, not period discovery:** the multi-year stage vets and classifies
+  signals at the known injected ephemeris. Blind period discovery is covered only by
+  the single-sector injection test, and extended-baseline period refinement is not
+  tested here.

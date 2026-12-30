@@ -2950,6 +2950,33 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("extended-baseline period refinement is not tested here", methods_page)
         self.assertIn("final label counts", methods_page)
 
+    def test_methods_and_docs_state_limits_plainly(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        docs = " ".join((root / "docs/METHODS.md").read_text().split())
+        methods_page = " ".join((root / "web/app/methods/page.tsx").read_text().split())
+        home = " ".join((root / "web/app/page.tsx").read_text().split())
+        self.assertIn("## 9. Limits at a glance", (root / "docs/METHODS.md").read_text())
+        self.assertIn('id="limits"', methods_page)
+        self.assertIn('href="#limits"', methods_page)
+        for text, name in ((docs, "docs"), (methods_page, "methods page")):
+            self.assertIn("Limits at a glance", text, name)
+            self.assertIn("Shallow blends (3000-6000 ppm)", text, name)
+            self.assertIn("0.02 px centroid threshold", text, name)
+            self.assertIn("odd/even and v-shape recovery is low", text.lower(), name)
+            self.assertIn("known ephemeris, not period discovery", text.lower(), name)
+            self.assertIn("extended-baseline period refinement is not tested", text, name)
+            self.assertIn("synthetic-neighbour test", text, name)
+        self.assertIn("0/32", docs)
+        self.assertIn("64/64", docs)
+        self.assertIn("31/48 (64.5%, truncated)", docs)
+        self.assertIn("22/48 (45.8%)", docs)
+        self.assertIn("0/16 at 3000 ppm and 6/16 at 6000 ppm", docs)
+        self.assertIn("shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold", home)
+        self.assertIn("odd/even and V-shape recovery is low", home)
+        self.assertIn("known ephemeris, not period discovery", home)
+        self.assertIn('href="/methods#limits"', home)
+        self.assertIn("Limits at a glance", home)
+
 
 class TestDossiers(unittest.TestCase):
     """Unit tests for the planet-candidate follow-up dossiers."""

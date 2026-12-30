@@ -832,9 +832,19 @@ export default function HomePage() {
                 detection threshold. The multi-year test injects planets, binaries and blends into four real
                 multi-year light curves and publishes recovery rates by depth, period and transit count.
               </p>
-              <Link href="/methods#validation" className="link-underline mt-4 inline-block text-sm font-semibold text-mist-100">
-                See the validation detail
-              </Link>
+              <p className="mt-3 text-sm leading-relaxed text-mist-400">
+                Weak spots are stated plainly: shallow blends (3000-6000 ppm) fall below the 0.02 px
+                centroid threshold, odd/even and V-shape recovery is low, and the multi-year stage tests a
+                known ephemeris, not period discovery.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold">
+                <Link href="/methods#validation" className="link-underline inline-block text-mist-100">
+                  See the validation detail
+                </Link>
+                <Link href="/methods#limits" className="link-underline inline-block text-mist-100">
+                  Limits at a glance
+                </Link>
+              </div>
             </div>
 
             <div className="grid gap-5 sm:col-span-2 sm:grid-cols-2 lg:col-span-8">
