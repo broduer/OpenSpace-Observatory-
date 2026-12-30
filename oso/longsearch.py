@@ -502,6 +502,11 @@ def _star_sector_files(tic: int) -> list[tuple[int, Path]]:
     return sorted(out)
 
 
+# Public names used by other pipeline stages (e.g. oso.aliassearch).
+load_sector = _load_sector
+star_sector_files = _star_sector_files
+
+
 def _search_star(record: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int, int, int]:
     """Search every cached sector of one star.
 

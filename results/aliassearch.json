@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T23:41:27Z",
+ "generated_at": "2026-12-30T01:01:49Z",
  "survey_name": "OpenSpace Observatory TESS FGK survey",
  "method": "global period-alias and harmonic search over all cached SPOC sectors",
  "settings": {
@@ -44,7 +44,6 @@
   "max_duration_period_fraction": 0.45,
   "min_covered_epochs": 3,
   "min_detected_epochs": 3,
-  "detection_snr": 2.5,
   "min_detected_fraction": 0.25,
   "min_depth_snr": 7.0,
   "max_depth_chi2_red": 5.0,
@@ -88,7 +87,7 @@
   "baseline_min_days": 51.864766305957346,
   "baseline_max_days": 2934.3760750800357,
   "baseline_max_years": 8.033883846899482,
-  "search_runtime_s": 202.1820948123932,
+  "search_runtime_s": 183.23374199867249,
   "workers": 4
  },
  "counts": {
@@ -629,9 +628,9 @@
      "depth_snr_low": 19,
      "fewer_than_3_detected_epochs": 8,
      "matches_original_ephemeris": 3,
-     "off_phase_dips": 2,
      "original_dips_unexplained": 2,
-     "fewer_than_3_covered_epochs": 1
+     "fewer_than_3_covered_epochs": 1,
+     "off_phase_dips": 1
     },
     "resolved_ephemerides": [],
     "best_failed": {
@@ -3354,8 +3353,8 @@
      "odd_even_mismatch": 8,
      "matches_original_ephemeris": 6,
      "depth_scatter": 2,
-     "original_dips_unexplained": 2,
-     "off_phase_dips": 1
+     "off_phase_dips": 2,
+     "original_dips_unexplained": 2
     },
     "resolved_ephemerides": [],
     "best_failed": {

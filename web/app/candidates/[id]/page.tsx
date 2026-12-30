@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getCandidate, getCandidateIds, getCandidatePayload, getPixelCandidate } from "@/lib/data";
+import { getAliasSearch, getCandidate, getCandidateIds, getCandidatePayload, getPixelCandidate } from "@/lib/data";
 import { LightCurveChart } from "@/components/LightCurveChart";
 import { PixelCheckDetail } from "@/components/PixelCheck";
 import {
+  aliasRelationLabel,
   cx,
   confidenceMeta,
   flagTitle,
@@ -431,6 +432,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
 
   const payload = getCandidatePayload();
   const pixel = getPixelCandidate(c.id);
+  const alias = getAliasSearch()?.stars.find((s) => s.id === c.id) ?? null;
   const all = payload?.candidates ?? [];
   const idx = all.findIndex((x) => x.id === c.id);
   const prev = idx > 0 ? all[idx - 1] : null;
@@ -620,6 +622,54 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
               </ul>
             )}
           </section>
+
+          {/* Global period-alias and harmonic search */}
+          {alias && (
+            <section className="panel rounded-2xl p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-2xl text-mist-50">Global period-alias and harmonic search</h2>
+                <span className="rounded-full border border-signal-400/35 bg-signal-400/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-signal-300">
+                  Diagnostic · not a planet
+                </span>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-mist-400">
+                {alias.outcome === "resolved_variability"
+                  ? `Coherent periodic stellar variability at ${fmtNum(alias.variability.period_days, 4)} d explains the light curve. None of the ${alias.period_search.n_candidates} alias or harmonic periods tested gave consistent dips that capture the original dips. The stored transit-like ephemeris is not supported, the label stays ${alias.label_unchanged}, and this is not a planet.`
+                  : alias.outcome === "resolved_period"
+                    ? `One alias or harmonic period has consistent dips and captures the original dips (${fmtPeriod(alias.period_search.resolved_ephemerides[0]?.period_days)}). This is a diagnostic ephemeris, not a confirmed planet; the label stays ${alias.label_unchanged}.`
+                    : `No alias or harmonic period passed the strict checks and the variability cuts were not met. The signal stays unresolved; the label stays ${alias.label_unchanged} and this is not a planet.`}
+              </p>
+              {alias.outcome === "resolved_variability" && (
+                <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border hairline bg-mist-200/10 sm:grid-cols-3 xl:grid-cols-6">
+                  {[
+                    { label: "Variability period", value: `${fmtNum(alias.variability.period_days, 4)} d` },
+                    { label: "LS power", value: fmtNum(alias.variability.power_at_period, 3) },
+                    { label: "Amplitude", value: fmtPpm(alias.variability.amplitude_ppm) },
+                    { label: "Variation explained", value: `${fmtNum(alias.variability.variation_explained * 100, 1)}%` },
+                    { label: "Phase scatter", value: alias.variability.phase_scatter_deg != null ? `${fmtNum(alias.variability.phase_scatter_deg, 1)}°` : "—" },
+                    { label: "Sectors with signal", value: `${alias.variability.n_sectors_with_amplitude}/${alias.variability.n_sectors}` },
+                  ].map((h) => (
+                    <div key={h.label} className="bg-night-900/80 px-3.5 py-3">
+                      <dt className="text-[11px] text-mist-400">{h.label}</dt>
+                      <dd className="tnum mt-1 font-display text-[1.25rem] leading-none text-mist-50">{h.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {alias.outcome === "unresolved" && alias.unresolved_reasons.length > 0 && (
+                <p className="mt-3 text-xs text-mist-400">
+                  Unresolved reasons: {alias.unresolved_reasons.map((r) => r.replaceAll("_", " ")).join(", ")}.
+                </p>
+              )}
+              <p className="mt-3 text-xs text-mist-400">
+                Relation to stored period: {aliasRelationLabel(alias.variability.relation_to_signal)}
+                {alias.variability.p0_ratio != null ? ` (P₀ / P_var = ${fmtNum(alias.variability.p0_ratio, 3)})` : ""}.{" "}
+                {alias.period_search.n_passed} of {alias.period_search.n_candidates} period candidates passed;{" "}
+                {alias.period_search.n_original_ephemeris} matched the stored ephemeris.{" "}
+                <Link href="/methods#aliassearch" className="link-underline">Method and limits</Link>
+              </p>
+            </section>
+          )}
 
           {/* Pixel-level check */}
           {pixel && (

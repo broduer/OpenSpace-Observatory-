@@ -587,7 +587,7 @@ export default function HomePage() {
                   at <strong className="text-mist-100">{fmtNum(oso045.variability.period_days, 4)} d</strong> explains{" "}
                   {fmtNum(oso045.variability.variation_explained * 100, 1)}% of the raw scatter. None of the{" "}
                   {oso045.period_search.n_candidates} alias or harmonic periods tested passed. The 12.99-day dips are
-                  not supported: this is stellar variability, not a transit.
+                  not supported: the smooth signal is consistent with stellar variability, and this is not a planet.
                 </p>
                 <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t hairline pt-4 sm:grid-cols-3">
                   <div>

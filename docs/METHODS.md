@@ -409,10 +409,10 @@ sampling-window alias remains out of reach. `python -m oso aliassearch` re-searc
 diagnostic stage: `oso all` runs it after `oso longsearch`; it needs no network, writes
 `results/aliassearch.json` (copied to `web/public/data/aliassearch.json`), does not
 change any star label, and no candidate is a confirmed planet. Without `--force` an
-existing file is reused only when the stored method string and star count match;
-`--limit N` analyses the first N inconsistent signals and writes only
-`results/aliassearch.limitN.json`; `--force` recomputes. This run took 202 s with 4
-workers and tested 3,458 candidate periods.
+existing file is reused only when the stored method string, settings and ordered star
+IDs match (and the web copy is restored from it if missing or stale); `--limit N`
+analyses the first N inconsistent signals and writes only `results/aliassearch.limitN.json`;
+`--force` recomputes. This run took 183 s with 4 workers and tested 3,458 candidate periods.
 
 **Coherent variability.** Every cached sector is stitched from
 `data/cache/proc/tic_{tic}_s{sector}.npz` (raw normalised flux and the standard
@@ -464,12 +464,17 @@ tested further on the same binned residual:
 
 * *Original ephemeris.* A refined period within 0.5% of the stored signal period is
   marked as the original ephemeris and never counts as a resolution (103 candidates).
-* *Off-phase dip scan.* Phases 0.10–0.90 are scanned with boxes and local baselines kept at
-  least 2.5 durations from the primary; phases within 1.5 durations of 0.5 are excluded
-  from the non-half grid, and phase 0.5 is measured separately as a possible secondary.
-  The phase step is max(0.5 × duration/P, 0.004), capped at 241 phases. A non-half-phase
+* *Off-phase dip scan.* Phases from 2.5 durations after the primary to 2.5 durations before
+  it are scanned with boxes and local baselines; phases within 1.5 durations of 0.5 are
+  excluded from the non-half grid (the secondary's wings would bias a box there), and
+  phase 0.5 is measured separately as a possible secondary. The phase step is
+  max(0.5 × duration/P, 0.004), capped at 241 phases spanning the full grid. A non-primary
   dip with SNR ≥ 5 and depth ≥ 15% of the primary rejects the candidate; a phase-0.5
-  secondary with SNR ≥ 5 and depth ≥ 5% of the primary is allowed and recorded.
+  secondary with SNR ≥ 5 and depth ≥ 5% of the primary is allowed and recorded. The
+  secondary baseline reaches 2 durations from phase 0.5, so it is measured only when
+  duration/P < 0.2. A candidate too wide for both tests (no non-primary phase left and
+  no measurable secondary, i.e. duration/P ≥ 0.2) fails as `off_phase_unverifiable`
+  instead of passing without the strict checks.
 * *Original-dip capture.* Dips detected at the stored ephemeris on the binned residual
   (depth SNR ≥ 3) are collected. At least 80% of them must fall within
   max(0.75 × candidate duration, 0.5 × original duration, 0.02 days) of the candidate's
@@ -485,13 +490,14 @@ several reasons): `sector_inconsistent` 2,329; `depth_scatter` 2,304; `depth_snr
 1,683; `detection_fraction_low` 1,383; `fewer_than_3_detected_epochs` 1,121;
 `odd_even_mismatch` 1,017; `fewer_than_3_covered_epochs` 522;
 `matches_original_ephemeris` 103; `original_dips_unexplained` 20; `off_phase_dips` 16.
+No candidate needed the `off_phase_unverifiable` cut in this run.
 
 **Result: 0 consistent periods, 12 resolved as coherent variability, 17 unresolved.**
 No alias or harmonic period produced consistent dips that also capture the original
-dips. The locally consistent harmonic subsets failed the off-phase scan and/or original-dip
-capture: OSO-041 (2 candidates rejected by both checks, including 30.83 d = 6 × P₀ and
-46.24 d = 9 × P₀), OSO-048 (5 by both), OSO-051 (4 by the off-phase scan, 5 by capture),
-OSO-054 (1 by both), OSO-057 (1 by the off-phase scan, 2 by capture) and OSO-062 (3 by
+dips. The locally consistent harmonic subsets failed the off-phase scan and original-dip
+capture: OSO-041 (2 candidates failed original-dip capture, 1 also had an off-phase dip;
+includes 30.83 d = 6 × P₀ and 46.24 d = 9 × P₀), OSO-048 (5 by both), OSO-051 (4 by the
+off-phase scan, 5 by capture), OSO-054 (1 by both), OSO-057 (2 by both) and OSO-062 (3 by
 the off-phase scan, 5 by capture). Every other candidate failed depth scatter, sector consistency,
 detection fraction, epoch coverage or depth SNR (or was the stored ephemeris itself).
 
@@ -620,10 +626,13 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
 * **Alias and harmonic search checks (`oso aliassearch`):** unit tests verify the family
   construction (ratios, window aliases, bounds, de-duplication), phase-coherent variability
   on a synthetic 2.5-day sinusoid (recovered with power > 0.5, explained > 0.9 and phase
-  scatter < 12°) and its rejection of white noise, the two-sector harmonic phase metrics,
-  every consistency cut, the off-phase scan (a 30% secondary at phase 0.5 is allowed and
-  recorded; a 40% dip at phase 0.3 rejects; a significant dip below 15% of the primary is
-  ignored), the capture fraction at primary/secondary phase, and an end-to-end synthetic
+  scatter < 12°), its rejection of white noise and of a signal whose phase flips between
+  sectors, the two-sector harmonic phase metrics, every consistency cut, the off-phase
+  scan (a 30% secondary at phase 0.5 is allowed and recorded; a 40% dip at phase 0.3
+  rejects; phases 0.08 and 0.92 are scanned and reject; a significant dip below 15% of
+  the primary is ignored; a 0.25 P duration is flagged unverifiable; at 0.19 P the
+  secondary alone is still checked), the capture fraction at primary/secondary phase, and
+  an end-to-end synthetic
   light curve whose true 10-day transits were stored at half the period: the search
   resolves the 2× harmonic alias (9/9 detections, depth SNR 116, 100% original-dip
   capture). On the real data the 54-day survey period of OSO-045 (4.0136 d) is recovered
@@ -666,8 +675,9 @@ takes about 2.5 minutes on one CPU core
 `results/aliassearch.json` and copies it to `web/public/data/`; `--force` recomputes,
 `--limit N` restricts the run to the first N inconsistent signals and writes only
 `results/aliassearch.limitN.json`, and a cached file is reused without `--force` only
-when its method string and star count match. The full alias search took 202 s with 4
-workers (3,458 candidate periods).
+when its method string, settings and ordered star IDs match (the web copy is restored
+from the cache if missing or stale). The full alias search took 183 s with 4 workers
+(3,458 candidate periods).
 
 ## 8. Known limitations
 
@@ -700,10 +710,13 @@ workers (3,458 candidate periods).
   passes every cut nor a consistent alias/harmonic dip period). No consistent new period
   was found. The outcome is diagnostic: labels stay `inconsistent_signal`, the physical
   cause of the variability is not identified (spots, pulsation or a close binary can all
-  produce smooth variability), and the search relies on 10-minute binned residuals, a
-  finite phase scan (at most 241 phases at SNR ≥ 5 and depth ≥ 15% of the primary) and
-  no injection-recovery test of aliases on real sectors — only the synthetic harmonic
-  alias control in §6.
+  produce smooth variability). The variability cuts were tested on synthetic sinusoids
+  and white noise, not on injected signals in real sectors. The search relies on
+  10-minute binned residuals, a finite phase scan of at most 241 phases (from 2.5
+  durations after the primary to 2.5 durations before it, skipping 1.5 durations around
+  phase 0.5; thresholds SNR ≥ 5 and depth ≥ 15% of the primary; durations ≥ 0.2 P fail as
+  `off_phase_unverifiable` because no independent phase remains), and no injection-recovery
+  test of aliases on real sectors — only the synthetic harmonic alias control in §6.
 * Eclipsing-binary and planet labels on the extended baseline use the same thresholds as
   the 54-day survey; when depths change between epochs or sectors, the label is kept
   only at low confidence (binary) or downgraded to `inconsistent_signal`. The same

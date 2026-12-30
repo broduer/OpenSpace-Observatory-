@@ -31,13 +31,18 @@ tested. This module searches those stars again without that local restriction:
    fraction >= 0.25), depth SNR >= 7, no depth scatter (reduced chi2 > 5 with
    RMS fraction > 25%), no odd/even mismatch (> 3.5 sigma and > 15%), no
    sector inconsistency (> 3 sigma and > 30%) and a duration <= 0.45 P.
-4. Passing candidates are tested further: the folded binned residuals are
-   scanned for a significant dip at non-half orbital phases (SNR >= 5 and depth
-   >= 15% of the primary), a secondary eclipse at phase 0.5 is recorded but
-   allowed, and at least 80% of the original signal's detected dips (depth
-   SNR >= 3 at the stored ephemeris) must line up with the candidate's primary
-   or secondary phase. Candidates within 0.5% of the stored period are marked
-   as the original ephemeris and never count as a resolution.
+4. Candidates that pass the base checks are tested further: the folded binned
+   residuals are scanned for a significant dip at non-primary phases from 2.5
+   durations after the primary to 2.5 durations before it (excluding 1.5
+   durations around phase 0.5, where a secondary's wings would bias a box; SNR
+   >= 5 and depth >= 15% of the primary rejects), a secondary eclipse at phase
+   0.5 is recorded but allowed (measured when duration/P < 0.2), and at least
+   80% of the original signal's detected dips (depth SNR >= 3 at the stored
+   ephemeris) must line up with the candidate's primary or secondary phase.
+   Candidates too wide for an off-phase box and a secondary baseline
+   (duration/P >= 0.2) fail as ``off_phase_unverifiable``. Candidates within
+   0.5% of the stored period are marked as the original ephemeris and never
+   count as a resolution.
 
 Outcomes are ``resolved_period`` (a consistent new ephemeris), 
 ``resolved_variability`` (coherent periodic variability at ``P_var`` explains
@@ -113,7 +118,6 @@ REFINE_DURATION_PERIOD_FRACTION = 0.30
 BLS_PEAKS_MAX = 5
 
 # Per-epoch dip consistency thresholds (same cuts as oso.classify).
-DETECTION_SNR = 2.5
 MIN_COVERED_EPOCHS = 3
 MIN_DETECTED_EPOCHS = 3
 MIN_DETECTED_FRACTION = 0.25
@@ -126,9 +130,7 @@ MAX_SECTOR_DIFF_SIGMA = 3.0
 MAX_SECTOR_DIFF_FRACTION = 0.30
 
 # Off-phase dip scan and secondary eclipse.
-OFF_PHASE_MIN = 0.10
-OFF_PHASE_MAX = 0.90
-OFF_PHASE_PRIMARY_SEP = 2.5       # durations from phase 0
+OFF_PHASE_PRIMARY_SEP = 2.5       # durations from phase 0 on both sides
 OFF_PHASE_HALF_EXCLUSION = 1.5    # durations around phase 0.5
 OFF_PHASE_MIN_SNR = 5.0
 OFF_PHASE_MIN_DEPTH_RATIO = 0.15
@@ -191,8 +193,8 @@ def _load_star(tic: int) -> dict[str, Any] | None:
     parts_flux: list[np.ndarray] = []
     parts_resid: list[np.ndarray] = []
     parts_sector: list[np.ndarray] = []
-    for sector, path in longsearch._star_sector_files(int(tic)):
-        data = longsearch._load_sector(path)
+    for sector, path in longsearch.star_sector_files(int(tic)):
+        data = longsearch.load_sector(path)
         if data is None:
             continue
         n = len(data["t"])
@@ -522,22 +524,16 @@ def _consistency(sm: dict[str, Any], duration_days: float, period_days: float) -
         # NaN is not valid JSON in the strict sense, so map it to None here.
         return value if (value is not None and math.isfinite(value)) else None
 
-    reasons: list[str] = []
     detection_fraction = (n_detections / n_transits) if n_transits > 0 else 0.0
-    if n_transits < MIN_COVERED_EPOCHS:
-        reasons.append("fewer_than_3_covered_epochs")
-    if n_detections < MIN_DETECTED_EPOCHS:
-        reasons.append("fewer_than_3_detected_epochs")
-    if n_transits > 0 and detection_fraction < MIN_DETECTED_FRACTION:
-        reasons.append("detection_fraction_low")
-    if depth_snr is None or mean_depth is None or depth_snr < MIN_DEPTH_SNR or mean_depth <= 0:
-        reasons.append("depth_snr_low")
-    if (n_transits >= 3 and chi2 is not None and chi2 > MAX_DEPTH_CHI2_RED
-            and (rms_frac is None or rms_frac > MAX_DEPTH_RMS_FRACTION)):
-        reasons.append("depth_scatter")
-    if (odd_even_sigma is not None and odd_even_fraction is not None
-            and odd_even_sigma > MAX_ODD_EVEN_SIGMA and odd_even_fraction > MAX_ODD_EVEN_FRACTION):
-        reasons.append("odd_even_mismatch")
+    covered_ok = n_transits >= MIN_COVERED_EPOCHS
+    detected_ok = n_detections >= MIN_DETECTED_EPOCHS
+    fraction_ok = detection_fraction >= MIN_DETECTED_FRACTION
+    snr_ok = (depth_snr is not None and mean_depth is not None
+              and depth_snr >= MIN_DEPTH_SNR and mean_depth > 0)
+    scatter_ok = not (n_transits >= 3 and chi2 is not None and chi2 > MAX_DEPTH_CHI2_RED
+                      and (rms_frac is None or rms_frac > MAX_DEPTH_RMS_FRACTION))
+    odd_even_ok = not (odd_even_sigma is not None and odd_even_fraction is not None
+                       and odd_even_sigma > MAX_ODD_EVEN_SIGMA and odd_even_fraction > MAX_ODD_EVEN_FRACTION)
 
     per_sector = sm.get("per_sector") or {}
     vals: list[tuple[float, float, str]] = []
@@ -556,25 +552,33 @@ def _consistency(sm: dict[str, Any], duration_days: float, period_days: float) -
         sigma = diff / err if err > 0 else float("inf")
         fraction = diff / denominator
         sector_diff = {"sigma": float(sigma), "fraction": float(fraction)}
-        if sigma > MAX_SECTOR_DIFF_SIGMA and fraction > MAX_SECTOR_DIFF_FRACTION:
-            reasons.append("sector_inconsistent")
-    if period_days > 0 and duration_days > MAX_DURATION_PERIOD_FRACTION * period_days:
-        reasons.append("duration_too_wide")
+    sector_ok = not (sector_diff is not None and sector_diff["sigma"] > MAX_SECTOR_DIFF_SIGMA
+                     and sector_diff["fraction"] > MAX_SECTOR_DIFF_FRACTION)
+    duration_ok = not (period_days > 0 and duration_days > MAX_DURATION_PERIOD_FRACTION * period_days)
 
     checks = {
-        "covered_epochs": n_transits >= MIN_COVERED_EPOCHS,
-        "detected_epochs": n_detections >= MIN_DETECTED_EPOCHS,
-        "detection_fraction": n_transits > 0 and detection_fraction >= MIN_DETECTED_FRACTION,
-        "depth_snr": (depth_snr is not None and mean_depth is not None
-                      and depth_snr >= MIN_DEPTH_SNR and mean_depth > 0),
-        "depth_scatter": not (n_transits >= 3 and chi2 is not None and chi2 > MAX_DEPTH_CHI2_RED
-                              and (rms_frac is None or rms_frac > MAX_DEPTH_RMS_FRACTION)),
-        "odd_even": not (odd_even_sigma is not None and odd_even_fraction is not None
-                         and odd_even_sigma > MAX_ODD_EVEN_SIGMA and odd_even_fraction > MAX_ODD_EVEN_FRACTION),
-        "sector_consistency": not (sector_diff is not None and sector_diff["sigma"] > MAX_SECTOR_DIFF_SIGMA
-                                   and sector_diff["fraction"] > MAX_SECTOR_DIFF_FRACTION),
-        "duration": not (period_days > 0 and duration_days > MAX_DURATION_PERIOD_FRACTION * period_days),
+        "covered_epochs": covered_ok,
+        "detected_epochs": detected_ok,
+        "detection_fraction": n_transits > 0 and fraction_ok,
+        "depth_snr": snr_ok,
+        "depth_scatter": scatter_ok,
+        "odd_even": odd_even_ok,
+        "sector_consistency": sector_ok,
+        "duration": duration_ok,
     }
+    reasons: list[str] = []
+    for ok, reason in (
+        (covered_ok, "fewer_than_3_covered_epochs"),
+        (detected_ok, "fewer_than_3_detected_epochs"),
+        (n_transits == 0 or fraction_ok, "detection_fraction_low"),
+        (snr_ok, "depth_snr_low"),
+        (scatter_ok, "depth_scatter"),
+        (odd_even_ok, "odd_even_mismatch"),
+        (sector_ok, "sector_inconsistent"),
+        (duration_ok, "duration_too_wide"),
+    ):
+        if not ok:
+            reasons.append(reason)
     return {
         "consistent": len(reasons) == 0,
         "reasons": reasons,
@@ -618,25 +622,41 @@ def _off_phase_checks(
     tb: np.ndarray, rb: np.ndarray, sb: np.ndarray,
     period: float, t0: float, duration: float, primary_depth: float,
 ) -> dict[str, Any]:
-    """Scan non-half orbital phases for dips and measure a phase-0.5 secondary."""
+    """Scan non-primary phases for dips and measure a phase-0.5 secondary.
+
+    The grid spans from 2.5 durations after the primary to 2.5 durations before
+    it, skipping the 1.5-duration window around phase 0.5 where a secondary's
+    wings would bias a box. A phase-0.5 secondary is measured when the duty
+    cycle (duration/P) is below 0.25, so its baseline stays clear of the primary.
+    Candidates with no non-primary phase and no measurable secondary are marked
+    ``unverifiable``; the caller rejects them.
+    """
     w = duration / period
     sep = OFF_PHASE_PRIMARY_SEP * w
-    lo = max(OFF_PHASE_MIN, sep)
-    hi = min(OFF_PHASE_MAX, 1.0 - sep)
+    lo = sep
+    hi = 1.0 - sep
     phases: list[float] = []
     if lo < hi:
+        span = hi - lo
         step = max(0.5 * w, 0.004)
-        n_phases = int(math.ceil((hi - lo) / step)) + 1
-        n_phases = max(2, min(n_phases, OFF_PHASE_MAX_PHASES))
+        n_phases = int(math.ceil(span / step)) + 1
+        if n_phases > OFF_PHASE_MAX_PHASES:
+            n_phases = OFF_PHASE_MAX_PHASES
+        n_phases = max(2, n_phases)
         exclusion = OFF_PHASE_HALF_EXCLUSION * w
         for phase in np.linspace(lo, hi, n_phases):
             phase = float(phase)
+            if min(phase, 1.0 - phase) <= 0.0:
+                continue
             if abs(phase - SECONDARY_PHASE) < exclusion:
                 continue
             phases.append(phase)
 
     secondary = None
-    if sep < SECONDARY_PHASE:
+    # The secondary baseline reaches 2 durations from phase 0.5, so it stays
+    # clear of the primary's box for duration/P <= 0.2 (sep <= 0.5).
+    secondary_checked = bool(sep < SECONDARY_PHASE)
+    if secondary_checked:
         half = _measure_phase(tb, rb, sb, period, t0, duration, SECONDARY_PHASE)
         if (half is not None and primary_depth > 0 and half["depth_ppm"] > 0
                 and half["depth_snr"] >= SECONDARY_MIN_SNR
@@ -662,6 +682,8 @@ def _off_phase_checks(
         "off_phase_dip": off_phase,
         "best_non_half_phase": best,
         "n_phases_scanned": len(phases),
+        "secondary_checked": secondary_checked,
+        "unverifiable": len(phases) == 0 and not secondary_checked,
     }
 
 
@@ -846,6 +868,8 @@ def _analyze_target(rec: dict[str, Any]) -> dict[str, Any]:
             item["off_phase_dip"] = off["off_phase_dip"]
             if off["off_phase_dip"] is not None:
                 reasons.append("off_phase_dips")
+            if off["unverifiable"]:
+                reasons.append("off_phase_unverifiable")
             capture = _capture_fraction(original_detections, p_ref, t0_ref, dur_ref, dur0)
             item["original_capture"] = capture
             if capture is not None and capture["fraction"] < ORIGINAL_CAPTURE_MIN_FRACTION:
@@ -957,7 +981,7 @@ def _analyze_target(rec: dict[str, Any]) -> dict[str, Any]:
         "n_original_ephemeris": int(sum(1 for item in results if item["original_ephemeris"])),
         "n_passed": len(passed),
         "rejection_counts": dict(sorted(rejection_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
-        "resolved_ephemerides": [_compact_candidate(item) for item in passed[:3]],
+        "resolved_ephemerides": [_compact_candidate(item) for item in passed],
         "best_failed": best_failed,
     }
     return {
@@ -1007,7 +1031,6 @@ def _settings() -> dict[str, Any]:
         "max_duration_period_fraction": MAX_DURATION_PERIOD_FRACTION,
         "min_covered_epochs": MIN_COVERED_EPOCHS,
         "min_detected_epochs": MIN_DETECTED_EPOCHS,
-        "detection_snr": DETECTION_SNR,
         "min_detected_fraction": MIN_DETECTED_FRACTION,
         "min_depth_snr": MIN_DEPTH_SNR,
         "max_depth_chi2_red": MAX_DEPTH_CHI2_RED,
@@ -1058,8 +1081,20 @@ def run_aliassearch(limit: int | None = None, force: bool = False) -> dict[str, 
     if out_path.exists() and not force and limit is None:
         try:
             cached = json.loads(out_path.read_text())
-            if (cached.get("method") == METHOD and isinstance(cached.get("stars"), list)
-                    and (cached.get("counts") or {}).get("n_stars") == len(records_all)):
+            cached_stars = cached.get("stars")
+            cached_ids = ([str(s.get("id")) for s in cached_stars]
+                          if isinstance(cached_stars, list) else [])
+            expected_ids = [str(r.get("id")) for r in records_all]
+            if (cached.get("method") == METHOD and isinstance(cached_stars, list)
+                    and (cached.get("counts") or {}).get("n_stars") == len(records_all)
+                    and cached_ids == expected_ids and cached.get("settings") == _settings()):
+                web = _web_path()
+                try:
+                    if not web.exists() or web.read_bytes() != out_path.read_bytes():
+                        web.parent.mkdir(parents=True, exist_ok=True)
+                        web.write_bytes(out_path.read_bytes())
+                except OSError:
+                    pass
                 log.info("Using existing %s; pass --force to rerun", out_path)
                 return cached
         except Exception:

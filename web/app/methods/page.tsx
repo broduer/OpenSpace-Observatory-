@@ -561,12 +561,14 @@ export default function MethodsPage() {
                   </li>
                   <li>
                     <strong className="text-mist-100">Reject harmonic subsets.</strong> The folded residuals are scanned
-                    at phases 0.10–0.90 with boxes and baselines kept 2.5 durations from the primary; any dip at SNR ≥{" "}
+                    from 2.5 durations after the primary to 2.5 durations before it, skipping 1.5 durations around phase
+                    0.5, where the wings of a secondary would bias a box; any dip at SNR ≥{" "}
                     {fmtNum(Number(aliasSearch.settings.off_phase_min_snr), 1)} and depth ≥ 15% of the primary rejects the
-                    period. A dip at phase 0.5 is allowed as a secondary eclipse and recorded. At least 80% of the
-                    original detected dips (depth SNR ≥ 3 at the stored ephemeris) must line up with the candidate's
-                    primary or secondary phase. Candidates within 0.5% of the stored period are marked as the original
-                    ephemeris and never count as a resolution.
+                    period. A dip at phase 0.5 is allowed as a secondary eclipse and recorded; it is measured when
+                    duration/P &lt; 0.2. A candidate too wide for both tests (duration/P ≥ 0.2) fails as unverifiable.
+                    At least 80% of the original detected dips (depth SNR ≥ 3 at the stored ephemeris) must line up with
+                    the candidate's primary or secondary phase. Candidates within 0.5% of the stored period are marked as
+                    the original ephemeris and never count as a resolution.
                   </li>
                 </ol>
               </div>
@@ -575,9 +577,10 @@ export default function MethodsPage() {
                 <p className="mt-2">
                   No alias or harmonic period survived: {aliasSearch.counts.n_resolved_period} resolved as a consistent
                   period. The strict off-phase scan and original-dip capture removed the harmonic subsets that had
-                  looked locally consistent (for example multiples of the stored period in OSO-041 and OSO-048); the
-                  rest fail epoch-to-epoch or sector depth consistency. Counts per reason (a candidate can have more
-                  than one):
+                  looked locally consistent (for example multiples of the stored period in OSO-041 and OSO-048).
+                  The rest fail the base checks: depth scatter or sector consistency, depth SNR, detection fraction,
+                  epoch coverage, odd/even mismatch, or match the stored ephemeris itself. Counts per reason (a
+                  candidate can have more than one):
                 </p>
                 <ul className="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
                   {aliasRejections.map(([reason, count]) => (
@@ -589,9 +592,10 @@ export default function MethodsPage() {
                 </ul>
                 <p className="mt-3 text-xs leading-relaxed text-mist-400">
                   Resolved variability: {aliasVariability.map((s) => s.id).join(", ")}. Unresolved:{" "}
-                  {aliasUnresolved.map((s) => s.id).join(", ")}. The 17 unresolved stars fail at least one variability
-                  cut and have no consistent period; the 12 variability stars pass every variability cut above. The
-                  label <code>inconsistent_signal</code> is unchanged for all 29 stars.
+                  {aliasUnresolved.map((s) => s.id).join(", ")}. The {aliasUnresolved.length} unresolved stars fail at
+                  least one variability cut and have no consistent period; the {aliasVariability.length} variability
+                  stars pass every variability cut above. The label <code>inconsistent_signal</code> is unchanged for
+                  all {aliasSearch.counts.n_stars} stars.
                 </p>
               </div>
             </div>

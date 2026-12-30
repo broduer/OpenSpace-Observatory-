@@ -1998,6 +1998,23 @@ class TestAliasSearch(unittest.TestCase):
         self.assertEqual(noise["fail_reasons"], [k for k, ok in noise["checks"].items() if not ok])
         self.assertEqual(noise["n_sectors"], 3)
 
+        # A signal whose phase flips in one sector fails only the coherence cut:
+        # the two in-phase sectors carry the periodogram, and the anti-phase
+        # sector (25% amplitude) pushes the phase scatter above 45 degrees.
+        rng = np.random.default_rng(24)
+        parts_f = []
+        for i, start in enumerate((1000.0, 1400.0, 1800.0)):
+            t_sec = start + np.arange(0.0, 27.0, 2.0 / 1440.0)
+            sign, scale = (1.0, 1.0) if i < 2 else (-1.0, 0.25)
+            parts_f.append(1.0 + sign * scale * 0.004 * np.sin(2 * np.pi * t_sec / period + 0.4)
+                           + rng.normal(0.0, 300e-6, len(t_sec)))
+        anti = aliassearch._variability_assessment(
+            {"id": "OSO-Z", "signal": {"period_days": 5.0}}, t, np.concatenate(parts_f), sec,
+            float(t[-1] - t[0]))
+        self.assertFalse(anti["passed"])
+        self.assertEqual(anti["fail_reasons"], ["phase_scatter"])
+        self.assertGreater(anti["phase_scatter_deg"], 45.0)
+
     def test_harmonic_metrics_two_sector_phase_coherence(self):
         rng = np.random.default_rng(23)
         period = 1.7
@@ -2107,6 +2124,35 @@ class TestAliasSearch(unittest.TestCase):
         self.assertIsNotNone(shallow["best_non_half_phase"])
         self.assertGreaterEqual(shallow["best_non_half_phase"]["depth_snr"], 5.0)
         self.assertLess(shallow["best_non_half_phase"]["depth_ppm"] / 4000.0, 0.15)
+        # Phases outside the old 0.10-0.90 grid are scanned: at a 3% duty cycle
+        # a deep dip at phase 0.08 or 0.92 is 2.5+ durations from the primary.
+        for extra_phase in (0.08, 0.92):
+            t, y, sec = self._binned_dips(10.0, 1000.0, 0.3, 0.002,
+                                          extras=((extra_phase, 0.001),), seed=8)
+            early = aliassearch._off_phase_checks(t, y, sec, 10.0, 1000.0, 0.3, 0.002)
+            self.assertFalse(early["unverifiable"])
+            self.assertIsNotNone(early["off_phase_dip"])
+            self.assertAlmostEqual(early["off_phase_dip"]["phase"], extra_phase, delta=0.02)
+            self.assertGreaterEqual(early["off_phase_dip"]["depth_ratio"], 0.15)
+            self.assertGreaterEqual(early["off_phase_dip"]["depth_snr"], 5.0)
+        # At 0.25 P neither an independent off-phase box nor a clean phase-0.5
+        # secondary exists: the check must refuse to certify the candidate.
+        t, y, sec = self._binned_dips(4.0, 1000.0, 1.0, 0.002, seed=6)
+        wide = aliassearch._off_phase_checks(t, y, sec, 4.0, 1000.0, 1.0, 0.002)
+        self.assertTrue(wide["unverifiable"])
+        self.assertFalse(wide["secondary_checked"])
+        self.assertEqual(wide["n_phases_scanned"], 0)
+        self.assertIsNone(wide["secondary"])
+        self.assertIsNone(wide["off_phase_dip"])
+        # At 0.19 P no non-half phase remains, but the phase-0.5 secondary is
+        # still measured and checked.
+        t, y, sec = self._binned_dips(4.0, 1000.0, 0.76, 0.002, extras=((0.5, 0.001),), seed=6)
+        narrow = aliassearch._off_phase_checks(t, y, sec, 4.0, 1000.0, 0.76, 0.002)
+        self.assertFalse(narrow["unverifiable"])
+        self.assertTrue(narrow["secondary_checked"])
+        self.assertEqual(narrow["n_phases_scanned"], 0)
+        self.assertIsNotNone(narrow["secondary"])
+        self.assertEqual(narrow["secondary"]["phase"], 0.5)
 
     def test_capture_fraction_primary_secondary_and_unaligned(self):
         detections = [{"tc": 1000.0 + 10.0 * k} for k in range(1, 5)]
@@ -2202,6 +2248,26 @@ class TestAliasSearch(unittest.TestCase):
                 # Without --force the cached payload is reused.
                 with mock.patch.object(aliassearch, "_analyze_target", side_effect=AssertionError("cache miss")):
                     self.assertEqual(cli.main(["aliassearch"]), 0)
+                # A missing or stale web copy is restored from the cached results without re-analysis.
+                web_copy = web_dir / "aliassearch.json"
+                web_copy.write_text("{}")
+                with mock.patch.object(aliassearch, "_analyze_target", side_effect=AssertionError("cache miss")):
+                    self.assertEqual(cli.main(["aliassearch"]), 0)
+                self.assertEqual(json.loads(web_copy.read_text()), payload)
+                # A cache with different star IDs or settings is not reused.
+                wrong_ids = dict(payload)
+                wrong_ids["stars"] = [dict(payload["stars"][0], id="OSO-999")]
+                path.write_text(json.dumps(wrong_ids))
+                with mock.patch.object(aliassearch, "_analyze_target", wraps=aliassearch._analyze_target) as spy:
+                    refreshed = aliassearch.run_aliassearch()
+                self.assertEqual(spy.call_count, 1)
+                self.assertEqual(refreshed["stars"][0]["id"], "OSO-901")
+                wrong_settings = dict(payload, settings=dict(payload["settings"], var_min_power=0.99))
+                path.write_text(json.dumps(wrong_settings))
+                with mock.patch.object(aliassearch, "_analyze_target", wraps=aliassearch._analyze_target) as spy:
+                    refreshed = aliassearch.run_aliassearch()
+                self.assertEqual(spy.call_count, 1)
+                self.assertEqual(refreshed["settings"], aliassearch._settings())
                 # A stale cache (wrong star count) is not reused.
                 stale = dict(payload)
                 stale["counts"] = dict(counts, n_stars=99)
