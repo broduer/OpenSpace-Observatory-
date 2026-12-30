@@ -122,6 +122,14 @@ def _validation_pixel_summary(pixel_check: dict[str, Any] | None) -> dict[str, A
                       "runtime_s", "errors")
             if k in noisy
         }
+    real = pixel_check.get("real_neighbor_check")
+    if isinstance(real, dict):
+        out["real_neighbor_check"] = {
+            k: real[k]
+            for k in ("method", "status", "seed", "flux_ratio", "seed_offsets", "sector", "n_cases",
+                      "summary", "controls", "runtime_s", "errors")
+            if k in real
+        }
     calibration = pixel_check.get("calibration")
     if isinstance(calibration, dict):
         cal_out = {
@@ -166,6 +174,41 @@ def _validation_blind_summary(blind: dict[str, Any] | None) -> dict[str, Any] | 
     }
 
 
+def _validation_global_blind_summary(block: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(block, dict):
+        return None
+    return {
+        k: block[k]
+        for k in ("method", "status", "n_cases", "n_expected", "n_stars", "depths_ppm", "period_bins",
+                  "excluded_period_bins", "grid", "summary", "runtime_s")
+        if k in block
+    }
+
+
+def _validation_null_grid_summary(grid: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(grid, dict):
+        return None
+    return {
+        k: grid[k]
+        for k in ("method", "status", "n_curves", "n_expected", "n_stars", "n_sectors", "n_with_peak",
+                  "grid", "top_snr_min", "top_snr_median", "top_snr_max", "thresholds", "errors",
+                  "runtime_s")
+        if k in grid
+    }
+
+
+def _validation_null_summary(block: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(block, dict):
+        return None
+    return {
+        "method": block.get("method"),
+        "thresholds": block.get("thresholds"),
+        "survey_grid": _validation_null_grid_summary(block.get("survey_grid")),
+        "global_multi_year_grid": _validation_null_grid_summary(block.get("global_multi_year_grid")),
+        "runtime_s": block.get("runtime_s"),
+    }
+
+
 def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any] | None:
     if not data:
         return None
@@ -176,6 +219,8 @@ def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any
         "binary": _validation_block_summary(data.get("binary")),
         "blend": _validation_block_summary(data.get("blend")),
         "blind_discovery": _validation_blind_summary(data.get("blind_discovery")),
+        "global_blind": _validation_global_blind_summary(data.get("global_blind")),
+        "null_period_search": _validation_null_summary(data.get("null_period_search")),
         "binary_diagnostics": data.get("binary_diagnostics"),
         "runtime_s": data.get("runtime_s"),
     }
@@ -273,6 +318,21 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
             f"{noisy_controls.get('detected')}/{noisy_controls.get('n')} "
             f"({_floor_pct(noisy_controls.get('detection_rate'))} truncated)."
         )
+    real = pixel_check.get("real_neighbor_check") or {}
+    real_overall = (real.get("summary") or {}).get("overall") or {}
+    real_controls = (real.get("controls") or {}).get("overall") or {}
+    real_text = ""
+    if real_overall.get("n"):
+        real_text = (
+            f" A real-neighbour repeat adds a continuous source PSF at {real.get('flux_ratio', 2):g} x the target "
+            "aperture flux with its own out-of-transit flux and shot noise on the same cases: "
+            f"{real_overall.get('pixel_recovered')}/{real_overall.get('n')} "
+            f"({_floor_pct(real_overall.get('pixel_rate'))} truncated) off-target, with real-neighbour on-target "
+            f"controls flagged off-target {real_controls.get('off_target_flags')}/{real_controls.get('n')} and "
+            f"detected {real_controls.get('detected')}/{real_controls.get('n')} "
+            f"({_floor_pct(real_controls.get('detection_rate'))} truncated). The neighbour PSF is still a shifted "
+            "target PSF and the flux ratio is assumed."
+        )
     calibration = pixel_check.get("calibration") or {}
     offset = calibration.get("offset_snr") or {}
     off_i = offset.get("off_target_idealized") or {}
@@ -305,8 +365,8 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
             f"{null.get('abs_depth_snr_ge_3')}/{null.get('n')}, depth SNR {_fmt(null.get('depth_snr_min'), 1, signed=True)} "
             f"to {_fmt(null.get('depth_snr_max'), 1, signed=True)} (median {_fmt(null.get('depth_snr_median'), 1, signed=True)}), "
             f"offset SNR median {_fmt(null.get('offset_snr_median'), 1)} and max {_fmt(null.get('offset_snr_max'), 1)}; "
-            "it uses fixed ephemerides on quiet stars, does not measure a period-search false-alarm rate and does "
-            "not confirm candidates."
+            "it uses fixed ephemerides on quiet stars, is separate from the full-grid null period-search block, "
+            "and does not confirm candidates."
         )
     blind = my.get("blind_discovery") or {}
     blind_overall = (blind.get("summary") or {}).get("overall") or {}
@@ -323,8 +383,62 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
             f"next to known-ephemeris label recovery {blind_overall.get('known_ephemeris_recovered')}/"
             f"{blind_overall.get('n')} ({_floor_pct(blind_overall.get('known_ephemeris_rate'))} truncated) on the same "
             f"cases (full 48-case known-ephemeris rate {_floor_pct(planet_rate)} truncated). Bins "
-            f"{', '.join(blind.get('excluded_period_bins') or [])} are excluded, full multi-year global BLS is not "
-            "run, and labels are not rerun in this subset."
+            f"{', '.join(blind.get('excluded_period_bins') or [])} are excluded from this 54-day subset; the "
+            "20-40 d bin is covered by the separate coarse global grid, and labels are not rerun in this subset."
+        )
+    global_blind = my.get("global_blind") or {}
+    global_overall = (global_blind.get("summary") or {}).get("overall") or {}
+    global_grid = global_blind.get("grid") or {}
+    global_text = ""
+    if global_overall.get("n"):
+        comp = (global_blind.get("summary") or {}).get("comparison_3_20") or {}
+        per_bin = ", ".join(
+            f"{r.get('period_bin')} {r.get('recovered')}/{r.get('n')}"
+            for r in (global_blind.get("summary") or {}).get("by_period") or [] if r.get("n")
+        )
+        global_text = (
+            f" A separate full multi-year global blind BLS subset covers all four period bins including 20-40 d "
+            f"({global_overall.get('n')} cases at "
+            f"{', '.join(f'{float(d):g}' for d in global_blind.get('depths_ppm') or [])} ppm; "
+            f"{global_blind.get('n_stars')} stars, no excluded bins) on "
+            f"{global_grid.get('bin_minutes', 30):g}-minute bins over "
+            f"{global_grid.get('pmin_days', 0.5):g}-{global_grid.get('pmax_days', 40):g} d with frequency factor "
+            f"{global_grid.get('frequency_factor', 200):g}, one {', '.join(str(x) for x in global_grid.get('durations_days') or [])} d "
+            f"duration, {global_grid.get('total_trial_periods', 0):,} trial periods across cases, and top-peak local "
+            f"refinement: {global_overall.get('recovered')}/{global_overall.get('n')} "
+            f"({_floor_pct(global_overall.get('rate'))} truncated) recover the injected period within 2% "
+            f"({per_bin}; runtime {_fmt(global_blind.get('runtime_s'), 1)} s). The 3-20 d subset is "
+            f"{comp.get('recovered')}/{comp.get('n')} ({_floor_pct(comp.get('rate'))} truncated), next to "
+            f"{comp.get('previous_recovered')}/{comp.get('previous_n')} "
+            f"({_floor_pct(comp.get('previous_rate'))} truncated) for the earlier 54-day blind subset on the same "
+            f"cases. The grid is about 100x coarser than the survey factor-2 grid, uses a single duration and "
+            "top-peak-only refinement, and a full-resolution factor-2 multi-year grid is not run."
+        )
+    null_search = my.get("null_period_search") or {}
+    null_text = ""
+    survey_null = null_search.get("survey_grid") or {}
+    global_null = null_search.get("global_multi_year_grid") or {}
+    if survey_null.get("n_curves"):
+        def thresh_text(grid: dict[str, Any]) -> str:
+            return ", ".join(
+                f">= {float(r.get('threshold')):g}: {r.get('n_above')}/{r.get('n')} "
+                f"({_floor_pct(r.get('rate'))} truncated)"
+                for r in grid.get("thresholds") or []
+            )
+        global_null_bits = ""
+        if global_null.get("n_curves"):
+            global_null_bits = (
+                f" On the coarse 0.5-40 d multi-year global grid ({global_null.get('n_curves')} unmodified curves; "
+                f"top SNR max {_fmt(global_null.get('top_snr_max'), 1)}): {thresh_text(global_null)}."
+            )
+        null_text = (
+            f" A separate full-grid null period-search calibration runs the real BLS search on unmodified curves "
+            f"with no injection: the survey single-sector grid (0.5-13 d, 8 durations, factor 2) on "
+            f"{survey_null.get('n_curves')} cached weak-signal curves from {survey_null.get('n_stars')} stars "
+            f"({survey_null.get('grid', {}).get('total_trial_periods', 0):,} trials) gives top-peak false-alarm "
+            f"rates {thresh_text(survey_null)}.{global_null_bits} It uses only the weak-signal cached subset, "
+            "not the full 356-star survey, and unmodified weak-signal curves may contain real astrophysical "
+            "signals or variability; it does not confirm any candidate."
         )
     diagnostics = my.get("binary_diagnostics") or {}
     oe = diagnostics.get("odd_even") or {}
@@ -353,7 +467,7 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
         f"of observed depth x {shift:g} px. Signals are re-flattened per sector and vetted and classified at the "
         "known injected ephemeris with the extended-baseline code (the main 256-case block does not rerun period "
         f"discovery); rates are published by depth, period bin and covered-transit count.{pixel_text}{noisy_text}"
-        f"{cal_text}{blind_text}{diag_text}"
+        f"{cal_text}{blind_text}{real_text}{global_text}{null_text}{diag_text}"
     )
 
 
@@ -389,6 +503,20 @@ def _validation_caveat(validation: dict[str, Any] | None) -> str:
             f"noisy on-target controls {noisy_controls.get('off_target_flags')}/{noisy_controls.get('n')} flagged "
             f"off-target and {noisy_controls.get('detected')}/{noisy_controls.get('n')} detected."
         )
+    real = pixel_check.get("real_neighbor_check") or {}
+    real_overall = (real.get("summary") or {}).get("overall") or {}
+    real_controls = (real.get("controls") or {}).get("overall") or {}
+    if real_overall.get("n"):
+        text += (
+            f" A real-neighbour repeat adds a continuous source PSF at {real.get('flux_ratio', 2):g} x the target "
+            "aperture flux with its own out-of-transit flux and shot noise on the same cases: "
+            f"{real_overall.get('pixel_recovered')}/{real_overall.get('n')} "
+            f"({_floor_pct(real_overall.get('pixel_rate'))} truncated) off-target, with controls "
+            f"{real_controls.get('off_target_flags')}/{real_controls.get('n')} flagged off-target and "
+            f"{real_controls.get('detected')}/{real_controls.get('n')} detected. This is still a shifted target "
+            "PSF with an assumed flux ratio and a single TPF sector per star, not a measured neighbour PSF, and "
+            "formal errors still ignore pixel covariance."
+        )
     calibration = pixel_check.get("calibration") or {}
     offset = calibration.get("offset_snr") or {}
     off_i = offset.get("off_target_idealized") or {}
@@ -416,7 +544,7 @@ def _validation_caveat(validation: dict[str, Any] | None) -> str:
             f"{null.get('off_target_flags')}/{null.get('n')} off-target "
             f"({_floor_pct(null.get('off_target_rate'))} truncated) and "
             f"{null.get('abs_depth_snr_ge_3')}/{null.get('n')} with |depth SNR| >= 3; it uses fixed ephemerides on "
-            "quiet stars, does not prove a period-search false-alarm rate and does not confirm any candidate."
+            "quiet stars, is separate from the full-grid period-search calibration, and does not confirm any candidate."
         )
     blind = my.get("blind_discovery") or {}
     blind_overall = (blind.get("summary") or {}).get("overall") or {}
@@ -429,8 +557,52 @@ def _validation_caveat(validation: dict[str, Any] | None) -> str:
             f"({_floor_pct(blind_overall.get('blind_period_rate'))} truncated), next to known-ephemeris label "
             f"recovery {blind_overall.get('known_ephemeris_recovered')}/{blind_overall.get('n')} "
             f"({_floor_pct(blind_overall.get('known_ephemeris_rate'))} truncated) on the same cases; this checks "
-            f"period recovery only, excludes bins {', '.join(blind.get('excluded_period_bins') or [])}, does not run a "
-            "full multi-year global BLS search and does not rerun labels."
+            f"period recovery only, excludes bins {', '.join(blind.get('excluded_period_bins') or [])} from the "
+            "54-day search (the 20-40 d bin is covered by the separate coarse global grid), and does not rerun labels."
+        )
+    global_blind = my.get("global_blind") or {}
+    global_overall = (global_blind.get("summary") or {}).get("overall") or {}
+    if global_overall.get("n"):
+        comp = (global_blind.get("summary") or {}).get("comparison_3_20") or {}
+        per_bin = ", ".join(
+            f"{r.get('period_bin')} {r.get('recovered')}/{r.get('n')}"
+            for r in (global_blind.get("summary") or {}).get("by_period") or [] if r.get("n")
+        )
+        text += (
+            f" A coarse full multi-year global blind BLS grid covers 0.5-40 d including 20-40 d "
+            f"({global_overall.get('n')} cases; {per_bin}; "
+            f"{(global_blind.get('grid') or {}).get('total_trial_periods', 0):,} trial periods) and recovers "
+            f"{global_overall.get('recovered')}/{global_overall.get('n')} "
+            f"({_floor_pct(global_overall.get('rate'))} truncated), versus "
+            f"{comp.get('previous_recovered')}/{comp.get('previous_n')} "
+            f"({_floor_pct(comp.get('previous_rate'))} truncated) for the 12-case 54-day blind result on 3-20 d; "
+            "it uses 30-minute bins, one fixed duration, frequency factor 200 and top-peak-only refinement, so a "
+            "full-resolution factor-2 multi-year grid remains untested, only 600 ppm injections are covered, "
+            "and labels are not rerun."
+        )
+    null_search = my.get("null_period_search") or {}
+    survey_null = null_search.get("survey_grid") or {}
+    global_null = null_search.get("global_multi_year_grid") or {}
+    if survey_null.get("n_curves"):
+        def caveat_thresh(grid: dict[str, Any]) -> str:
+            return ", ".join(
+                f">= {float(r.get('threshold')):g}: {r.get('n_above')}/{r.get('n')} "
+                f"({_floor_pct(r.get('rate'))} truncated)"
+                for r in grid.get("thresholds") or []
+            )
+        null_bits = ""
+        if global_null.get("n_curves"):
+            null_bits = (
+                f" The coarse 0.5-40 d multi-year null search uses only {global_null.get('n_curves')} curves "
+                f"({caveat_thresh(global_null)})."
+            )
+        text += (
+            f" Full-grid null period-search calibration (no injection) gives false-alarm rates "
+            f"{caveat_thresh(survey_null)} on the survey single-sector grid for {survey_null.get('n_curves')} "
+            f"unmodified weak-signal curves ({survey_null.get('n_stars')} stars, {survey_null.get('n_curves')} "
+            f"cached sectors); this is not "
+            "the full 356-star survey, and real weak astrophysical signals or variability in those curves cannot "
+            f"be separated from algorithmic false alarms.{null_bits} It does not confirm any candidate."
         )
     diag = my.get("binary_diagnostics") or {}
     oe = diag.get("odd_even") or {}

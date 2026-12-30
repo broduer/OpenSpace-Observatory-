@@ -50,6 +50,16 @@ MULTI_YEAR_BLIND_PLANET_DEPTHS_PPM = (600.0,)
 MULTI_YEAR_BLIND_PERIOD_BINS = ("3-5 d", "5-10 d", "10-20 d")
 MULTI_YEAR_BLIND_SECTORS = (108, 109)
 MULTI_YEAR_PIXEL_NOISE_SEED = 20261230
+MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO = 2.0
+MULTI_YEAR_REAL_NEIGHBOR_SEED_OFFSET = 200000
+MULTI_YEAR_REAL_NEIGHBOR_CONTROL_SEED_OFFSET = 300000
+MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES = 30.0
+MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS = 0.15
+MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR = 200.0
+MULTI_YEAR_GLOBAL_PMIN = 0.5
+MULTI_YEAR_GLOBAL_PMAX = 40.0
+MULTI_YEAR_NULL_THRESHOLDS = (6.5, 7.0, 7.5, 8.0, 10.0)
+MULTI_YEAR_NULL_LABEL = "weak_signal"
 
 
 def _positive_control(cfg: config.SurveyConfig, n_toi: int = 5) -> dict[str, Any]:
@@ -701,11 +711,426 @@ def _blind_discovery_method(cfg: config.SurveyConfig, n_cases: int, n_stars: int
         "power) is then refined with the extended-baseline local BLS on the full stitched multi-year curve "
         "without using the injected period. Recovery means "
         f"the selected refined period is within 2% of the injected period at depth SNR >= "
-        f"{cfg.detection_snr:g}. The {excluded_text} bin is excluded because the 54-day baseline cannot "
-        "cover two transits above about 27 d and a full multi-year global BLS grid is not run. Labels are not "
-        "rerun in this subset; the known-ephemeris rate shown beside it is the label recovery of the same "
-        "cases from the full known-ephemeris block."
+        f"{cfg.detection_snr:g}. The {excluded_text} bin is excluded here because the 54-day baseline "
+        "cannot cover two transits above about 27 d; it is covered separately by the coarse full multi-year "
+        "global blind grid (0.5-40 d, frequency factor 200, 30-minute bins, one fixed duration, top peak "
+        "only). A full-resolution factor-2 multi-year grid is not run. Labels are not rerun in this "
+        "subset; the known-ephemeris rate shown beside it is the label recovery of the same cases from "
+        "the full known-ephemeris block."
     )
+
+
+def _bin_flux_curve(
+    time_arr: np.ndarray, flux_arr: np.ndarray, bin_minutes: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    t = np.asarray(time_arr, dtype=float)
+    y = np.asarray(flux_arr, dtype=float)
+    good = np.isfinite(t) & np.isfinite(y)
+    t, y = t[good], y[good]
+    if len(t) == 0:
+        return t, y
+    t0 = float(t[0])
+    dt = float(bin_minutes) / 1440.0
+    idx = np.floor((t - t0) / dt).astype(np.int64)
+    _, inv = np.unique(idx, return_inverse=True)
+    counts = np.bincount(inv)
+    tb = np.bincount(inv, weights=t) / counts
+    yb = np.bincount(inv, weights=y) / counts
+    return np.asarray(tb, dtype=float), np.asarray(yb, dtype=float)
+
+
+def _run_global_blind_case(
+    star: dict[str, Any], procs: list[dict[str, Any]], ephem: dict[str, Any],
+    depth_ppm: float, cfg: config.SurveyConfig,
+) -> dict[str, Any]:
+    """Global multi-year BLS over 0.5-40 d on a 30-minute binned flattened curve."""
+    t_start = time.time()
+    period = float(ephem["period_days"])
+    t0 = float(ephem["t0"])
+    duration = float(ephem["duration_days"])
+    stitched = _inject_multi_year(procs, period, t0, duration, depth_ppm, "planet", None, cfg)
+    full_time = np.asarray(stitched["time"], dtype=float)
+    full_flux = 1.0 + np.asarray(stitched["resid"], dtype=float)
+    sectors = np.asarray(stitched["sector"], dtype=int)
+    tb, yb = _bin_flux_curve(full_time, full_flux, MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES)
+    bls = transit.find_bls_peaks(
+        tb, yb, MULTI_YEAR_GLOBAL_PMIN, MULTI_YEAR_GLOBAL_PMAX,
+        (MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS,),
+        frequency_factor=MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR,
+        oversample=cfg.oversample, min_power=cfg.peak_min_snr, max_peaks=4, refine_top=0,
+    )
+    peaks = list(bls.get("peaks") or [])
+    ranked = sorted(peaks, key=lambda p: (float(p.power), float(p.depth_snr)), reverse=True)[:1]
+    sigma_full = robust_sigma(full_flux - 1.0)
+    refined: list[dict[str, Any]] = []
+    for peak in ranked:
+        ref = extension.refine_ephemeris(
+            full_time, full_flux, sigma_full, float(peak.period), float(peak.duration),
+        )
+        if ref is not None and ref.get("period") is not None and ref.get("depth_snr") is not None:
+            refined.append(ref)
+    selected: dict[str, Any] | None = None
+    if refined:
+        best = refined[0]
+        selected = {
+            "period": float(best["period"]), "t0": float(best["t0"]),
+            "duration": float(best["duration"]), "depth": float(best["depth"]),
+            "depth_snr": float(best["depth_snr"]), "power": float(best.get("power") or 0.0),
+            "refined": True,
+        }
+    elif ranked:
+        top = ranked[0]
+        selected = {
+            "period": float(top.period), "t0": float(top.t0), "duration": float(top.duration),
+            "depth": float(top.depth), "depth_snr": float(top.depth_snr),
+            "power": float(top.power), "refined": False,
+        }
+    sel_period = float(selected["period"]) if selected else None
+    rel_error = abs(sel_period - period) / period if sel_period else None
+    within = bool(rel_error is not None and rel_error <= 0.02)
+    snr = float(selected["depth_snr"]) if selected else None
+    recovered = bool(within and snr is not None and snr >= cfg.detection_snr)
+    top_raw = ranked[0] if ranked else (peaks[0] if peaks else None)
+    return {
+        "star_id": star["id"], "tic": int(star["tic"]), "period_bin": ephem["period_bin"],
+        "injected_depth_ppm": float(depth_ppm),
+        "injected_period_days": _finite_or_none(period, 4),
+        "injected_t0": _finite_or_none(t0, 4),
+        "injected_duration_hours": _finite_or_none(duration * 24.0, 3),
+        "baseline_years": _finite_or_none(star.get("baseline_years"), 2),
+        "n_sectors": len(star.get("sectors") or []),
+        "search_sectors": [int(s) for s in sorted(set(sectors.tolist()))],
+        "search_n_points": int(len(tb)),
+        "search_n_points_full": int(len(full_time)),
+        "search_baseline_days": _finite_or_none(float(bls.get("baseline_days") or 0.0), 2),
+        "search_n_periods": int(bls.get("n_periods") or 0),
+        "search_runtime_s": _finite_or_none(float(bls.get("runtime_s") or 0.0), 2),
+        "bls_peaks": [
+            {"period": _finite_or_none(p.period, 5), "duration_days": _finite_or_none(p.duration, 4),
+             "depth_snr": _finite_or_none(p.depth_snr, 2), "power": _finite_or_none(p.power, 2)}
+            for p in peaks[:4]
+        ],
+        "blind_initial_period_days": _finite_or_none(float(top_raw.period), 5) if top_raw else None,
+        "blind_refined_period_days": _finite_or_none(sel_period, 6),
+        "blind_t0": _finite_or_none(selected["t0"], 4) if selected else None,
+        "blind_duration_hours": _finite_or_none(selected["duration"] * 24.0, 3) if selected else None,
+        "blind_depth_ppm": _finite_or_none(selected["depth"] * 1e6, 1) if selected else None,
+        "blind_snr": _finite_or_none(snr, 2),
+        "blind_refined": bool(selected and selected.get("refined")),
+        "selected_from": "refined" if refined else ("top_peak" if selected else None),
+        "n_refined_candidates": len(refined),
+        "period_rel_error": _finite_or_none(rel_error, 6),
+        "period_within_2pct": within,
+        "blind_period_recovered": recovered,
+        "runtime_s": time.time() - t_start,
+    }
+
+
+def _snr_stats(values: list[float]) -> dict[str, float | None]:
+    if not values:
+        return {"snr_min": None, "snr_median": None, "snr_max": None}
+    return {
+        "snr_min": float(min(values)),
+        "snr_median": float(np.median(values)),
+        "snr_max": float(max(values)),
+    }
+
+
+def _summarize_global_blind(
+    cases: list[dict[str, Any]], previous_blind_cases: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    def row(rows: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+        n = len(rows)
+        recovered = sum(1 for c in rows if c.get("blind_period_recovered"))
+        within = sum(1 for c in rows if c.get("period_within_2pct"))
+        rels = [float(c["period_rel_error"]) for c in rows if c.get("period_rel_error") is not None]
+        snrs = [float(c["blind_snr"]) for c in rows if c.get("blind_snr") is not None]
+        return {
+            **extra, "n": n,
+            "recovered": recovered, "rate": (recovered / n) if n else None,
+            "period_within_2pct": within,
+            "period_within_2pct_rate": (within / n) if n else None,
+            "max_period_rel_error": max(rels) if rels else None,
+            **_snr_stats(snrs),
+        }
+
+    sub = [c for c in cases if c.get("period_bin") in MULTI_YEAR_BLIND_PERIOD_BINS]
+    prev = list(previous_blind_cases or [])
+    prev_rec = sum(1 for c in prev if c.get("blind_period_recovered"))
+    prev_n = len(prev)
+    same_cases = bool(
+        len(sub) == prev_n
+        and {(str(c.get("star_id")), c.get("period_bin")) for c in sub}
+        == {(str(c.get("star_id")), c.get("period_bin")) for c in prev}
+    )
+    return {
+        "overall": row(cases),
+        "by_period": [
+            row([c for c in cases if c.get("period_bin") == pb["key"]],
+                period_bin=pb["key"], period_min_days=pb["lo"], period_max_days=pb["hi"])
+            for pb in MULTI_YEAR_PERIOD_BINS
+        ],
+        "comparison_3_20": {
+            "n": len(sub),
+            "recovered": sum(1 for c in sub if c.get("blind_period_recovered")),
+            "rate": (sum(1 for c in sub if c.get("blind_period_recovered")) / len(sub)) if sub else None,
+            "previous_n": prev_n, "previous_recovered": prev_rec,
+            "previous_rate": (prev_rec / prev_n) if prev_n else None,
+            "previous_method": "54-day BLS on Sectors 108/109 plus multi-year local refinement (3-20 d)",
+            "same_cases": same_cases,
+        },
+    }
+
+
+def _global_blind_method(
+    cfg: config.SurveyConfig, cases: list[dict[str, Any]], n_stars: int,
+) -> str:
+    trials = [int(c.get("search_n_periods") or 0) for c in cases]
+    total = sum(trials)
+    per_case = f"{min(trials):,}-{max(trials):,}" if trials and min(trials) != max(trials) else (
+        f"{trials[0]:,}" if trials else "0")
+    return (
+        f"Full multi-year global blind BLS subset: {len(cases)} planet injections at "
+        f"{_ppm_list_text(MULTI_YEAR_BLIND_PLANET_DEPTHS_PPM)} ppm for {int(n_stars)} stars in all four "
+        "period bins including 20-40 d, with no period-bin exclusion. Each injected multi-year curve is "
+        f"flattened per sector, binned to {MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES:g}-minute flux averages, and "
+        f"searched globally over {MULTI_YEAR_GLOBAL_PMIN:g}-{MULTI_YEAR_GLOBAL_PMAX:g} d with one fixed "
+        f"{MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS:g}-day duration, frequency factor "
+        f"{MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR:g}, and oversampling {cfg.oversample} "
+        f"({per_case} trial periods per case; {total:,} trials across the subset). The top BLS power peak "
+        "is then refined on the full 2-minute flattened multi-year curve with the extended-baseline local "
+        "BLS without using the injected period. Recovery means the selected refined period is within 2% of "
+        f"the injected period at depth SNR >= {cfg.detection_snr:g}. Limits: the factor-"
+        f"{MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR:g} grid is about 100x coarser in frequency than the "
+        "survey factor-2 autoperiod grid, the search uses 30-minute bins and a single 0.15-day duration "
+        "rather than the eight survey durations, only 600 ppm injections are run, only the top BLS peak is "
+        "refined, labels are not rerun, and a full-resolution factor-2 multi-year grid is not run because "
+        "its 0.5-40 d trial count is about 104 million periods per case. The 3-20 d subset is compared "
+        "against the earlier 12-case 54-day blind result; the 20-40 d bin is new here."
+    )
+
+
+def _null_threshold_rows(
+    snrs: list[float], thresholds: tuple[float, ...] = MULTI_YEAR_NULL_THRESHOLDS,
+) -> list[dict[str, Any]]:
+    rows = []
+    for threshold in thresholds:
+        above = sum(1 for s in snrs if s >= float(threshold))
+        rows.append({
+            "threshold": float(threshold), "n": len(snrs),
+            "n_above": int(above), "rate": (above / len(snrs)) if snrs else None,
+        })
+    return rows
+
+
+def _run_null_survey_grid(
+    cfg: config.SurveyConfig, records: list[dict[str, Any]],
+) -> dict[str, Any]:
+    t_start = time.time()
+    weak = sorted(
+        [r for r in records if str(r.get("label")) == MULTI_YEAR_NULL_LABEL],
+        key=lambda r: str(r.get("id")),
+    )
+    expected = sum(len(r.get("sectors_used") or []) for r in weak)
+    cases: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for record in weak:
+        for sector in record.get("sectors_used") or []:
+            t_case = time.time()
+            try:
+                proc = tess._load_proc_cache(int(record["tic"]), int(sector))
+                if proc is None:
+                    errors.append(f"{record.get('id')} sector {sector}: no cached proc curve")
+                    continue
+                bls = transit.find_bls_peaks(
+                    proc["time"], proc["flat"], cfg.pmin, cfg.pmax, cfg.durations,
+                    frequency_factor=cfg.frequency_factor, oversample=cfg.oversample,
+                    min_power=-1e9, max_peaks=1, refine_top=0,
+                )
+                peaks = list(bls.get("peaks") or [])
+                top = peaks[0] if peaks else None
+                cases.append({
+                    "star_id": record.get("id"), "tic": int(record["tic"]),
+                    "label": record.get("label"), "sector": int(sector),
+                    "n_points": int(len(proc["time"])),
+                    "baseline_days": _finite_or_none(float(proc.get("baseline_days") or 0.0), 2),
+                    "flat_scatter_ppm": _finite_or_none(float(proc.get("flat_scatter") or 0.0) * 1e6, 1),
+                    "search_n_periods": int(bls.get("n_periods") or 0),
+                    "search_runtime_s": _finite_or_none(float(bls.get("runtime_s") or 0.0), 2),
+                    "top_period_days": _finite_or_none(float(top.period), 5) if top else None,
+                    "top_t0": _finite_or_none(float(top.t0), 4) if top else None,
+                    "top_duration_hours": _finite_or_none(float(top.duration) * 24.0, 3) if top else None,
+                    "top_depth_snr": _finite_or_none(float(top.depth_snr), 2) if top else None,
+                    "top_power": _finite_or_none(float(top.power), 2) if top else None,
+                    "runtime_s": time.time() - t_case,
+                })
+            except Exception as exc:
+                errors.append(f"{record.get('id')} sector {sector}: {exc}")
+                log.warning("Null survey grid failed %s sector %s: %s", record.get("id"), sector, exc)
+    snrs = [float(c["top_depth_snr"]) for c in cases if c.get("top_depth_snr") is not None]
+    trials = [int(c["search_n_periods"]) for c in cases if c.get("search_n_periods")]
+    total_trials = sum(trials)
+    n_with_peak = len(snrs)
+    method = (
+        f"Full-grid null period search on unmodified single-sector curves: all {expected} cached sectors "
+        f"of the {len(weak)} {MULTI_YEAR_NULL_LABEL} stars are searched with the same survey BLS grid as the "
+        f"first-pass search ({cfg.pmin:g}-{cfg.pmax:g} d, {len(cfg.durations)} durations, frequency factor "
+        f"{cfg.frequency_factor:g}, oversampling {cfg.oversample}, no injection). The top BLS peak is kept "
+        "regardless of threshold; the false-alarm rate at a threshold is the fraction of curves whose top "
+        f"peak depth SNR is at least that threshold ({len(cases)} curves, {n_with_peak} with a numeric peak, "
+        f"{total_trials:,} trial periods). Limits: single-sector baselines only, period range confined to "
+        f"{cfg.pmin:g}-{cfg.pmax:g} d, only the {MULTI_YEAR_NULL_LABEL} subset of cached stars (not the full "
+        "356-star survey), and unmodified real curves may contain real weak astrophysical signals or "
+        "variability that a period search cannot separate from algorithmic false alarms."
+    )
+    return {
+        "method": method,
+        "status": "ok" if cases and len(cases) == expected and not errors else ("partial" if cases else "unavailable"),
+        "n_curves": len(cases), "n_expected": expected, "n_stars": len(weak),
+        "n_sectors": len({int(c["sector"]) for c in cases}),
+        "n_with_peak": n_with_peak,
+        "grid": {
+            "pmin_days": float(cfg.pmin), "pmax_days": float(cfg.pmax),
+            "durations_days": [float(d) for d in cfg.durations],
+            "frequency_factor": float(cfg.frequency_factor), "oversample": int(cfg.oversample),
+            "n_periods_min": min(trials) if trials else None,
+            "n_periods_max": max(trials) if trials else None,
+            "total_trial_periods": total_trials,
+        },
+        "top_snr_min": min(snrs) if snrs else None,
+        "top_snr_median": float(np.median(snrs)) if snrs else None,
+        "top_snr_max": max(snrs) if snrs else None,
+        "thresholds": _null_threshold_rows(snrs),
+        "cases": cases, "errors": errors, "runtime_s": time.time() - t_start,
+    }
+
+
+def _run_null_global_grid(
+    cfg: config.SurveyConfig, stars: list[dict[str, Any]],
+    loaded_curves: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]],
+) -> dict[str, Any]:
+    t_start = time.time()
+    cases: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for star in stars:
+        sid = str(star.get("id"))
+        pair = loaded_curves.get(sid)
+        if pair is None:
+            continue
+        t_case = time.time()
+        try:
+            _, procs = pair
+            stitched = tess.stitch_sectors(procs)
+            full_time = np.asarray(stitched["time"], dtype=float)
+            full_flux = 1.0 + np.asarray(stitched["resid"], dtype=float)
+            tb, yb = _bin_flux_curve(full_time, full_flux, MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES)
+            bls = transit.find_bls_peaks(
+                tb, yb, MULTI_YEAR_GLOBAL_PMIN, MULTI_YEAR_GLOBAL_PMAX,
+                (MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS,),
+                frequency_factor=MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR,
+                oversample=cfg.oversample, min_power=-1e9, max_peaks=1, refine_top=0,
+            )
+            peaks = list(bls.get("peaks") or [])
+            top = peaks[0] if peaks else None
+            cases.append({
+                "star_id": sid, "tic": int(star["tic"]), "label": star.get("label"),
+                "n_sectors": len(star.get("sectors") or []),
+                "baseline_years": _finite_or_none(float(stitched.get("baseline_days") or 0.0) / 365.25, 2),
+                "n_points_full": int(len(full_time)), "n_points_binned": int(len(tb)),
+                "search_n_periods": int(bls.get("n_periods") or 0),
+                "search_runtime_s": _finite_or_none(float(bls.get("runtime_s") or 0.0), 2),
+                "top_period_days": _finite_or_none(float(top.period), 5) if top else None,
+                "top_t0": _finite_or_none(float(top.t0), 4) if top else None,
+                "top_duration_hours": _finite_or_none(float(top.duration) * 24.0, 3) if top else None,
+                "top_depth_snr": _finite_or_none(float(top.depth_snr), 2) if top else None,
+                "top_power": _finite_or_none(float(top.power), 2) if top else None,
+                "runtime_s": time.time() - t_case,
+            })
+        except Exception as exc:
+            errors.append(f"{sid}: {exc}")
+            log.warning("Null global grid failed %s: %s", sid, exc)
+    snrs = [float(c["top_depth_snr"]) for c in cases if c.get("top_depth_snr") is not None]
+    trials = [int(c["search_n_periods"]) for c in cases if c.get("search_n_periods")]
+    method = (
+        f"Full-grid null period search on unmodified multi-year curves: the {len(cases)} quiet multi-year "
+        "curves are searched without injection on the same coarse global grid as the global blind subset "
+        f"({MULTI_YEAR_GLOBAL_PMIN:g}-{MULTI_YEAR_GLOBAL_PMAX:g} d, "
+        f"{MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES:g}-minute bins, one "
+        f"{MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS:g}-day duration, frequency factor "
+        f"{MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR:g}, oversampling {cfg.oversample}, no injection) and "
+        "the top peak is kept without local refinement. False-alarm rate at a threshold is the fraction "
+        f"of curves whose top peak depth SNR is at least that threshold ({len(cases)} curves). Limits: only "
+        "4 multi-year curves, coarse factor-200 grid, 30-minute bins, single duration, and unmodified real "
+        "curves may contain real weak signals or variability; this does not replace the full-resolution "
+        "factor-2 multi-year search and gives only a coarse rate."
+    )
+    return {
+        "method": method,
+        "status": "ok" if cases and not errors else ("partial" if cases else "unavailable"),
+        "n_curves": len(cases), "n_stars": len({str(c["star_id"]) for c in cases}),
+        "grid": {
+            "pmin_days": MULTI_YEAR_GLOBAL_PMIN, "pmax_days": MULTI_YEAR_GLOBAL_PMAX,
+            "bin_minutes": MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES,
+            "durations_days": [MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS],
+            "frequency_factor": MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR,
+            "oversample": int(cfg.oversample),
+            "n_periods_min": min(trials) if trials else None,
+            "n_periods_max": max(trials) if trials else None,
+            "total_trial_periods": sum(trials),
+        },
+        "top_snr_min": min(snrs) if snrs else None,
+        "top_snr_median": float(np.median(snrs)) if snrs else None,
+        "top_snr_max": max(snrs) if snrs else None,
+        "thresholds": _null_threshold_rows(snrs),
+        "cases": cases, "errors": errors, "runtime_s": time.time() - t_start,
+    }
+
+
+def _run_null_period_search(
+    cfg: config.SurveyConfig, records: list[dict[str, Any]], stars: list[dict[str, Any]],
+    loaded_curves: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]],
+) -> dict[str, Any]:
+    t_start = time.time()
+    survey = _run_null_survey_grid(cfg, records)
+    global_grid = _run_null_global_grid(cfg, stars, loaded_curves)
+    return {
+        "method": (
+            "Full-grid null period-search false-alarm calibration runs the real BLS search on unmodified "
+            "cached curves with no injection: a single-sector survey grid over 0.5-13 d for the weak_signal "
+            "star subset, plus the coarse 0.5-40 d multi-year global grid for the quiet multi-year stars. "
+            "The survey grid covers 8 durations and factor-2 frequency sampling; the multi-year grid uses "
+            "30-minute bins, one duration, factor 200 and only 4 curves. Each grid reports the fraction of "
+            "curves whose top peak depth SNR reaches each threshold. This calibration does not confirm any "
+            "candidate, does not cover the full 356-star survey, and cannot separate real weak astrophysical "
+            "signals or variability in unmodified curves from algorithmic false alarms."
+        ),
+        "thresholds": list(MULTI_YEAR_NULL_THRESHOLDS),
+        "survey_grid": survey,
+        "global_multi_year_grid": global_grid,
+        "runtime_s": time.time() - t_start,
+    }
+
+
+def _empty_null_period_search(cfg: config.SurveyConfig) -> dict[str, Any]:
+    empty = {
+        "method": "Not run because no multi-year stars were available.",
+        "status": "unavailable", "n_curves": 0, "n_stars": 0,
+        "grid": {
+            "pmin_days": float(cfg.pmin), "pmax_days": float(cfg.pmax),
+            "durations_days": [float(d) for d in cfg.durations],
+            "frequency_factor": float(cfg.frequency_factor), "oversample": int(cfg.oversample),
+            "n_periods_min": None, "n_periods_max": None, "total_trial_periods": 0,
+        },
+        "top_snr_min": None, "top_snr_median": None, "top_snr_max": None,
+        "thresholds": _null_threshold_rows([]), "cases": [], "errors": [], "runtime_s": 0.0,
+    }
+    return {
+        "method": "Not run because no multi-year stars were available.",
+        "thresholds": list(MULTI_YEAR_NULL_THRESHOLDS),
+        "survey_grid": dict(empty),
+        "global_multi_year_grid": dict(empty),
+        "runtime_s": 0.0,
+    }
 
 
 def _rate_row(cases: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
@@ -864,9 +1289,11 @@ def _multi_year_methods(
         "Real cached multi-year SPOC light curves are injected with periodic signals, re-flattened per "
         f"sector with the survey {cfg.flatten_window_days:g} d detrending filter, and vetted and classified "
         "at the known injected ephemeris with the extended-baseline code (transit.vet_transit_signal + "
-        "classify_candidate). Full period discovery is not rerun for the 256 known-ephemeris cases; a separate "
-        "limited blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement, while "
-        "the 20-40 d bin and a full multi-year global blind search are not tested."
+        "classify_candidate). Full period discovery is not rerun for the 256 known-ephemeris cases; a "
+        "separate blind subset (600 ppm, 3-20 d bins) runs 54-day BLS plus multi-year local refinement, a "
+        "separate 16-case coarse global multi-year grid (600 ppm, 0.5-40 d, 30-minute bins, frequency factor "
+        "200, single duration, top peak refined) includes the 20-40 d bin, and a full-grid null period search "
+        "checks unmodified survey and multi-year curves. A full-resolution factor-2 multi-year grid is not run."
     )
     period_bins = ", ".join(pb["key"] for pb in MULTI_YEAR_PERIOD_BINS)
     if ephemerides:
@@ -1173,6 +1600,21 @@ def _pixel_noisy_injection(
     return np.asarray(base, dtype=float) + component + noise
 
 
+def _pixel_neighbor_source_injection(
+    base: np.ndarray, signal_frac: np.ndarray, f0: float, psf: np.ndarray,
+    flux_ratio: float, timedel_s: float, rng: np.random.Generator,
+) -> np.ndarray:
+    """Add a continuous neighbouring source with its own out-of-transit flux and shot noise."""
+    out_flux = float(f0) * float(flux_ratio) * np.asarray(psf, dtype=float)
+    component = out_flux[None, :, :] * (1.0 + np.asarray(signal_frac, dtype=float))[:, None, None]
+    variance_rate = np.abs(component) / max(float(timedel_s), 1e-6)
+    noise = np.zeros_like(component)
+    mask = variance_rate > 0.0
+    if np.any(mask):
+        noise[mask] = rng.normal(0.0, np.sqrt(variance_rate[mask]))
+    return np.asarray(base, dtype=float) + component + noise
+
+
 def _pixel_offset_calibration(cases: list[dict[str, Any]], nominal_px: float) -> dict[str, Any]:
     n = len(cases)
     offsets = [float(c["offset_px"]) for c in cases if c.get("offset_px") is not None]
@@ -1278,6 +1720,16 @@ def _run_blend_pixel_check(
         noisy_controls["method"] = "Noisy on-target controls were not run because no TPF was loaded."
         empty_null = _summarize_pixel_null([])
         empty_null["cases"] = []
+        empty_real = _summarize_pixel_check([])
+        empty_real_controls = _summarize_pixel_controls([], MULTI_YEAR_PLANET_DEPTHS_PPM)
+        empty_real_controls["method"] = "Real-neighbour controls were not run because no TPF was loaded."
+        empty_real_check = {
+            "method": "Real-neighbour pixel check was not run because no TPF was loaded.",
+            "status": "unavailable", "seed": MULTI_YEAR_PIXEL_NOISE_SEED,
+            "flux_ratio": MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO, "sector": int(sector),
+            "n_cases": 0, "cases": [], "summary": empty_real,
+            "controls": empty_real_controls, "runtime_s": 0.0, "errors": [],
+        }
         empty_cal = {
             "method": "Offset-SNR and null calibration was not run because no TPF was loaded.",
             "offset_nominal_px": MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX,
@@ -1301,6 +1753,7 @@ def _run_blend_pixel_check(
                 "summary": _summarize_pixel_check([]), "controls": noisy_controls,
                 "runtime_s": 0.0, "errors": errors,
             },
+            "real_neighbor_check": empty_real_check,
             "calibration": empty_cal,
             "runtime_s": time.time() - t_start, "errors": errors,
         }
@@ -1454,6 +1907,102 @@ def _run_blend_pixel_check(
         log.warning("Noisy pixel check failed: %s", exc)
     noisy_runtime = time.time() - noisy_t0
 
+    real_t0 = time.time()
+    real_cases: list[dict[str, Any]] = []
+    real_controls: list[dict[str, Any]] = []
+    real_errors: list[str] = []
+    try:
+        for idx, case in enumerate(blend_cases):
+            info = loaded.get(str(case.get("star_id")))
+            if info is None:
+                continue
+            tpf = info["tpf"]
+            time_arr = np.asarray(tpf["time"], dtype=float)
+            period = float(case["injected_period_days"])
+            t0 = float(case["injected_t0"])
+            duration = float(case["injected_duration_hours"]) / 24.0
+            depth = float(case["injected_depth_ppm"]) * 1e-6
+            flux_ratio = float(MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO)
+            signal_frac = _periodic_injection(
+                time_arr, period, t0, depth / flux_ratio, duration, flat_frac=0.75,
+            )
+            base = np.asarray(tpf["flux"], dtype=float)
+            seed = MULTI_YEAR_PIXEL_NOISE_SEED + MULTI_YEAR_REAL_NEIGHBOR_SEED_OFFSET + idx
+            timedel_s = float(tpf.get("timedel_s") or 120.0)
+            f_inj = _pixel_neighbor_source_injection(
+                base, signal_frac, info["f0"], info["neighbor_unit"], flux_ratio,
+                timedel_s, np.random.default_rng(seed),
+            )
+            meas = _measure_pixel_difference_image(
+                {**tpf, "flux": f_inj}, period, t0, duration,
+                target_yx=info["target_yx"], sector=int(sector),
+            )
+            real_cases.append({
+                "star_id": case.get("star_id"), "tic": int(case["tic"]),
+                "period_bin": case.get("period_bin"),
+                "injected_period_days": period,
+                "injected_duration_hours": float(case["injected_duration_hours"]),
+                "injected_depth_ppm": float(case["injected_depth_ppm"]),
+                "neighbor_offset_px": MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX,
+                "neighbor_direction": list(MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION),
+                "neighbor_flux_ratio": flux_ratio,
+                "neighbor_in_transit_dimming_fraction": depth / flux_ratio,
+                "sector": int(sector), "noise_seed": int(seed), "timedel_s": timedel_s,
+                **meas,
+                "pixel_recovered": bool(meas.get("verdict") == "off_target"),
+                "centroid_label": case.get("label"),
+                "centroid_recovered": bool(case.get("recovered")),
+                "centroid_rejected": bool(case.get("rejected")),
+            })
+            del f_inj, base
+        for idx, case in enumerate(planet_cases):
+            info = loaded.get(str(case.get("star_id")))
+            if info is None:
+                continue
+            tpf = info["tpf"]
+            time_arr = np.asarray(tpf["time"], dtype=float)
+            period = float(case["injected_period_days"])
+            t0 = float(case["injected_t0"])
+            duration = float(case["injected_duration_hours"]) / 24.0
+            depth = float(case["injected_depth_ppm"]) * 1e-6
+            flux_ratio = 1.0
+            signal_frac = _periodic_injection(
+                time_arr, period, t0, depth / flux_ratio, duration, flat_frac=0.75,
+            )
+            base = np.asarray(tpf["flux"], dtype=float)
+            seed = MULTI_YEAR_PIXEL_NOISE_SEED + MULTI_YEAR_REAL_NEIGHBOR_CONTROL_SEED_OFFSET + idx
+            timedel_s = float(tpf.get("timedel_s") or 120.0)
+            f_inj = _pixel_neighbor_source_injection(
+                base, signal_frac, info["f0"], info["target_unit"], flux_ratio,
+                timedel_s, np.random.default_rng(seed),
+            )
+            meas = _measure_pixel_difference_image(
+                {**tpf, "flux": f_inj}, period, t0, duration,
+                target_yx=info["target_yx"], sector=int(sector),
+            )
+            real_controls.append({
+                "star_id": case.get("star_id"), "tic": int(case["tic"]),
+                "period_bin": case.get("period_bin"),
+                "injected_period_days": period,
+                "injected_duration_hours": float(case["injected_duration_hours"]),
+                "injected_depth_ppm": float(case["injected_depth_ppm"]),
+                "neighbor_flux_ratio": flux_ratio,
+                "neighbor_in_transit_dimming_fraction": depth / flux_ratio,
+                "sector": int(sector), "noise_seed": int(seed), "timedel_s": timedel_s,
+                **meas,
+                "off_target_flag": bool(meas.get("verdict") == "off_target"),
+                "detected": bool(
+                    meas.get("depth_snr") is not None
+                    and float(meas["depth_snr"]) >= pixel.DETECTION_SNR_MIN
+                    and float(meas.get("depth_ppm") or 0.0) > 0
+                ),
+            })
+            del f_inj, base
+    except Exception as exc:
+        real_errors.append(f"real-neighbour pixel check: {exc}")
+        log.warning("Real-neighbour pixel check failed: %s", exc)
+    real_runtime = time.time() - real_t0
+
     null_t0 = time.time()
     null_cases: list[dict[str, Any]] = []
     null_errors: list[str] = []
@@ -1499,10 +2048,14 @@ def _run_blend_pixel_check(
     noisy_status = "ok" if (len(noisy_cases) == len(blend_cases)
                             and len(noisy_controls) == len(planet_cases)
                             and not noisy_errors) else ("partial" if noisy_cases else "unavailable")
-    if noisy_status != "ok" or null_errors:
+    real_status = "ok" if (len(real_cases) == len(blend_cases)
+                           and len(real_controls) == len(planet_cases)
+                           and not real_errors) else ("partial" if real_cases else "unavailable")
+    if noisy_status != "ok" or real_status != "ok" or null_errors:
         if status == "ok":
             status = "partial"
         errors.extend(noisy_errors)
+        errors.extend(real_errors)
         errors.extend(null_errors)
     summary = _summarize_pixel_check(pixel_cases)
     controls = _summarize_pixel_controls(control_cases, MULTI_YEAR_PLANET_DEPTHS_PPM)
@@ -1537,9 +2090,10 @@ def _run_blend_pixel_check(
         },
         "null": {**null_summary, "cases": null_cases, "runtime_s": null_runtime},
         "caveat": (
-            "Formal per-pixel variance ignores pixel covariance, and the null trials cover only "
-            f"{len(null_cases)} fixed ephemerides on quiet stars without injection; they do not measure a "
-            "full period-search false-alarm rate and do not confirm any candidate."
+            "Formal per-pixel variance ignores pixel covariance, and these fixed-ephemeris null trials "
+            f"cover only {len(null_cases)} fixed ephemerides on quiet stars without injection; they do not "
+            "measure a period-search false-alarm rate (the separate full-grid null period-search block "
+            "does) and do not confirm any candidate."
         ),
     }
     noisy_check = {
@@ -1556,6 +2110,37 @@ def _run_blend_pixel_check(
         "summary": noisy_summary, "controls": noisy_controls_summary,
         "runtime_s": noisy_runtime, "errors": noisy_errors,
     }
+    real_summary = _summarize_pixel_check(real_cases)
+    real_controls_summary = _summarize_pixel_controls(real_controls, MULTI_YEAR_PLANET_DEPTHS_PPM)
+    real_controls_summary["method"] = (
+        f"Real-neighbour on-target controls: the unshifted target PSF is added at flux ratio 1 "
+        f"(its own out-of-transit flux and shot noise) at {_ppm_list_text(MULTI_YEAR_PLANET_DEPTHS_PPM)} ppm "
+        "into the same TPFs at the same ephemerides; off_target_flag uses the same thresholds as the blend "
+        "pixel channel."
+    )
+    real_check = {
+        "method": (
+            "Real-neighbour pixel-level difference-image check: the same 64 blend cases and 48 controls as "
+            "the idealized and synthetic-noisy channels, but each cadence and pixel adds a continuous "
+            f"neighbouring source PSF at {MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO:g} x the target aperture flux "
+            "with its own out-of-transit flux and independent Gaussian shot noise (variance per pixel = "
+            "|component| / timedel_s). The neighbour dims by the injected depth divided by the flux ratio so "
+            "the aperture dip equals the injected depth. Controls add the unshifted target PSF with its own "
+            "flux and shot noise at flux ratio 1. Base TPF pixels keep their own target and background "
+            "noise. The neighbour PSF is still a shifted target PSF, not a measured neighbour PSF; the flux "
+            "ratio is assumed, all cases use one Sector " f"{int(sector)} TPF per star, and formal errors "
+            "still ignore pixel covariance."
+        ),
+        "status": real_status, "seed": MULTI_YEAR_PIXEL_NOISE_SEED,
+        "flux_ratio": MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO,
+        "seed_offsets": {
+            "blend": MULTI_YEAR_REAL_NEIGHBOR_SEED_OFFSET,
+            "controls": MULTI_YEAR_REAL_NEIGHBOR_CONTROL_SEED_OFFSET,
+        },
+        "sector": int(sector), "n_cases": len(real_cases), "cases": real_cases,
+        "summary": real_summary, "controls": real_controls_summary,
+        "runtime_s": real_runtime, "errors": real_errors,
+    }
     runtime = time.time() - t_start
     log.info(
         "Blend pixel difference image: %d/%d off-target next to %d/%d centroid on the same cases; "
@@ -1568,7 +2153,8 @@ def _run_blend_pixel_check(
         "method": _blend_pixel_method(sector, len(pixel_cases), len(control_cases)),
         "status": status, "sector": int(sector), "stars": stars_info,
         "n_cases": len(pixel_cases), "cases": pixel_cases, "summary": summary,
-        "controls": controls, "noisy_check": noisy_check, "calibration": calibration,
+        "controls": controls, "noisy_check": noisy_check,
+        "real_neighbor_check": real_check, "calibration": calibration,
         "runtime_s": runtime, "errors": errors,
     }
 
@@ -1599,11 +2185,31 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
                                      if pb["key"] not in MULTI_YEAR_BLIND_PERIOD_BINS],
             "summary": _summarize_blind_discovery([]), "cases": [], "runtime_s": 0.0,
         }
+        empty_global = {
+            "method": _global_blind_method(cfg, [], 0), "status": "unavailable",
+            "n_cases": 0, "n_expected": 0, "n_stars": 0,
+            "depths_ppm": list(MULTI_YEAR_BLIND_PLANET_DEPTHS_PPM),
+            "period_bins": [pb["key"] for pb in MULTI_YEAR_PERIOD_BINS],
+            "excluded_period_bins": [],
+            "grid": {
+                "pmin_days": MULTI_YEAR_GLOBAL_PMIN, "pmax_days": MULTI_YEAR_GLOBAL_PMAX,
+                "bin_minutes": MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES,
+                "durations_days": [MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS],
+                "frequency_factor": MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR,
+                "oversample": int(cfg.oversample),
+                "trial_periods_per_case_min": None, "trial_periods_per_case_max": None,
+                "total_trial_periods": 0,
+                "refine": "extended-baseline local BLS on the full 2-minute flattened curve; top peak only",
+            },
+            "summary": _summarize_global_blind([], []), "cases": [], "runtime_s": 0.0,
+        }
         return {
             "method": "skipped: " + method_base, "stars": [], "ephemerides": [],
             "planet": blocks["planet"], "binary": blocks["binary"],
             "blend": {**blocks["blend"], "pixel_check": empty_pixel},
             "blind_discovery": empty_blind,
+            "global_blind": empty_global,
+            "null_period_search": _empty_null_period_search(cfg),
             "binary_diagnostics": _binary_diagnostic_pass([], [], cfg),
             "runtime_s": time.time() - t_start,
         }
@@ -1719,6 +2325,74 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
         "cases": blind_cases,
         "runtime_s": time.time() - blind_t0,
     }
+    global_t0 = time.time()
+    global_selected = [
+        c for c in cases["planet"]
+        if any(abs(float(c.get("injected_depth_ppm") or 0.0) - d) < 1e-9
+               for d in MULTI_YEAR_BLIND_PLANET_DEPTHS_PPM)
+    ]
+    global_cases: list[dict[str, Any]] = []
+    for known_case in global_selected:
+        pair = loaded_curves.get(str(known_case.get("star_id")))
+        if pair is None:
+            continue
+        star_loaded, procs_loaded = pair
+        ephem = {
+            "period_bin": known_case["period_bin"],
+            "period_days": float(known_case["injected_period_days"]),
+            "t0": float(known_case["injected_t0"]),
+            "duration_days": float(known_case["injected_duration_hours"]) / 24.0,
+        }
+        gcase = _run_global_blind_case(
+            star_loaded, procs_loaded, ephem, float(known_case["injected_depth_ppm"]), cfg,
+        )
+        gcase.update({
+            "known_label": known_case.get("label"),
+            "known_ephemeris_recovered": bool(known_case.get("recovered")),
+            "known_detected": bool(known_case.get("detected")),
+        })
+        global_cases.append(gcase)
+        log.info(
+            "  multi-year global blind %s TIC %d P=%.2f d -> selected %.3f d SNR %.1f (%s, %.1f s)",
+            star_loaded["id"], int(star_loaded["tic"]), gcase["injected_period_days"],
+            gcase.get("blind_refined_period_days") or 0.0, gcase.get("blind_snr") or 0.0,
+            "RECOVERED" if gcase.get("blind_period_recovered") else "missed", gcase["runtime_s"],
+        )
+    global_trials = [int(c.get("search_n_periods") or 0) for c in global_cases]
+    global_block = {
+        "method": _global_blind_method(cfg, global_cases, len({str(c.get("star_id")) for c in global_cases})),
+        "status": "ok" if global_cases and len(global_cases) == len(global_selected) else (
+            "partial" if global_cases else "unavailable"),
+        "n_cases": len(global_cases), "n_expected": len(global_selected),
+        "n_stars": len({str(c.get("star_id")) for c in global_cases}),
+        "depths_ppm": list(MULTI_YEAR_BLIND_PLANET_DEPTHS_PPM),
+        "period_bins": [pb["key"] for pb in MULTI_YEAR_PERIOD_BINS],
+        "excluded_period_bins": [],
+        "grid": {
+            "pmin_days": MULTI_YEAR_GLOBAL_PMIN, "pmax_days": MULTI_YEAR_GLOBAL_PMAX,
+            "bin_minutes": MULTI_YEAR_GLOBAL_BLIND_BIN_MINUTES,
+            "durations_days": [MULTI_YEAR_GLOBAL_BLIND_DURATION_DAYS],
+            "frequency_factor": MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR,
+            "oversample": int(cfg.oversample),
+            "trial_periods_per_case_min": min(global_trials) if global_trials else None,
+            "trial_periods_per_case_max": max(global_trials) if global_trials else None,
+            "total_trial_periods": sum(global_trials),
+            "refine": "extended-baseline local BLS on the full 2-minute flattened curve; top peak only",
+        },
+        "summary": _summarize_global_blind(global_cases, blind_cases),
+        "cases": global_cases,
+        "runtime_s": time.time() - global_t0,
+    }
+    log.info("Multi-year global blind: %d/%d recovered including 20-40 d (%.1f s, %d trials)",
+             global_block["summary"]["overall"]["recovered"], len(global_cases),
+             global_block["runtime_s"], sum(global_trials))
+    null_t0 = time.time()
+    null_period_search = _run_null_period_search(cfg, records, stars, loaded_curves)
+    null_period_search["runtime_s"] = time.time() - null_t0
+    log.info("Null period search: survey %d curves, global %d curves (%.1f s)",
+             null_period_search["survey_grid"]["n_curves"],
+             null_period_search["global_multi_year_grid"]["n_curves"],
+             null_period_search["runtime_s"])
     binary_diagnostics = _binary_diagnostic_pass(cases["binary"], cases["planet"], cfg)
     method_base, planet_method, binary_method, blend_method = _multi_year_methods(cfg, ephemerides)
     blocks["planet"] = {
@@ -1751,6 +2425,8 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
         "binary": blocks["binary"],
         "blend": blocks["blend"],
         "blind_discovery": blind_block,
+        "global_blind": global_block,
+        "null_period_search": null_period_search,
         "binary_diagnostics": binary_diagnostics,
         "runtime_s": runtime,
     }
@@ -1770,8 +2446,11 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
                 and (my.get("blend") or {}).get("cases")
                 and isinstance((my.get("blend") or {}).get("pixel_check"), dict)
                 and isinstance(((my.get("blend") or {}).get("pixel_check") or {}).get("noisy_check"), dict)
+                and isinstance(((my.get("blend") or {}).get("pixel_check") or {}).get("real_neighbor_check"), dict)
                 and isinstance(((my.get("blend") or {}).get("pixel_check") or {}).get("calibration"), dict)
                 and isinstance(my.get("blind_discovery"), dict)
+                and isinstance(my.get("global_blind"), dict)
+                and isinstance(my.get("null_period_search"), dict)
                 and isinstance(my.get("binary_diagnostics"), dict)
             ):
                 log.info("Validation results already exist (use force=True to rerun).")
@@ -1794,7 +2473,7 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
         "notes": [
             "These tests check that the search and vetting code recover signals it should find; they do not validate individual new candidates.",
             "Single-sector injection tests use the same primary sector and BLS grid as the first-pass survey.",
-            "Multi-year injection tests inject known ephemerides into real multi-year light curves and measure extended-baseline vetting and classification; only a limited 12-case blind subset at 600 ppm in the 3-20 d bins reruns period discovery (54-day BLS plus multi-year local refinement), and the 20-40 d bin and full multi-year global BLS are not tested. Blend recovery reports the light-curve centroid channel and, next to it, a pixel-level difference-image channel on a 64-case single-sector TPF subset, plus a noisy shot-noise repeat and offset-SNR/null calibration; the candidate pixel screen and Gaia-neighbour checks are separate. Binary diagnostics replay alternate odd/even and V-shape conditions on the measured cases without changing confirmation rules or labels.",
+            "Multi-year injection tests inject known ephemerides into real multi-year light curves and measure extended-baseline vetting and classification; a 12-case blind subset at 600 ppm in the 3-20 d bins reruns period discovery (54-day BLS plus multi-year local refinement), and a separate 16-case coarse global multi-year BLS grid covers 0.5-40 d including 20-40 d (30-minute bins, one fixed duration, frequency factor 200, top peak refined; a full-resolution factor-2 multi-year grid is not run). A full-grid null period-search calibration runs the real search on unmodified weak-signal single-sector curves and on the 4 quiet multi-year curves; it is not a full-survey rate and cannot separate real weak signals from algorithmic false alarms. Blend recovery reports the light-curve centroid channel and, next to it, a pixel-level difference-image channel on a 64-case single-sector TPF subset, plus a synthetic shot-noise repeat, a real-neighbour source repeat with its own out-of-transit flux and shot noise (assumed flux ratio, shifted target PSF), and offset-SNR/null calibration; the candidate pixel screen and Gaia-neighbour checks are separate. Binary diagnostics replay alternate odd/even and V-shape conditions on the measured cases without changing confirmation rules or labels.",
         ],
     }
     VALIDATION_PATH.write_text(json.dumps(json_clean(out), indent=1))
