@@ -721,14 +721,20 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
   a deterministic ±5% offset; periods 3.70–29.72 d). Duration follows the survey law
   `clip(0.10 (P/3.7)^(1/3) R_*^(2/3), 0.05, 0.22)` d, and the epoch maximizes fully
   covered transits with out-of-transit baselines inside the observed sectors. Covered
-  transits are 22–26, 12–16, 7–8 and 4 per ephemeris, grouped as 1–4, 5–9, 10–19 and
+  transits are 22–26, 13–16, 7–8 and 4 per ephemeris, grouped as 1–4, 5–9, 10–19 and
   20+ transits. Each case records the label, confidence, hard/warning flags, event
   and shape metrics, centroid shift, and whether the signal was detected (event depth
   SNR ≥ 7.5 and ≥ 2 detected epochs); a case is `recovered` when its label equals the
   expected class (`planet_candidate`, `eclipsing_binary_candidate` or `blend_candidate`)
-  and `rejected` when it is not labelled `planet_candidate`. Every slice publishes `n`,
-  `recovered`, `rate`, `detected`, `detection_rate`, `rejected`, `rejection_rate` and
-  `label_counts`; binary slices also split by channel.
+  and `rejected` (also published as `not_planet_candidate`) when it is not labelled
+  `planet_candidate`; for planet injections this is the planet-miss rate. Every slice
+  publishes `n`, `recovered`, `rate`, `detected`, `detection_rate`, `rejected`,
+  `rejection_rate`, `not_planet_candidate`, `not_planet_candidate_rate` and
+  `label_counts`; binary slices also split by channel. Covered-transit slices are 1–4,
+  5–9, 10–19 and 20+; a zero-transit case would be counted in 1–4 so slice counts always
+  sum to the overall n. The `/methods` page shows each slice's recovered,
+  not-labelled-planet and detected rates plus final label counts; the home page shows
+  recovery rates by depth, period and covered-transit count.
   * **Planets (300, 600, 1200 ppm):** **43/48 (89.6%) recovered**, **46/48 (95.8%)
     detected**. By depth: 300 ppm 13/16 (81.3%), 600 ppm 15/16 (93.8%), 1200 ppm 15/16
     (93.8%). By period: 3–5 d 12/12, 5–10 d 9/12 (75.0%), 10–20 d 12/12, 20–40 d 10/12
@@ -767,7 +773,7 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
     3–5 d 7/16, 5–10 d 7/16, 10–20 d 8/16, 20–40 d 8/16 (43.8–50.0%). By covered-transit
     count: 1–4 8/16, 5–9 8/16, 10–19 7/16, 20+ 7/16. Label mix: 30 `blend_candidate`,
     32 `planet_candidate`, 2 `eclipsing_binary_candidate`.
-  * The multi-year stage runs 256 cases in 133 s in this environment; the full
+  * The multi-year stage runs 256 cases in 139 s in this environment; the full
     `oso validate --force` run took about 4 minutes. Unit tests cover the injection
     profile and channels, duration law, coverage scoring, star selection, slice
     summaries, cache gating, an end-to-end synthetic multi-year run, and repo-level
@@ -857,7 +863,7 @@ check (no network), always recomputes, writes `results/dossiers.json` and copies
 The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`. `oso validate`
 writes `results/validation.json`; without `--force` a cached file is reused only when the
 positive-control, single-sector injection and all three multi-year injection blocks have
-cases, and `--force` recomputes. The 256-case multi-year stage took 133 s here and the
+cases, and `--force` recomputes. The 256-case multi-year stage took 139 s here and the
 full validate run about 4 minutes.
 
 ## 8. Known limitations

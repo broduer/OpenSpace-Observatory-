@@ -1012,10 +1012,12 @@ export default function MethodsPage() {
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
             The quietest four weak-signal stars with four cached sectors each (5.8&ndash;8.0 year baselines) had
             synthetic signals added to their real light curves, which were then re-flattened per sector and
-            vetted and classified at the injected ephemeris with the extended-baseline code. Each block below
-            gives the recovery rate (correct label) and sample size by injected depth, period bin and covered
-            transit count; the overall cards also show the signal-detection rate for planets and the
-            not-labelled-planet rate for binary and blend false positives.
+            vetted and classified at the known injected ephemeris with the extended-baseline code. Blind
+            period discovery is covered by the single-sector test; extended-baseline period refinement is not
+            tested here. Each block below gives the recovery rate (correct label) and sample size by injected
+            depth, period bin and covered transit count, plus the not-labelled-planet and detected rates for
+            every slice and the final label counts; the overall cards also show the signal-detection rate for
+            planets and the not-labelled-planet rate for binary and blend false positives.
           </p>
           <div className="mt-6">
             <MultiYearValidation data={multiYear ?? {}} />

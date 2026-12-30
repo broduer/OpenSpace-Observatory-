@@ -37,6 +37,7 @@ MULTI_YEAR_BINARY_DEPTHS_PPM = (3000.0, 6000.0, 12000.0)
 MULTI_YEAR_BLEND_DEPTHS_PPM = (3000.0, 6000.0, 12000.0, 24000.0)
 MULTI_YEAR_BINARY_SUBTYPES = ("secondary_eclipse", "odd_even", "v_shape")
 MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX = 3.0
+MULTI_YEAR_ARCSEC_PER_PIXEL = 21.0
 MULTI_YEAR_DURATION_MIN_DAYS = 0.05
 MULTI_YEAR_DURATION_MAX_DAYS = 0.22
 MULTI_YEAR_V_SHAPE_FLAT_FRACTION = 0.02
@@ -410,10 +411,10 @@ def _plan_multi_year_ephemerides(
         t0, n_full, n_total = _choose_transit_epoch(time, period, duration, phase_hint)
         events = transit.measure_events(time, stitched["flux"], period, t0, duration)
         out.append({
-            "period_bin": pb["key"], "period_min_days": pb["lo"], "period_max_days": pb["hi"],
+            "period_bin": pb["key"],
             "period_days": period, "t0": t0, "duration_days": duration,
             "duration_hours": duration * 24.0, "n_transits_full": n_full,
-            "n_transits_covered": len(events), "n_predicted_windows": n_total,
+            "n_transits_covered": len(events),
         })
     return out
 
@@ -576,6 +577,8 @@ def _rate_row(cases: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "detection_rate": (detected / n) if n else None,
         "rejected": rejected,
         "rejection_rate": (rejected / n) if n else None,
+        "not_planet_candidate": rejected,
+        "not_planet_candidate_rate": (rejected / n) if n else None,
         "label_counts": dict(sorted(labels.items())),
     }
 
@@ -584,6 +587,8 @@ def _transit_bin_key(n_transits: int) -> str | None:
     for tb in MULTI_YEAR_TRANSIT_BINS:
         if n_transits >= tb["min"] and (tb["max"] is None or n_transits <= tb["max"]):
             return tb["key"]
+    if MULTI_YEAR_TRANSIT_BINS:
+        return MULTI_YEAR_TRANSIT_BINS[0]["key"]
     return None
 
 
@@ -618,35 +623,65 @@ def _summarize_multi_year_cases(
     return summary
 
 
+def _ppm_list_text(values: tuple[float, ...]) -> str:
+    parts = [f"{float(v):g}" for v in values]
+    if len(parts) <= 1:
+        return parts[0] if parts else "none"
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _multi_year_methods(
+    cfg: config.SurveyConfig, ephemerides: list[dict[str, Any]],
+) -> tuple[str, str, str, str]:
+    method_base = (
+        "Real cached multi-year SPOC light curves are injected with periodic signals, re-flattened per "
+        f"sector with the survey {cfg.flatten_window_days:g} d detrending filter, and vetted and classified "
+        "at the known injected ephemeris with the extended-baseline code (transit.vet_transit_signal + "
+        "classify_candidate). Period discovery is not rerun here and extended-baseline period refinement "
+        "is not tested; the single-sector blind BLS injection test covers discovery."
+    )
+    period_bins = ", ".join(pb["key"] for pb in MULTI_YEAR_PERIOD_BINS)
+    if ephemerides:
+        periods = [float(e["period_days"]) for e in ephemerides]
+        coverage = []
+        for pb in MULTI_YEAR_PERIOD_BINS:
+            values = [int(e["n_transits_covered"]) for e in ephemerides if e["period_bin"] == pb["key"]]
+            lo, hi = (min(values), max(values)) if values else (0, 0)
+            coverage.append(f"{lo}" if lo == hi else f"{lo}-{hi}")
+        ephemeris_text = (
+            f"periods {min(periods):.1f}-{max(periods):.1f} d (period bins {period_bins}; "
+            f"{', '.join(coverage)} covered transits)"
+        )
+    else:
+        ephemeris_text = f"period bins {period_bins}"
+    planet_method = (
+        f"Trapezoidal planets at {_ppm_list_text(MULTI_YEAR_PLANET_DEPTHS_PPM)} ppm with the survey duration "
+        f"law, {ephemeris_text}. Recovered means labelled planet_candidate; detected means event depth SNR "
+        f">= {cfg.detection_snr:g} with at least two individually detected epochs."
+    )
+    binary_method = (
+        f"Eclipsing-binary false positives at {_ppm_list_text(MULTI_YEAR_BINARY_DEPTHS_PPM)} ppm: secondary "
+        f"eclipse at phase 0.5 with {MULTI_YEAR_SECONDARY_RATIO * 100:g}% of the primary depth, odd/even "
+        f"alternating depths (100%/{MULTI_YEAR_ODD_EVEN_SCALE * 100:g}%), and grazing V-shaped eclipses "
+        f"(flat-bottom fraction {MULTI_YEAR_V_SHAPE_FLAT_FRACTION:g}). Recovered means labelled "
+        "eclipsing_binary_candidate; rejected means not labelled planet_candidate."
+    )
+    blend_method = (
+        f"Blend false positives at {_ppm_list_text(MULTI_YEAR_BLEND_DEPTHS_PPM)} ppm: diluted transit-like "
+        "dips with an in-transit photocenter shift equal to observed depth x "
+        f"{MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX:g} pixels (a neighbour "
+        f"{MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX * MULTI_YEAR_ARCSEC_PER_PIXEL:g} arcsec from the target; "
+        "light-curve centroid channel only, with no Gaia neighbour metadata). Recovered means labelled "
+        "blend_candidate; rejected means not labelled planet_candidate."
+    )
+    return method_base, planet_method, binary_method, blend_method
+
+
 def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[str, Any]:
     t_start = time.time()
     records = json.loads(VETTED_RAW_PATH.read_text()) if VETTED_RAW_PATH.exists() else []
     stars = _select_multi_year_stars(records, n_stars=n_stars)
-    method_base = (
-        "Real cached multi-year SPOC light curves are injected with periodic signals, re-flattened per "
-        "sector with the survey 0.75 d detrending filter, and vetted and classified at the injected "
-        "ephemeris with the extended-baseline code (transit.vet_transit_signal + classify_candidate). "
-        "Ephemerides are known here, so this tests multi-year vetting and classification sensitivity; "
-        "period discovery is tested separately by the single-sector blind BLS injection test."
-    )
-    planet_method = (
-        "Trapezoidal planets at 300, 600 and 1200 ppm with the survey duration law, periods 3.7-29.7 d "
-        "(period bins 3-5, 5-10, 10-20 and 20-40 d; 4, 7-8, 12-16 and 22-26 covered transits). "
-        "Recovered means labelled planet_candidate; detected means event depth SNR >= 7.5 with at least "
-        "two individually detected epochs."
-    )
-    binary_method = (
-        "Eclipsing-binary false positives at 3000, 6000 and 12000 ppm with three channels: secondary "
-        "eclipses at phase 0.5 with 30% of the primary depth, odd/even alternating depths (100%/55%), "
-        "and grazing V-shaped eclipses (flat-bottom fraction 0.02). Recovered means labelled "
-        "eclipsing_binary_candidate; rejected means not labelled planet_candidate."
-    )
-    blend_method = (
-        "Blend false positives at 3000, 6000, 12000 and 24000 ppm: diluted transit-like dips with an "
-        "in-transit photocenter shift equal to observed depth x 3.0 pixels (a neighbour 63 arcsec from "
-        "the target; light-curve centroid channel only, with no Gaia neighbour metadata). Recovered "
-        "means labelled blend_candidate; rejected means not labelled planet_candidate."
-    )
+    method_base, planet_method, binary_method, blend_method = _multi_year_methods(cfg, [])
     blocks = {
         "planet": {"method": planet_method, "summary": _summarize_multi_year_cases([], MULTI_YEAR_PLANET_DEPTHS_PPM),
                    "cases": [], "runtime_s": 0.0},
@@ -721,6 +756,7 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
                          star["id"], star["tic"], case["injected_period_days"], depth_ppm,
                          case["label"], ",".join(case["hard_flags"]) or "no hard flag")
 
+    method_base, planet_method, binary_method, blend_method = _multi_year_methods(cfg, ephemerides)
     blocks["planet"] = {
         "method": planet_method,
         "summary": _summarize_multi_year_cases(cases["planet"], MULTI_YEAR_PLANET_DEPTHS_PPM),

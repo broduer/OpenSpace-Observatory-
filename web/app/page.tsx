@@ -913,9 +913,9 @@ export default function HomePage() {
               </div>
               <p className="mb-4 mt-1.5 max-w-3xl text-sm leading-relaxed text-mist-400">
                 Planets, eclipsing binaries and blends were injected into real four-sector light curves with
-                baselines of 5.8&ndash;8.0 years and vetted with the extended-baseline code. Rates below are
-                recovered / injected for planets and flagged as planets, binaries or blends; the detailed tables
-                also show the not-labelled-planet rate for false positives.
+                baselines of 5.8&ndash;8.0 years and vetted and classified at the known injected ephemeris with
+                the extended-baseline code. Rates below are recovered / injected. The Methods page tables also
+                show, for every slice, the not-labelled-planet rate, the detected rate and the final label counts.
               </p>
               <MultiYearValidation data={multiYear ?? {}} compact />
             </div>

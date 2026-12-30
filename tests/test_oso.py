@@ -2522,10 +2522,39 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertGreater(float(t0), 0.0)
         self.assertLess(float(t0), 14.2)
 
+    def test_method_text_uses_constants_and_ephemerides(self):
+        ephems = [{"period_bin": "10-20 d", "period_days": 12.0, "n_transits_covered": 7},
+                  {"period_bin": "10-20 d", "period_days": 14.0, "n_transits_covered": 9}]
+        bins = ({"key": "10-20 d", "lo": 10.0, "hi": 20.0, "center": 14.2},)
+        with mock.patch.object(validate, "MULTI_YEAR_PERIOD_BINS", bins), \
+             mock.patch.object(validate, "MULTI_YEAR_PLANET_DEPTHS_PPM", (111.0, 222.0)), \
+             mock.patch.object(validate, "MULTI_YEAR_BINARY_DEPTHS_PPM", (3333.0,)), \
+             mock.patch.object(validate, "MULTI_YEAR_BLEND_DEPTHS_PPM", (4444.0,)), \
+             mock.patch.object(validate, "MULTI_YEAR_ODD_EVEN_SCALE", 0.6):
+            base, planet, binary, blend = validate._multi_year_methods(config.DEFAULT_CONFIG, ephems)
+            empty_base, empty_planet, _, _ = validate._multi_year_methods(config.DEFAULT_CONFIG, [])
+        self.assertIn("known injected ephemeris", base)
+        self.assertIn("extended-baseline period refinement is not tested", base)
+        self.assertIn("111 and 222 ppm", planet)
+        self.assertIn("periods 12.0-14.0 d", planet)
+        self.assertIn("7-9 covered transits", planet)
+        self.assertIn(">= 7.5", planet)
+        self.assertIn("10-20 d", empty_planet)
+        self.assertIn("period bins 10-20 d", empty_planet)
+        self.assertNotIn("periods 12.0-14.0 d", empty_planet)
+        self.assertIn("3333 ppm", binary)
+        self.assertIn("100%/60%", binary)
+        self.assertIn("4444 ppm", blend)
+        self.assertIn("depth x 3 pixels", blend)
+        self.assertIn("63 arcsec", blend)
+        self.assertEqual(base, empty_base)
+
     def test_rate_summary_slices_are_complete(self):
         cases = [
             {"injected_depth_ppm": 300.0, "period_bin": "3-5 d", "n_transits": 3, "label": "planet_candidate",
              "recovered": True, "detected": True, "rejected": False},
+            {"injected_depth_ppm": 300.0, "period_bin": "3-5 d", "n_transits": 0, "label": "weak_signal",
+             "recovered": False, "detected": False, "rejected": True},
             {"injected_depth_ppm": 600.0, "period_bin": "5-10 d", "n_transits": 8, "label": "weak_signal",
              "recovered": False, "detected": False, "rejected": True},
             {"injected_depth_ppm": 600.0, "period_bin": "10-20 d", "n_transits": 15, "label": "inconsistent_signal",
@@ -2535,13 +2564,16 @@ class TestValidationMultiYear(unittest.TestCase):
         ]
         summary = validate._summarize_multi_year_cases(cases, (300.0, 600.0, 1200.0))
         overall = summary["overall"]
-        self.assertEqual(overall["n"], 4)
+        self.assertEqual(overall["n"], 5)
         self.assertEqual(overall["recovered"], 2)
-        self.assertAlmostEqual(overall["rate"], 0.5)
+        self.assertAlmostEqual(overall["rate"], 0.4)
         self.assertEqual(overall["detected"], 3)
-        self.assertEqual(overall["rejected"], 2)
-        self.assertAlmostEqual(overall["rejection_rate"], 0.5)
-        self.assertEqual(overall["label_counts"], {"inconsistent_signal": 1, "planet_candidate": 2, "weak_signal": 1})
+        self.assertAlmostEqual(overall["detection_rate"], 0.6)
+        self.assertEqual(overall["rejected"], 3)
+        self.assertAlmostEqual(overall["rejection_rate"], 0.6)
+        self.assertEqual(overall["not_planet_candidate"], 3)
+        self.assertAlmostEqual(overall["not_planet_candidate_rate"], 0.6)
+        self.assertEqual(overall["label_counts"], {"inconsistent_signal": 1, "planet_candidate": 2, "weak_signal": 2})
         for key in ("by_depth", "by_period", "by_transits"):
             rows = summary[key]
             self.assertEqual(sum(r["n"] for r in rows), overall["n"])
@@ -2549,15 +2581,21 @@ class TestValidationMultiYear(unittest.TestCase):
                 self.assertEqual(row["recovered"] + (row["n"] - row["recovered"]), row["n"])
                 if row["n"]:
                     self.assertAlmostEqual(row["rate"], row["recovered"] / row["n"])
+                    self.assertEqual(row["not_planet_candidate"], row["rejected"])
+                    self.assertAlmostEqual(row["not_planet_candidate_rate"], row["rejection_rate"])
                 else:
                     self.assertIsNone(row["rate"])
                 self.assertEqual(sum(row["label_counts"].values()), row["n"])
-        self.assertEqual([r["n"] for r in summary["by_depth"]], [1, 2, 1])
-        self.assertEqual([r["n"] for r in summary["by_period"]], [1, 1, 1, 1])
-        self.assertEqual([r["n"] for r in summary["by_transits"]], [1, 1, 1, 1])
+        self.assertEqual([r["n"] for r in summary["by_depth"]], [2, 2, 1])
+        self.assertEqual([r["n"] for r in summary["by_period"]], [2, 1, 1, 1])
+        self.assertEqual([r["n"] for r in summary["by_transits"]], [2, 1, 1, 1])
         self.assertEqual([r["transits_bin"] for r in summary["by_transits"]], ["1-4", "5-9", "10-19", "20+"])
+        self.assertEqual(validate._transit_bin_key(0), "1-4")
         self.assertNotIn("by_subtype", summary)
-        self.assertIsNone(validate._transit_bin_key(0))
+        empty = validate._rate_row([], depth_ppm=300.0)
+        self.assertEqual(empty["n"], 0)
+        self.assertIsNone(empty["rate"])
+        self.assertIsNone(empty["not_planet_candidate_rate"])
 
     def test_select_stars_prefers_quiet_weak_signals(self):
         with tempfile.TemporaryDirectory() as td:
@@ -2625,7 +2663,7 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertAlmostEqual(ephem["period_days"], 14.2 * 0.95, places=9)
             self.assertGreaterEqual(ephem["n_transits_full"], 1)
             self.assertGreaterEqual(ephem["n_transits_covered"], 2)
-            self.assertGreater(ephem["n_transits_covered"], ephem["n_transits_full"] - 1)
+            self.assertGreaterEqual(ephem["n_transits_covered"], ephem["n_transits_full"])
 
             planet = result["planet"]
             self.assertEqual(len(planet["cases"]), 1)
@@ -2654,7 +2692,9 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertEqual(sec["binary_secondary_ratio"], validate.MULTI_YEAR_SECONDARY_RATIO)
             self.assertIsNone(sec["injected_centroid_shift_px"])
             for case in binary["cases"]:
+                self.assertEqual(case["label"], "eclipsing_binary_candidate")
                 self.assertEqual(case["recovered"], case["label"] == "eclipsing_binary_candidate")
+                self.assertTrue(case["recovered"])
                 self.assertEqual(case["rejected"], case["label"] != "planet_candidate")
                 self.assertEqual(case["n_sectors"], 4)
 
@@ -2667,6 +2707,8 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertAlmostEqual(bc["injected_centroid_shift_px"], 12000e-6 * 3.0, places=6)
             self.assertGreater(bc["centroid_offset_px"], 0.02)
             self.assertEqual(bc["neighbor_offset_px"], 3.0)
+            self.assertEqual(blend["summary"]["overall"]["not_planet_candidate"], 1)
+            self.assertAlmostEqual(blend["summary"]["overall"]["not_planet_candidate_rate"], 1.0)
             for kind in ("planet", "binary", "blend"):
                 summary = result[kind]["summary"]
                 overall = summary["overall"]
@@ -2736,6 +2778,12 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("Multi-year injection tests inject known ephemerides", notes)
         self.assertIn("do not rerun period discovery", notes)
         self.assertIn("centroid channel only", notes)
+        method = self.my["method"]
+        self.assertIn("known injected ephemeris", method)
+        self.assertIn("extended-baseline period refinement is not tested", method)
+        self.assertIn("300, 600 and 1200 ppm", self.my["planet"]["method"])
+        self.assertIn("3000, 6000 and 12000 ppm", self.my["binary"]["method"])
+        self.assertIn("3000, 6000, 12000 and 24000 ppm", self.my["blend"]["method"])
 
     def test_stars_and_ephemerides_cover_multi_year_baseline(self):
         stars = self.my["stars"]
@@ -2766,8 +2814,38 @@ class TestValidationWebData(unittest.TestCase):
                 cases = block["cases"]
                 self.assertEqual(len(cases), n_expected)
                 self.assertIn("method", block)
-                self.assertEqual(block["summary"], validate._summarize_multi_year_cases(cases, depths, subtypes))
                 summary = block["summary"]
+                self.assertEqual(summary, validate._summarize_multi_year_cases(cases, depths, subtypes))
+
+                def manual(rows):
+                    return {
+                        "n": len(rows),
+                        "recovered": sum(1 for c in rows if c["recovered"]),
+                        "detected": sum(1 for c in rows if c["detected"]),
+                        "rejected": sum(1 for c in rows if c["rejected"]),
+                    }
+
+                def check_row(row, rows):
+                    expected = manual(rows)
+                    for field, value in expected.items():
+                        self.assertEqual(row[field], value, field)
+                    self.assertEqual(row["not_planet_candidate"], expected["rejected"])
+                    self.assertAlmostEqual(row["rate"], expected["recovered"] / expected["n"], places=12)
+                    self.assertAlmostEqual(row["detection_rate"], expected["detected"] / expected["n"], places=12)
+                    self.assertAlmostEqual(row["rejection_rate"], expected["rejected"] / expected["n"], places=12)
+                    self.assertAlmostEqual(row["not_planet_candidate_rate"], expected["rejected"] / expected["n"], places=12)
+                    self.assertEqual(sum(row["label_counts"].values()), expected["n"])
+
+                check_row(summary["overall"], cases)
+                for row in summary["by_depth"]:
+                    check_row(row, [c for c in cases if c["injected_depth_ppm"] == row["depth_ppm"]])
+                for row in summary["by_period"]:
+                    check_row(row, [c for c in cases if c["period_bin"] == row["period_bin"]])
+                for row in summary["by_transits"]:
+                    check_row(row, [c for c in cases if validate._transit_bin_key(int(c["n_transits"])) == row["transits_bin"]])
+                if subtypes:
+                    for row in summary["by_subtype"]:
+                        check_row(row, [c for c in cases if c["binary_subtype"] == row["subtype"]])
                 overall = summary["overall"]
                 self.assertEqual(overall["n"], n_expected)
                 self.assertGreater(overall["recovered"], 0)
@@ -2821,6 +2899,20 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual(planet["label_counts"].get("planet_candidate"), planet["recovered"])
         self.assertEqual(binary["label_counts"].get("eclipsing_binary_candidate"), binary["recovered"])
         self.assertEqual(blend["label_counts"].get("blend_candidate"), blend["recovered"])
+        self.assertEqual(planet["not_planet_candidate"], planet["rejected"])
+        self.assertAlmostEqual(binary["not_planet_candidate_rate"], binary["rejection_rate"], places=12)
+        self.assertAlmostEqual(blend["not_planet_candidate_rate"], blend["rejection_rate"], places=12)
+        sub = {r["subtype"]: r for r in self.my["binary"]["summary"]["by_subtype"]}
+        self.assertEqual((sub["secondary_eclipse"]["recovered"], sub["secondary_eclipse"]["n"]), (48, 48))
+        self.assertEqual((sub["odd_even"]["recovered"], sub["odd_even"]["label_counts"].get("inconsistent_signal", 0)), (31, 17))
+        self.assertEqual((sub["v_shape"]["recovered"], sub["v_shape"]["label_counts"].get("planet_candidate", 0)), (22, 26))
+        blend_depth = {r["depth_ppm"]: r for r in self.my["blend"]["summary"]["by_depth"]}
+        for depth in (3000.0, 6000.0):
+            self.assertEqual(blend_depth[depth]["label_counts"], {"planet_candidate": 16})
+            self.assertEqual(blend_depth[depth]["rejected"], 0)
+        self.assertEqual(blend_depth[12000.0]["label_counts"], {"blend_candidate": 16})
+        self.assertEqual(blend_depth[24000.0]["label_counts"],
+                         {"blend_candidate": 14, "eclipsing_binary_candidate": 2})
 
     def test_summary_and_methods_describe_multi_year_validation(self):
         compact = self.summary["validation"]["multi_year_injection"]
@@ -2830,14 +2922,33 @@ class TestValidationWebData(unittest.TestCase):
             self.assertIn("method", compact[kind])
         methods = " ".join(self.summary["methods"])
         self.assertIn("Multi-year injection-recovery uses four quiet weak-signal stars", methods)
-        self.assertIn("eclipsing-binary false positives", methods)
-        self.assertIn("blend false positives", methods)
+        self.assertIn("eclipsing-binary false positives at 3000, 6000 and 12000 ppm", methods)
+        self.assertIn("blend false positives at 3000, 6000, 12000 and 24000 ppm", methods)
+        self.assertIn("known injected ephemeris", methods)
+        self.assertIn("period discovery is not rerun", methods)
+        self.assertIn("observed depth x 3 px", methods)
         caveats = " ".join(self.summary["caveats"])
         self.assertIn("Multi-year injection tests inject known ephemerides", caveats)
         self.assertIn("0.02 px", caveats)
         self.assertIn("dedicated single-transit search", caveats)
         self.assertIn("193 unflagged survey stars were not scanned", caveats)
         self.assertIn("32.5% at 1200 ppm", caveats)
+
+    def test_dashboard_copy_states_known_ephemeris_and_shows_false_positive_rates(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        comp = " ".join((root / "web/components/MultiYearValidation.tsx").read_text().split())
+        home = " ".join((root / "web/app/page.tsx").read_text().split())
+        methods_page = " ".join((root / "web/app/methods/page.tsx").read_text().split())
+        self.assertIn("known injected ephemeris", comp)
+        self.assertIn("extended-baseline period refinement is not tested here", comp)
+        self.assertIn("Not planet", comp)
+        self.assertIn("Final labels:", comp)
+        self.assertIn("not-labelled-planet and detected rates", comp)
+        self.assertNotIn("Period refinement and blind discovery are covered by the single-sector test", comp)
+        self.assertIn("known injected ephemeris", home)
+        self.assertIn("not-labelled-planet rate, the detected rate and the final label counts", home)
+        self.assertIn("extended-baseline period refinement is not tested here", methods_page)
+        self.assertIn("final label counts", methods_page)
 
 
 class TestDossiers(unittest.TestCase):

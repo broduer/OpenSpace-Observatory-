@@ -125,6 +125,65 @@ def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any
     }
 
 
+_NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
+
+
+def _validation_method_text(validation: dict[str, Any]) -> str:
+    my = validation.get("multi_year_injection") or {}
+    stars = my.get("stars") or []
+    single = (
+        "Validation: the same search code is run on known TOIs (positive control) and on real light curves "
+        "with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery)."
+    )
+    if not stars:
+        return single
+    baselines = [float(s.get("baseline_years") or 0.0) for s in stars]
+    baseline_text = f"{min(baselines):.1f}-{max(baselines):.1f} yr"
+    sector_counts = sorted({len(s.get("sectors") or []) for s in stars})
+    sector_text = "/".join(str(n) for n in sector_counts)
+    n_word = _NUMBER_WORDS.get(len(stars), str(len(stars)))
+    planet = my.get("planet") or {}
+    binary = my.get("binary") or {}
+    blend = my.get("blend") or {}
+
+    def depths(block: dict[str, Any]) -> str:
+        rows = (block.get("summary") or {}).get("by_depth") or []
+        parts = [f"{float(r.get('depth_ppm')):g}" for r in rows if r.get("depth_ppm") is not None]
+        if len(parts) <= 1:
+            return parts[0] if parts else "none"
+        return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+    def bins(block: dict[str, Any]) -> str:
+        rows = (block.get("summary") or {}).get("by_period") or []
+        return ", ".join(str(r.get("period_bin")) for r in rows if r.get("period_bin"))
+
+    ephems = my.get("ephemerides") or []
+    periods = [float(e.get("period_days")) for e in ephems if e.get("period_days")]
+    ephem_text = f"periods {min(periods):.1f}-{max(periods):.1f} d" if periods else "four period bins"
+    transit_parts = []
+    for row in (planet.get("summary") or {}).get("by_period") or []:
+        vals = [int(e.get("n_transits_covered") or 0) for e in ephems if e.get("period_bin") == row.get("period_bin")]
+        if vals:
+            lo, hi = min(vals), max(vals)
+            transit_parts.append(f"{lo}" if lo == hi else f"{lo}-{hi}")
+    transit_text = ("; " + ", ".join(transit_parts) + " covered transits") if transit_parts else ""
+    shift = 3.0
+    for case in blend.get("cases") or []:
+        if case.get("injected_centroid_shift_px") and case.get("injected_depth_ppm"):
+            shift = float(case["injected_centroid_shift_px"]) / (float(case["injected_depth_ppm"]) * 1e-6)
+            break
+    return (
+        f"{single} Multi-year injection-recovery uses {n_word} quiet weak-signal stars with {sector_text} cached "
+        f"sectors each ({baseline_text} baselines): planet transits at {depths(planet)} ppm ({ephem_text} across "
+        f"bins {bins(planet)}{transit_text}), eclipsing-binary false positives at {depths(binary)} ppm (bins "
+        f"{bins(binary)}; secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) "
+        f"and blend false positives at {depths(blend)} ppm (bins {bins(blend)}) with an in-transit centroid shift "
+        f"of observed depth x {shift:g} px. Signals are re-flattened per sector and vetted and classified at the "
+        "known injected ephemeris with the extended-baseline code (period discovery is not rerun); rates are "
+        "published by depth, period bin and covered-transit count."
+    )
+
+
 def write_report(
     cfg: config.SurveyConfig,
     selection: dict[str, Any],
@@ -267,7 +326,7 @@ def write_report(
             "Catalogues: target matched to TOI/planet lists by TIC and coordinates; VSX within 30 arcsec and ASAS-SN within 45 arcsec; Gaia DR3 neighbours within 40 arcsec (crowding and bright-neighbour risk) and Gaia variability classes from VizieR (with ESA TAP as fallback); and ExoFOP-TESS TOI/CTOI/planet counts.",
             "Classification: explicit rule-based labels with recorded flags in priority order: known object, reported candidate, eclipsing-binary candidate, blend candidate, inconsistent signal, planet candidate, variable candidate, weak signal. A planet candidate needs no known-object match, SNR >= 7.5, >= 2 transits, depth <= 3%, implied radius <= 2.5 R_jup, no secondary eclipse (phase 0.5 deeper than 5% of the transit at >4 sigma, or an off-phase scan dip >= 8 sigma and >= 5% deep), no odd/even mismatch, no V-shaped fit at depth > 0.3%, no centroid shift, no close bright Gaia neighbour, and consistent depths across epochs/sectors. 'Strong' further needs SNR >= 10, >= 3 transits, at least two sectors, and no warnings other than crowding, RUWE or duration anomaly. 'Moderate' needs SNR >= 8.5, >= 3 transits, and no two-transit, off-phase-dip, VSX/ASAS-SN neighbour, centroid-significance, out-of-transit-modulation or depth-scatter warning. An odd/even mismatch is hard EB evidence only when the signal is coherent; if depths differ between sectors (>3 sigma and >30%) or the folded out-of-transit curve is modulated (>25% of the transit depth at >5 sigma), the odd/even mismatch is recorded as a warning. Epoch-depth scatter with reduced chi2 > 5 and fractional RMS > 25% of the mean depth is a hard inconsistency flag; chi2 > 3 alone is a warning. Eclipsing-binary candidates are 'strong' with SNR >= 15 and two or more EB indicators, 'moderate' with SNR >= 10; both need >= 2 transits, and confidence is capped at low when the depth or shape is inconsistent across epochs or sectors or when only one transit is observed. Weak signals are below SNR 7.5 or a single transit with no hard flag; stars with strong variability and no stronger transit label become variable candidates.",
             "Alias search (diagnostic): the 29 inconsistent signals are re-searched over all their cached sectors (147 sectors, 2.26 million cadences) with a global Lomb-Scargle variability test (20-minute bins, 0.05-30 d; power >= 0.20, amplitude >= 1000 ppm, variation explained >= 50%, phase scatter <= 45 deg and amplitude in at least 60% of sectors) and a global family of 3,458 alias, harmonic and window-alias periods refined on 10-minute bins. A period resolves the star only with >= 3 covered and >= 3 detected epochs (detection fraction >= 0.25), depth SNR >= 7, no depth scatter, odd/even or sector mismatch, duration <= 0.45 P, no significant non-half-phase dip (SNR >= 5 and depth >= 15% of the primary) and capture of >= 80% of the original detected dips at primary or secondary phase. Outcomes: 12 resolved as coherent variability, 0 as a consistent period, 17 unresolved; labels are unchanged.",
-            "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery). Multi-year injection-recovery uses four quiet weak-signal stars with four cached sectors each (5.8-8.0 yr baselines): planet transits at 300, 600 and 1200 ppm (periods 3.7-29.7 d; 4, 7-8, 12-16 and 22-26 covered transits), eclipsing-binary false positives at 3000, 6000 and 12000 ppm (secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) and blend false positives at 3000-24000 ppm with an in-transit centroid shift of observed depth x 3.0 px. Signals are re-flattened per sector and vetted and classified at the injected ephemeris with the extended-baseline code; rates are published by depth, period bin and covered-transit count.",
+            _validation_method_text(validation or {}),
         ],
         "caveats": [
             "No candidate is a confirmed planet. A planet candidate is a signal that survived automated checks and needs independent follow-up (pixel-level centroid/difference imaging, spectroscopy for radius and mass, and radial-velocity confirmation).",

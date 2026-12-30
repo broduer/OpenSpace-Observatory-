@@ -460,6 +460,8 @@ export type ValidationRateRow = {
   detection_rate?: number | null;
   rejected?: number;
   rejection_rate?: number | null;
+  not_planet_candidate?: number;
+  not_planet_candidate_rate?: number | null;
   label_counts?: Record<string, number>;
   depth_ppm?: number;
   period_bin?: string;

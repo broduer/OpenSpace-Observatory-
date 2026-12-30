@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T02:26:25Z",
+ "generated_at": "2026-12-30T02:48:58Z",
  "survey": {
   "name": "OSO-TESS-S109-v1",
   "primary_sector": 109,
@@ -575,7 +575,7 @@
    }
   ],
   "multi_year_injection": {
-   "method": "Real cached multi-year SPOC light curves are injected with periodic signals, re-flattened per sector with the survey 0.75 d detrending filter, and vetted and classified at the injected ephemeris with the extended-baseline code (transit.vet_transit_signal + classify_candidate). Ephemerides are known here, so this tests multi-year vetting and classification sensitivity; period discovery is tested separately by the single-sector blind BLS injection test.",
+   "method": "Real cached multi-year SPOC light curves are injected with periodic signals, re-flattened per sector with the survey 0.75 d detrending filter, and vetted and classified at the known injected ephemeris with the extended-baseline code (transit.vet_transit_signal + classify_candidate). Period discovery is not rerun here and extended-baseline period refinement is not tested; the single-sector blind BLS injection test covers discovery.",
    "stars": [
     {
      "id": "OSO-157",
@@ -643,7 +643,7 @@
     }
    ],
    "planet": {
-    "method": "Trapezoidal planets at 300, 600 and 1200 ppm with the survey duration law, periods 3.7-29.7 d (period bins 3-5, 5-10, 10-20 and 20-40 d; 4, 7-8, 12-16 and 22-26 covered transits). Recovered means labelled planet_candidate; detected means event depth SNR >= 7.5 with at least two individually detected epochs.",
+    "method": "Trapezoidal planets at 300, 600 and 1200 ppm with the survey duration law, periods 3.7-29.7 d (period bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; 22-26, 13-16, 7-8, 4 covered transits). Recovered means labelled planet_candidate; detected means event depth SNR >= 7.5 with at least two individually detected epochs.",
     "summary": {
      "overall": {
       "n": 48,
@@ -653,6 +653,8 @@
       "detection_rate": 0.9583333333333334,
       "rejected": 5,
       "rejection_rate": 0.10416666666666667,
+      "not_planet_candidate": 5,
+      "not_planet_candidate_rate": 0.10416666666666667,
       "label_counts": {
        "inconsistent_signal": 3,
        "planet_candidate": 43,
@@ -669,6 +671,8 @@
        "detection_rate": 0.875,
        "rejected": 3,
        "rejection_rate": 0.1875,
+       "not_planet_candidate": 3,
+       "not_planet_candidate_rate": 0.1875,
        "label_counts": {
         "inconsistent_signal": 1,
         "planet_candidate": 13,
@@ -684,6 +688,8 @@
        "detection_rate": 1.0,
        "rejected": 1,
        "rejection_rate": 0.0625,
+       "not_planet_candidate": 1,
+       "not_planet_candidate_rate": 0.0625,
        "label_counts": {
         "inconsistent_signal": 1,
         "planet_candidate": 15
@@ -698,6 +704,8 @@
        "detection_rate": 1.0,
        "rejected": 1,
        "rejection_rate": 0.0625,
+       "not_planet_candidate": 1,
+       "not_planet_candidate_rate": 0.0625,
        "label_counts": {
         "inconsistent_signal": 1,
         "planet_candidate": 15
@@ -716,6 +724,8 @@
        "detection_rate": 1.0,
        "rejected": 0,
        "rejection_rate": 0.0,
+       "not_planet_candidate": 0,
+       "not_planet_candidate_rate": 0.0,
        "label_counts": {
         "planet_candidate": 12
        }
@@ -731,6 +741,8 @@
        "detection_rate": 1.0,
        "rejected": 3,
        "rejection_rate": 0.25,
+       "not_planet_candidate": 3,
+       "not_planet_candidate_rate": 0.25,
        "label_counts": {
         "inconsistent_signal": 3,
         "planet_candidate": 9
@@ -747,6 +759,8 @@
        "detection_rate": 1.0,
        "rejected": 0,
        "rejection_rate": 0.0,
+       "not_planet_candidate": 0,
+       "not_planet_candidate_rate": 0.0,
        "label_counts": {
         "planet_candidate": 12
        }
@@ -762,6 +776,8 @@
        "detection_rate": 0.8333333333333334,
        "rejected": 2,
        "rejection_rate": 0.16666666666666666,
+       "not_planet_candidate": 2,
+       "not_planet_candidate_rate": 0.16666666666666666,
        "label_counts": {
         "planet_candidate": 10,
         "weak_signal": 2
@@ -780,6 +796,8 @@
        "detection_rate": 0.8333333333333334,
        "rejected": 2,
        "rejection_rate": 0.16666666666666666,
+       "not_planet_candidate": 2,
+       "not_planet_candidate_rate": 0.16666666666666666,
        "label_counts": {
         "planet_candidate": 10,
         "weak_signal": 2
@@ -796,6 +814,8 @@
        "detection_rate": 1.0,
        "rejected": 0,
        "rejection_rate": 0.0,
+       "not_planet_candidate": 0,
+       "not_planet_candidate_rate": 0.0,
        "label_counts": {
         "planet_candidate": 12
        }
@@ -811,6 +831,8 @@
        "detection_rate": 1.0,
        "rejected": 3,
        "rejection_rate": 0.25,
+       "not_planet_candidate": 3,
+       "not_planet_candidate_rate": 0.25,
        "label_counts": {
         "inconsistent_signal": 3,
         "planet_candidate": 9
@@ -827,16 +849,18 @@
        "detection_rate": 1.0,
        "rejected": 0,
        "rejection_rate": 0.0,
+       "not_planet_candidate": 0,
+       "not_planet_candidate_rate": 0.0,
        "label_counts": {
         "planet_candidate": 12
        }
       }
      ]
     },
-    "runtime_s": 25.2900173664093
+    "runtime_s": 25.70660400390625
    },
    "binary": {
-    "method": "Eclipsing-binary false positives at 3000, 6000 and 12000 ppm with three channels: secondary eclipses at phase 0.5 with 30% of the primary depth, odd/even alternating depths (100%/55%), and grazing V-shaped eclipses (flat-bottom fraction 0.02). Recovered means labelled eclipsing_binary_candidate; rejected means not labelled planet_candidate.",
+    "method": "Eclipsing-binary false positives at 3000, 6000 and 12000 ppm: secondary eclipse at phase 0.5 with 30% of the primary depth, odd/even alternating depths (100%/55%), and grazing V-shaped eclipses (flat-bottom fraction 0.02). Recovered means labelled eclipsing_binary_candidate; rejected means not labelled planet_candidate.",
     "summary": {
      "overall": {
       "n": 144,
@@ -846,6 +870,8 @@
       "detection_rate": 1.0,
       "rejected": 118,
       "rejection_rate": 0.8194444444444444,
+      "not_planet_candidate": 118,
+      "not_planet_candidate_rate": 0.8194444444444444,
       "label_counts": {
        "eclipsing_binary_candidate": 101,
        "inconsistent_signal": 17,
@@ -862,6 +888,8 @@
        "detection_rate": 1.0,
        "rejected": 32,
        "rejection_rate": 0.6666666666666666,
+       "not_planet_candidate": 32,
+       "not_planet_candidate_rate": 0.6666666666666666,
        "label_counts": {
         "eclipsing_binary_candidate": 26,
         "inconsistent_signal": 6,
@@ -877,6 +905,8 @@
        "detection_rate": 1.0,
        "rejected": 38,
        "rejection_rate": 0.7916666666666666,
+       "not_planet_candidate": 38,
+       "not_planet_candidate_rate": 0.7916666666666666,
        "label_counts": {
         "eclipsing_binary_candidate": 32,
         "inconsistent_signal": 6,
@@ -892,6 +922,8 @@
        "detection_rate": 1.0,
        "rejected": 48,
        "rejection_rate": 1.0,
+       "not_planet_candidate": 48,
+       "not_planet_candidate_rate": 1.0,
        "label_counts": {
         "eclipsing_binary_candidate": 43,
         "inconsistent_signal": 5
@@ -910,6 +942,8 @@
        "detection_rate": 1.0,
        "rejected": 32,
        "rejection_rate": 0.8888888888888888,
+       "not_planet_candidate": 32,
+       "not_planet_candidate_rate": 0.8888888888888888,
        "label_counts": {
         "eclipsing_binary_candidate": 32,
         "planet_candidate": 4
@@ -926,6 +960,8 @@
        "detection_rate": 1.0,
        "rejected": 30,
        "rejection_rate": 0.8333333333333334,
+       "not_planet_candidate": 30,
+       "not_planet_candidate_rate": 0.8333333333333334,
        "label_counts": {
         "eclipsing_binary_candidate": 28,
         "inconsistent_signal": 2,
@@ -943,6 +979,8 @@
        "detection_rate": 1.0,
        "rejected": 28,
        "rejection_rate": 0.7777777777777778,
+       "not_planet_candidate": 28,
+       "not_planet_candidate_rate": 0.7777777777777778,
        "label_counts": {
         "eclipsing_binary_candidate": 25,
         "inconsistent_signal": 3,
@@ -960,6 +998,8 @@
        "detection_rate": 1.0,
        "rejected": 28,
        "rejection_rate": 0.7777777777777778,
+       "not_planet_candidate": 28,
+       "not_planet_candidate_rate": 0.7777777777777778,
        "label_counts": {
         "eclipsing_binary_candidate": 16,
         "inconsistent_signal": 12,
@@ -979,6 +1019,8 @@
        "detection_rate": 1.0,
        "rejected": 28,
        "rejection_rate": 0.7777777777777778,
+       "not_planet_candidate": 28,
+       "not_planet_candidate_rate": 0.7777777777777778,
        "label_counts": {
         "eclipsing_binary_candidate": 16,
         "inconsistent_signal": 12,
@@ -996,6 +1038,8 @@
        "detection_rate": 1.0,
        "rejected": 28,
        "rejection_rate": 0.7777777777777778,
+       "not_planet_candidate": 28,
+       "not_planet_candidate_rate": 0.7777777777777778,
        "label_counts": {
         "eclipsing_binary_candidate": 25,
         "inconsistent_signal": 3,
@@ -1013,6 +1057,8 @@
        "detection_rate": 1.0,
        "rejected": 30,
        "rejection_rate": 0.8333333333333334,
+       "not_planet_candidate": 30,
+       "not_planet_candidate_rate": 0.8333333333333334,
        "label_counts": {
         "eclipsing_binary_candidate": 28,
         "inconsistent_signal": 2,
@@ -1030,6 +1076,8 @@
        "detection_rate": 1.0,
        "rejected": 32,
        "rejection_rate": 0.8888888888888888,
+       "not_planet_candidate": 32,
+       "not_planet_candidate_rate": 0.8888888888888888,
        "label_counts": {
         "eclipsing_binary_candidate": 32,
         "planet_candidate": 4
@@ -1046,6 +1094,8 @@
        "detection_rate": 1.0,
        "rejected": 48,
        "rejection_rate": 1.0,
+       "not_planet_candidate": 48,
+       "not_planet_candidate_rate": 1.0,
        "label_counts": {
         "eclipsing_binary_candidate": 48
        }
@@ -1059,6 +1109,8 @@
        "detection_rate": 1.0,
        "rejected": 48,
        "rejection_rate": 1.0,
+       "not_planet_candidate": 48,
+       "not_planet_candidate_rate": 1.0,
        "label_counts": {
         "eclipsing_binary_candidate": 31,
         "inconsistent_signal": 17
@@ -1073,6 +1125,8 @@
        "detection_rate": 1.0,
        "rejected": 22,
        "rejection_rate": 0.4583333333333333,
+       "not_planet_candidate": 22,
+       "not_planet_candidate_rate": 0.4583333333333333,
        "label_counts": {
         "eclipsing_binary_candidate": 22,
         "planet_candidate": 26
@@ -1080,10 +1134,10 @@
       }
      ]
     },
-    "runtime_s": 74.18348407745361
+    "runtime_s": 77.77481603622437
    },
    "blend": {
-    "method": "Blend false positives at 3000, 6000, 12000 and 24000 ppm: diluted transit-like dips with an in-transit photocenter shift equal to observed depth x 3.0 pixels (a neighbour 63 arcsec from the target; light-curve centroid channel only, with no Gaia neighbour metadata). Recovered means labelled blend_candidate; rejected means not labelled planet_candidate.",
+    "method": "Blend false positives at 3000, 6000, 12000 and 24000 ppm: diluted transit-like dips with an in-transit photocenter shift equal to observed depth x 3 pixels (a neighbour 63 arcsec from the target; light-curve centroid channel only, with no Gaia neighbour metadata). Recovered means labelled blend_candidate; rejected means not labelled planet_candidate.",
     "summary": {
      "overall": {
       "n": 64,
@@ -1093,6 +1147,8 @@
       "detection_rate": 1.0,
       "rejected": 32,
       "rejection_rate": 0.5,
+      "not_planet_candidate": 32,
+      "not_planet_candidate_rate": 0.5,
       "label_counts": {
        "blend_candidate": 30,
        "eclipsing_binary_candidate": 2,
@@ -1109,6 +1165,8 @@
        "detection_rate": 1.0,
        "rejected": 0,
        "rejection_rate": 0.0,
+       "not_planet_candidate": 0,
+       "not_planet_candidate_rate": 0.0,
        "label_counts": {
         "planet_candidate": 16
        }
@@ -1122,6 +1180,8 @@
        "detection_rate": 1.0,
        "rejected": 0,
        "rejection_rate": 0.0,
+       "not_planet_candidate": 0,
+       "not_planet_candidate_rate": 0.0,
        "label_counts": {
         "planet_candidate": 16
        }
@@ -1135,6 +1195,8 @@
        "detection_rate": 1.0,
        "rejected": 16,
        "rejection_rate": 1.0,
+       "not_planet_candidate": 16,
+       "not_planet_candidate_rate": 1.0,
        "label_counts": {
         "blend_candidate": 16
        }
@@ -1148,6 +1210,8 @@
        "detection_rate": 1.0,
        "rejected": 16,
        "rejection_rate": 1.0,
+       "not_planet_candidate": 16,
+       "not_planet_candidate_rate": 1.0,
        "label_counts": {
         "blend_candidate": 14,
         "eclipsing_binary_candidate": 2
@@ -1166,6 +1230,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 7,
         "eclipsing_binary_candidate": 1,
@@ -1183,6 +1249,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 7,
         "eclipsing_binary_candidate": 1,
@@ -1200,6 +1268,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 8,
         "planet_candidate": 8
@@ -1216,6 +1286,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 8,
         "planet_candidate": 8
@@ -1234,6 +1306,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 8,
         "planet_candidate": 8
@@ -1250,6 +1324,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 8,
         "planet_candidate": 8
@@ -1266,6 +1342,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 7,
         "eclipsing_binary_candidate": 1,
@@ -1283,6 +1361,8 @@
        "detection_rate": 1.0,
        "rejected": 8,
        "rejection_rate": 0.5,
+       "not_planet_candidate": 8,
+       "not_planet_candidate_rate": 0.5,
        "label_counts": {
         "blend_candidate": 7,
         "eclipsing_binary_candidate": 1,
@@ -1291,11 +1371,11 @@
       }
      ]
     },
-    "runtime_s": 32.61569380760193
+    "runtime_s": 34.24826145172119
    },
-   "runtime_s": 133.14783024787903
+   "runtime_s": 138.6798436641693
   },
-  "generated_at": "2026-12-30T02:23:13Z"
+  "generated_at": "2026-12-30T02:47:37Z"
  },
  "data_sources": [
   {
@@ -1364,7 +1444,7 @@
   "Catalogues: target matched to TOI/planet lists by TIC and coordinates; VSX within 30 arcsec and ASAS-SN within 45 arcsec; Gaia DR3 neighbours within 40 arcsec (crowding and bright-neighbour risk) and Gaia variability classes from VizieR (with ESA TAP as fallback); and ExoFOP-TESS TOI/CTOI/planet counts.",
   "Classification: explicit rule-based labels with recorded flags in priority order: known object, reported candidate, eclipsing-binary candidate, blend candidate, inconsistent signal, planet candidate, variable candidate, weak signal. A planet candidate needs no known-object match, SNR >= 7.5, >= 2 transits, depth <= 3%, implied radius <= 2.5 R_jup, no secondary eclipse (phase 0.5 deeper than 5% of the transit at >4 sigma, or an off-phase scan dip >= 8 sigma and >= 5% deep), no odd/even mismatch, no V-shaped fit at depth > 0.3%, no centroid shift, no close bright Gaia neighbour, and consistent depths across epochs/sectors. 'Strong' further needs SNR >= 10, >= 3 transits, at least two sectors, and no warnings other than crowding, RUWE or duration anomaly. 'Moderate' needs SNR >= 8.5, >= 3 transits, and no two-transit, off-phase-dip, VSX/ASAS-SN neighbour, centroid-significance, out-of-transit-modulation or depth-scatter warning. An odd/even mismatch is hard EB evidence only when the signal is coherent; if depths differ between sectors (>3 sigma and >30%) or the folded out-of-transit curve is modulated (>25% of the transit depth at >5 sigma), the odd/even mismatch is recorded as a warning. Epoch-depth scatter with reduced chi2 > 5 and fractional RMS > 25% of the mean depth is a hard inconsistency flag; chi2 > 3 alone is a warning. Eclipsing-binary candidates are 'strong' with SNR >= 15 and two or more EB indicators, 'moderate' with SNR >= 10; both need >= 2 transits, and confidence is capped at low when the depth or shape is inconsistent across epochs or sectors or when only one transit is observed. Weak signals are below SNR 7.5 or a single transit with no hard flag; stars with strong variability and no stronger transit label become variable candidates.",
   "Alias search (diagnostic): the 29 inconsistent signals are re-searched over all their cached sectors (147 sectors, 2.26 million cadences) with a global Lomb-Scargle variability test (20-minute bins, 0.05-30 d; power >= 0.20, amplitude >= 1000 ppm, variation explained >= 50%, phase scatter <= 45 deg and amplitude in at least 60% of sectors) and a global family of 3,458 alias, harmonic and window-alias periods refined on 10-minute bins. A period resolves the star only with >= 3 covered and >= 3 detected epochs (detection fraction >= 0.25), depth SNR >= 7, no depth scatter, odd/even or sector mismatch, duration <= 0.45 P, no significant non-half-phase dip (SNR >= 5 and depth >= 15% of the primary) and capture of >= 80% of the original detected dips at primary or secondary phase. Outcomes: 12 resolved as coherent variability, 0 as a consistent period, 17 unresolved; labels are unchanged.",
-  "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery). Multi-year injection-recovery uses four quiet weak-signal stars with four cached sectors each (5.8-8.0 yr baselines): planet transits at 300, 600 and 1200 ppm (periods 3.7-29.7 d; 4, 7-8, 12-16 and 22-26 covered transits), eclipsing-binary false positives at 3000, 6000 and 12000 ppm (secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) and blend false positives at 3000-24000 ppm with an in-transit centroid shift of observed depth x 3.0 px. Signals are re-flattened per sector and vetted and classified at the injected ephemeris with the extended-baseline code; rates are published by depth, period bin and covered-transit count."
+  "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery). Multi-year injection-recovery uses four quiet weak-signal stars with 4 cached sectors each (5.8-8.0 yr baselines): planet transits at 300, 600 and 1200 ppm (periods 3.7-29.7 d across bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; 22-26, 13-16, 7-8, 4 covered transits), eclipsing-binary false positives at 3000, 6000 and 12000 ppm (bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) and blend false positives at 3000, 6000, 12000 and 24000 ppm (bins 3-5 d, 5-10 d, 10-20 d, 20-40 d) with an in-transit centroid shift of observed depth x 3 px. Signals are re-flattened per sector and vetted and classified at the known injected ephemeris with the extended-baseline code (period discovery is not rerun); rates are published by depth, period bin and covered-transit count."
  ],
  "caveats": [
   "No candidate is a confirmed planet. A planet candidate is a signal that survived automated checks and needs independent follow-up (pixel-level centroid/difference imaging, spectroscopy for radius and mass, and radial-velocity confirmation).",

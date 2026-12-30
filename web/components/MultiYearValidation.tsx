@@ -13,7 +13,6 @@ const KINDS = [
   {
     key: "planet" as const,
     title: "Multi-year planets",
-    short: "Planets",
     blurb:
       "Trapezoidal planets injected into real four-sector multi-year light curves; recovered means labelled planet candidate.",
     metric: "detected" as const,
@@ -22,7 +21,6 @@ const KINDS = [
   {
     key: "binary" as const,
     title: "Binary false positives",
-    short: "Binaries",
     blurb:
       "Secondary-eclipse, odd/even and V-shaped binaries; recovered means labelled eclipsing-binary candidate.",
     metric: "rejected" as const,
@@ -31,7 +29,6 @@ const KINDS = [
   {
     key: "blend" as const,
     title: "Blend false positives",
-    short: "Blends",
     blurb:
       "Diluted dips with a depth x 3 px in-transit centroid shift; recovered means labelled blend candidate (light-curve centroid channel only).",
     metric: "rejected" as const,
@@ -76,24 +73,36 @@ function RateRows({ rows, compact = false }: { rows: ValidationRateRow[]; compac
   }
   return (
     <div className="overflow-x-auto thin-scroll">
-      <table className="w-full min-w-[280px] border-collapse text-left text-xs">
+      <table className="w-full min-w-[330px] border-collapse text-left text-xs">
         <thead>
           <tr className="text-[11px] text-mist-400">
             <th scope="col" className="py-1.5 pr-2 font-semibold">Slice</th>
             <th scope="col" className="px-2 py-1.5 text-right font-semibold">n</th>
             <th scope="col" className="px-2 py-1.5 text-right font-semibold">Recovered</th>
-            <th scope="col" className="py-1.5 pl-2 text-right font-semibold">Rate</th>
+            <th scope="col" className="px-2 py-1.5 text-right font-semibold" title="Not labelled planet candidate">Not planet</th>
+            <th scope="col" className="py-1.5 pl-2 text-right font-semibold">Detected</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
-            <tr key={sliceLabel(row)} className="border-t hairline">
-              <td className="py-2 pr-2 text-mist-200">{sliceLabel(row)}</td>
-              <td className="tnum px-2 py-2 text-right text-mist-400">{row.n}</td>
-              <td className="tnum px-2 py-2 text-right text-mist-100">{row.recovered}</td>
-              <td className="tnum py-2 pl-2 text-right text-mist-100">{pct(row.rate)}</td>
-            </tr>
-          ))}
+          {rows.map((row) => {
+            const notPlanet = row.not_planet_candidate ?? row.rejected;
+            const notPlanetRate = row.not_planet_candidate_rate ?? row.rejection_rate;
+            return (
+              <tr key={sliceLabel(row)} className="border-t hairline">
+                <td className="py-2 pr-2 text-mist-200">{sliceLabel(row)}</td>
+                <td className="tnum px-2 py-2 text-right text-mist-400">{row.n}</td>
+                <td className="tnum whitespace-nowrap px-2 py-2 text-right text-mist-100">
+                  {row.recovered}/{row.n} <span className="text-mist-500">({pct(row.rate)})</span>
+                </td>
+                <td className="tnum whitespace-nowrap px-2 py-2 text-right text-mist-200">
+                  {notPlanet ?? "—"}/{row.n} <span className="text-mist-500">({pct(notPlanetRate)})</span>
+                </td>
+                <td className="tnum whitespace-nowrap py-2 pl-2 text-right text-mist-200">
+                  {row.detected ?? "—"}/{row.n} <span className="text-mist-500">({pct(row.detection_rate)})</span>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -103,8 +112,12 @@ function RateRows({ rows, compact = false }: { rows: ValidationRateRow[]; compac
 function OverallCard({ block, kind }: { block: ValidationBlockSummary | null | undefined; kind: (typeof KINDS)[number] }) {
   const overall = block?.summary?.overall;
   if (!overall) return null;
-  const metricValue = kind.metric === "detected" ? overall.detected : overall.rejected;
-  const metricRate = kind.metric === "detected" ? overall.detection_rate : overall.rejection_rate;
+  const metricValue = kind.metric === "detected"
+    ? overall.detected
+    : (overall.not_planet_candidate ?? overall.rejected);
+  const metricRate = kind.metric === "detected"
+    ? overall.detection_rate
+    : (overall.not_planet_candidate_rate ?? overall.rejection_rate);
   return (
     <div className="rounded-xl border hairline bg-night-950/40 p-4">
       <p className="text-xs text-mist-400">{kind.title}</p>
@@ -123,6 +136,7 @@ function DetailBlock({ block, kind }: { block: ValidationBlockSummary | null | u
   const summary = block?.summary;
   if (!summary) return null;
   const overall = summary.overall;
+  const labelEntries = Object.entries(overall.label_counts ?? {});
   return (
     <section className="rounded-xl border hairline bg-night-950/30 p-4 sm:p-5" aria-label={kind.title}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -152,8 +166,14 @@ function DetailBlock({ block, kind }: { block: ValidationBlockSummary | null | u
           <RateRows rows={summary.by_subtype} />
         </div>
       )}
+      {labelEntries.length > 0 && (
+        <p className="mt-3 border-t hairline pt-3 text-[11px] leading-relaxed text-mist-400">
+          <span className="font-semibold text-mist-300">Final labels:</span>{" "}
+          {labelEntries.map(([label, count]) => `${label} ${count}`).join(" · ")}
+        </p>
+      )}
       {block?.runtime_s != null && (
-        <p className="tnum mt-3 text-[11px] text-mist-500">Runtime: {Math.round(block.runtime_s)} s</p>
+        <p className="tnum mt-2 text-[11px] text-mist-500">Runtime: {Math.round(block.runtime_s)} s</p>
       )}
     </section>
   );
@@ -196,11 +216,18 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
           })}
         </div>
       ) : (
-        <div className="space-y-4">
-          {KINDS.map((kind) => (
-            <DetailBlock key={kind.key} block={data[kind.key]} kind={kind} />
-          ))}
-        </div>
+        <>
+          <p className="rounded-xl border hairline bg-night-950/30 px-4 py-3 text-[11px] leading-relaxed text-mist-400">
+            All multi-year cases are vetted and classified at the known injected ephemeris. Blind period
+            discovery is covered by the single-sector injection test; extended-baseline period refinement is
+            not tested here.
+          </p>
+          <div className="space-y-4">
+            {KINDS.map((kind) => (
+              <DetailBlock key={kind.key} block={data[kind.key]} kind={kind} />
+            ))}
+          </div>
+        </>
       )}
       {!compact && stars.length > 0 && (
         <p className="text-[11px] leading-relaxed text-mist-500">
@@ -212,9 +239,11 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
       )}
       {compact && (
         <p className="text-[11px] leading-relaxed text-mist-500">
-          Rates by depth, period and covered-transit count for planets, binaries and blends, injected into real
-          multi-year light curves. Period refinement and blind discovery are covered by the single-sector test;
-          full method text and label mixes are in the validation detail.
+          Rates by depth, period and covered-transit count for planets, binaries and blends injected into real
+          multi-year light curves. Signals are vetted and classified at the known injected ephemeris; blind
+          period discovery is covered by the single-sector test and extended-baseline period refinement is not
+          tested here. Full tables on the Methods page show the not-labelled-planet and detected rates for every
+          slice, plus the final label mixes.
         </p>
       )}
     </div>

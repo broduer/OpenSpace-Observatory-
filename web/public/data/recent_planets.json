@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T02:26:25Z",
+ "generated_at": "2026-12-28T03:46:35Z",
  "source": "NASA Exoplanet Archive, pscomppars table (confirmed planets only)",
  "note": "Confirmed planets with discovery year 2025 or 2026 (archive disc_year) present in the public NASA Exoplanet Archive when this survey was built. They were discovered by other teams with TESS, Gaia, JWST, ground-based facilities and other telescopes; they are not discoveries of this project.",
  "year_from": 2025,
