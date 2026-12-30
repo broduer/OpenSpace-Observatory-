@@ -390,9 +390,9 @@ give:
 | Depth | 1.92 h | 4.08 h | 7.92 h | 12.0 h | All |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 300 ppm | 0/30 | 0/30 | 0/30 | 0/30 | 0/120 (0.0%) |
-| 600 ppm | 3/30 | 4/30 | 3/30 | 1/30 | 11/120 (9.2%) |
+| 600 ppm | 3/30 | 4/30 | 3/30 | 1/30 | 11/120 (9.1%) |
 | 1200 ppm | 10/30 | 11/30 | 10/30 | 8/30 | 39/120 (32.5%) |
-| 2400 ppm | 20/30 | 15/30 | 13/30 | 8/30 | 56/120 (46.7%) |
+| 2400 ppm | 20/30 | 15/30 | 13/30 | 8/30 | 56/120 (46.6%) |
 
 The clean counts are 0, 11, 37 and 54 of 120. The sampled sectors have median noise near
 1000 ppm per 2-minute cadence (archive median 1059 ppm), and 12-hour dips lose about a third
@@ -700,7 +700,8 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
 ## 6. Validation
 
 `python -m oso validate` runs the search code on data with known answers
-(`results/validation.json`):
+(`results/validation.json`). Percentages in this section are truncated, never rounded
+up:
 
 * **Positive control:** five known TOIs are re-searched in a single sector and matched
   against the known period within 2%. Four of five are recovered. The miss (TOI 880.02,
@@ -738,9 +739,9 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
   sum to the overall n. The `/methods` page shows each slice's recovered,
   not-labelled-planet and detected rates plus final label counts; the home page shows
   recovery rates by depth, period and covered-transit count.
-  * **Planets (300, 600, 1200 ppm):** **43/48 (89.6%) recovered**, **46/48 (95.8%)
-    detected**. By depth: 300 ppm 13/16 (81.3%), 600 ppm 15/16 (93.8%), 1200 ppm 15/16
-    (93.8%). By period: 3–5 d 12/12, 5–10 d 9/12 (75.0%), 10–20 d 12/12, 20–40 d 10/12
+  * **Planets (300, 600, 1200 ppm):** **43/48 (89.5%) recovered**, **46/48 (95.8%)
+    detected**. By depth: 300 ppm 13/16 (81.2%), 600 ppm 15/16 (93.7%), 1200 ppm 15/16
+    (93.7%). By period: 3–5 d 12/12, 5–10 d 9/12 (75.0%), 10–20 d 12/12, 20–40 d 10/12
     (83.3%). By covered-transit count: 1–4 10/12 (83.3%), 5–9 12/12, 10–19 9/12
     (75.0%), 20+ 12/12. Label mix: 43 `planet_candidate`, 3 `inconsistent_signal` and
     2 `weak_signal`. The two weak cases are 300 ppm, 4-transit injections at 20–40 d on
@@ -751,21 +752,21 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
   * **Binary false positives (3000, 6000, 12000 ppm):** **101/144 (70.1%) recovered** as
     `eclipsing_binary_candidate`, **118/144 (81.9%) not labelled planet**; all 144 were
     detected. Channels: secondary eclipse at phase 0.5 with 30% of the primary depth
-    48/48 (100%); odd/even alternating depths 100%/55% 31/48 (64.6%; 10/10/11 by depth,
+    48/48 (100%); odd/even alternating depths 100%/55% 31/48 (64.5%; 10/10/11 by depth,
     with 17 `inconsistent_signal` where depth-coherence rules fail, 6/6/5 by depth);
     V-shaped eclipses (flat fraction 0.02) 22/48 (45.8%; 16/16 planet candidates at
     3000 ppm, 10 planet candidates and 6 binaries at 6000 ppm, 16/16 binaries at
     12000 ppm). Shallow V-shapes stay planet candidates because the hard V-shape rule
     requires a fitted event mean depth > 0.3% (3000 ppm). By depth: 3000 ppm 26/48
-    (54.2%), 6000 ppm 32/48 (66.7%), 12000 ppm 43/48 (89.6%). By period: 3–5 d 32/36
-    (88.9%), 5–10 d 28/36 (77.8%), 10–20 d 25/36 (69.4%), 20–40 d 16/36 (44.4%). By
-    covered-transit count: 1–4 16/36 (44.4%), 5–9 25/36 (69.4%), 10–19 28/36 (77.8%),
-    20+ 32/36 (88.9%). Label mix: 101 `eclipsing_binary_candidate`, 17
+    (54.1%), 6000 ppm 32/48 (66.6%), 12000 ppm 43/48 (89.5%). By period: 3–5 d 32/36
+    (88.8%), 5–10 d 28/36 (77.7%), 10–20 d 25/36 (69.4%), 20–40 d 16/36 (44.4%). By
+    covered-transit count: 1–4 16/36 (44.4%), 5–9 25/36 (69.4%), 10–19 28/36 (77.7%),
+    20+ 32/36 (88.8%). Label mix: 101 `eclipsing_binary_candidate`, 17
     `inconsistent_signal`, 26 `planet_candidate`.
   * **Blend false positives (3000, 6000, 12000, 24000 ppm):** diluted dips with an
     in-transit photocenter shift equal to observed depth × 3.0 px (a neighbour 63″ from
     the target; light-curve centroid channel, with no Gaia neighbour metadata).
-    **30/64 (46.9%) recovered** as `blend_candidate`, **32/64 (50.0%) not labelled
+    **30/64 (46.8%) recovered** as `blend_candidate`, **32/64 (50.0%) not labelled
     planet**; all 64 were detected. By depth: 3000 ppm 0/16, 6000 ppm 0/16, 12000 ppm
     16/16 (100%), 24000 ppm 14/16 (87.5%); the two non-blend 24000 ppm cases are
     labelled `eclipsing_binary_candidate` first (one with odd/even mismatch, one with
@@ -773,7 +774,7 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
     the injected shift is 0.009 px and 0.018 px, below the 0.02 px hard centroid
     threshold, so all 32 are labelled `planet_candidate`; separate Gaia-neighbour and
     variability checks are not part of this light-curve centroid injection. By period:
-    3–5 d 7/16, 5–10 d 7/16, 10–20 d 8/16, 20–40 d 8/16 (43.8–50.0%). By covered-transit
+    3–5 d 7/16, 5–10 d 7/16, 10–20 d 8/16, 20–40 d 8/16 (43.7–50.0%). By covered-transit
     count: 1–4 8/16, 5–9 8/16, 10–19 7/16, 20+ 7/16. Label mix: 30 `blend_candidate`,
     32 `planet_candidate`, 2 `eclipsing_binary_candidate`. The old centroid rates are
     kept for comparison; the second blend channel below reports its own numbers next
@@ -814,7 +815,7 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
   2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three positions in
   each of 10 real cached sectors and recovered with the same single-event search. Rates
-  across all durations are 0/120 (0.0%), 11/120 (9.2%), 39/120 (32.5%) and 56/120 (46.7%)
+  across all durations are 0/120 (0.0%), 11/120 (9.1%), 39/120 (32.5%) and 56/120 (46.6%)
   (clean 0, 11, 37 and 54); details are in `results/longsearch.json` and §4d. Shallow single
   dips are largely missed.
 * **Alias and harmonic search checks (`oso aliassearch`):** unit tests verify the family
@@ -905,8 +906,8 @@ cases plus the 64-case pixel channel) and the full validate run about 4 minutes.
   stars. Full-frame image (QLP) light curves, 20-second/200-second cadences and Kepler/K2
   data were not used. The dedicated single-transit search (§4d) covers the same 799
   cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not
-  scanned), but its injection–recovery is low: 0.0% at 300 ppm, 9.2% at 600 ppm, 32.5%
-  at 1200 ppm and 46.7% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
+  scanned), but its injection–recovery is low: 0.0% at 300 ppm, 9.1% at 600 ppm, 32.5%
+  at 1200 ppm and 46.6% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
   median noise is about 1000 ppm per 2-minute cadence. Individual transits of OSO-001
   (724 ppm) are below its per-event threshold and are found only by the stacked periodic
   pipeline; shallow single transits are still missed. The long-period pairing found no

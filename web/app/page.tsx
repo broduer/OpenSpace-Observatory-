@@ -28,6 +28,12 @@ import {
   labelMeta,
 } from "@/lib/format";
 
+function floorPct(rate: number | null | undefined, digits = 0): string {
+  if (rate == null) return "—";
+  const scale = 10 ** digits;
+  return `${Math.floor(rate * 100 * scale) / scale}%`;
+}
+
 export const metadata = {
   title: "A TESS transit search",
   description:
@@ -629,7 +635,7 @@ export default function HomePage() {
                       <div key={row.depth_ppm} className="rounded-xl border hairline bg-night-950/50 p-4">
                         <p className="tnum text-xs text-mist-400">{fmtNum(row.depth_ppm, 0)} ppm · 1.9–12 h</p>
                         <p className="tnum mt-1 font-display text-3xl text-mist-50">
-                          {row.rate != null ? `${(row.rate * 100).toFixed(1)}%` : "—"}
+                          {floorPct(row.rate, 1)}
                         </p>
                         <p className="tnum mt-1 text-[11px] text-mist-500">
                           {row.n_recovered} of {row.n} recovered · {row.n_clean} clean
@@ -897,7 +903,7 @@ export default function HomePage() {
                           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-100/8">
                             <div
                               className="h-full rounded-full bg-signal-400"
-                              style={{ width: `${Math.round((row.rate ?? 0) * 100)}%` }}
+                              style={{ width: `${Math.floor((row.rate ?? 0) * 100)}%` }}
                             />
                           </div>
                         </li>

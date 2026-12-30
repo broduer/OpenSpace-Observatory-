@@ -17,6 +17,12 @@ import {
   labelMeta,
 } from "@/lib/format";
 
+function floorPct(rate: number | null | undefined, digits = 0): string {
+  if (rate == null) return "—";
+  const scale = 10 ** digits;
+  return `${Math.floor(rate * 100 * scale) / scale}%`;
+}
+
 export const metadata: Metadata = {
   title: "Method, validation and caveats",
   description:
@@ -472,10 +478,10 @@ export default function MethodsPage() {
                           <tr key={row.depth_ppm} className="border-t hairline">
                             <td className="tnum py-2 pr-3 text-mist-100">{fmtNum(row.depth_ppm, 0)} ppm</td>
                             <td className="tnum px-3 py-2 text-mist-100">
-                              {row.n_recovered} / {row.n} ({((row.rate ?? 0) * 100).toFixed(1)}%)
+                              {row.n_recovered} / {row.n} ({floorPct(row.rate, 1)})
                             </td>
                             <td className="tnum py-2 pl-3 text-mist-300">
-                              {row.n_clean} / {row.n} ({((row.clean_rate ?? 0) * 100).toFixed(1)}%)
+                              {row.n_clean} / {row.n} ({floorPct(row.clean_rate, 1)})
                             </td>
                           </tr>
                         ))}
@@ -989,11 +995,11 @@ export default function MethodsPage() {
                     <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-mist-100/8">
                       <div
                         className="h-full rounded-full bg-signal-400"
-                        style={{ width: `${Math.round((row.rate ?? 0) * 100)}%` }}
+                        style={{ width: `${Math.floor((row.rate ?? 0) * 100)}%` }}
                       />
                     </div>
                     <p className="tnum mt-1.5 text-[11px] text-mist-500">
-                      {row.rate != null ? `${Math.round(row.rate * 100)}%` : "—"}
+                      {floorPct(row.rate)}
                     </p>
                   </div>
                 ))}

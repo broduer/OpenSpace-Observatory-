@@ -145,6 +145,8 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
   if (!pixelCheck) return null;
   const summary = pixelCheck.summary;
   const overall = summary?.overall;
+  const status = pixelCheck.status && pixelCheck.status !== "ok" ? pixelCheck.status : null;
+  const errors = pixelCheck.errors ?? [];
   if (!overall || !overall.n) {
     return (
       <div className="mt-3 min-w-0 border-t hairline pt-3">
@@ -152,7 +154,8 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
           Pixel-level difference-image channel
         </h4>
         <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
-          Pixel subset not run ({pixelCheck.status ?? "unavailable"}).
+          Pixel subset not run ({pixelCheck.status ?? "unavailable"}
+          {errors.length > 0 ? `: ${errors.join("; ")}` : ""}). Rates are not available.
         </p>
       </div>
     );
@@ -167,6 +170,13 @@ function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary[
       <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
         {pixelCheck.method ?? "Real TPF pixels with a shifted neighbour PSF."}
       </p>
+      {status && (
+        <p className="mt-2 rounded-lg border hairline bg-night-950/60 px-3 py-2 text-[11px] leading-relaxed text-coral-300">
+          Pixel subset status: {status}
+          {pixelCheck.n_cases != null ? ` (${pixelCheck.n_cases} cases)` : ""}
+          {errors.length > 0 ? ` · ${errors.join("; ")}` : ""}. Rates cover only the cases with a loaded TPF.
+        </p>
+      )}
       <div className="mt-2">
         <table className="w-full border-collapse text-left text-[10px] sm:text-xs">
           <thead>

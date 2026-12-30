@@ -2686,6 +2686,13 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertEqual(missing["controls"]["overall"]["n"], 0)
         self.assertEqual(len(missing["errors"]), 1)
         self.assertIn("OSO-901", missing["errors"][0])
+        partial_cases = blend_cases + [{**blend_cases[0], "star_id": "OSO-999", "tic": 999999}]
+        with mock.patch.object(validate, "_load_blend_pixel_tpf",
+                               return_value=(tpf, pathlib.Path("synthetic-s0108-s_tp.fits"))):
+            partial = validate._run_blend_pixel_check(stars, partial_cases, planet_cases)
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual(partial["n_cases"], 1)
+        self.assertEqual(len(partial["cases"]), 1)
 
     def test_method_text_uses_constants_and_ephemerides(self):
         ephems = [{"period_bin": "10-20 d", "period_days": 12.0, "n_transits_covered": 7},
@@ -3260,6 +3267,9 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("Percentages are truncated, never rounded up", comp)
         self.assertIn("Math.floor(rate * 100)", comp)
         self.assertNotIn("Math.round(rate * 100)", comp)
+        self.assertIn("Pixel subset status", comp)
+        self.assertIn("Rates cover only the cases with a loaded TPF", comp)
+        self.assertIn("Rates are not available", comp)
 
     def test_multi_year_tables_fit_phone_width(self):
         root = pathlib.Path(__file__).resolve().parents[1]
@@ -3277,6 +3287,37 @@ class TestValidationWebData(unittest.TestCase):
         limits = " ".join(methods_raw[limits_start:limits_end].split())
         self.assertIn("grid gap-4 lg:grid-cols-3", limits)
         self.assertIn("panel min-w-0 rounded-2xl p-5", limits)
+
+    def test_validation_rates_are_truncated_not_rounded_up(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        docs = " ".join((root / "docs/METHODS.md").read_text().split())
+        readme = " ".join((root / "README.md").read_text().split())
+        for bad in ("89.6%", "81.3%", "93.8%", "64.6%", "54.2%", "66.7%", "30/64 (46.9%)",
+                    "43.8–50.0%", "88.9%", "77.8%", "11/120 (9.2%)", "56/120 (46.7%)",
+                    "9.2% at 600 ppm", "46.7% at 2400 ppm", "9.2%", "46.7%"):
+            self.assertNotIn(bad, docs)
+            self.assertNotIn(bad, readme)
+        self.assertIn("Percentages in this section are truncated, never rounded up", docs)
+        self.assertIn("43/48 (89.5%) recovered", docs)
+        self.assertIn("30/64 (46.8%) recovered", docs)
+        self.assertIn("31/48 (64.5%", docs)
+        self.assertIn("11/120 (9.1%)", docs)
+        self.assertIn("56/120 (46.6%)", docs)
+        self.assertIn("43/48 (89.5%) labelled planet candidate", readme)
+        self.assertIn("30/64 (46.8%) labelled blend", readme)
+        self.assertIn("11 / 120 (9.1%)", readme)
+        self.assertIn("56 / 120 (46.6%)", readme)
+        self.assertIn("Percentages on validation rates are truncated, never rounded up", readme)
+        methods_raw = (root / "web/app/methods/page.tsx").read_text()
+        home_raw = (root / "web/app/page.tsx").read_text()
+        self.assertNotIn("Math.round(row.rate", methods_raw)
+        self.assertNotIn("Math.round((row.rate", methods_raw)
+        self.assertNotIn("Math.round((row.rate", home_raw)
+        self.assertNotIn("row.rate * 100).toFixed", home_raw)
+        self.assertIn("function floorPct(", methods_raw)
+        self.assertIn("function floorPct(", home_raw)
+        self.assertIn("floorPct(row.rate, 1)", home_raw)
+        self.assertIn("Math.floor(rate * 100 * scale)", methods_raw)
 
     def test_methods_and_docs_state_limits_plainly(self):
         root = pathlib.Path(__file__).resolve().parents[1]
