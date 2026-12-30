@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import shutil
 import urllib.parse
 from collections import Counter
@@ -105,11 +106,25 @@ def _recent_planets_payload(planets: list[dict[str, Any]], year_from: int = 2025
     }
 
 
+def _validation_pixel_summary(pixel_check: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(pixel_check, dict):
+        return None
+    out = {}
+    for key in ("method", "status", "sector", "stars", "n_cases", "summary", "controls",
+                "runtime_s", "errors"):
+        if key in pixel_check:
+            out[key] = pixel_check[key]
+    return out
+
+
 def _validation_block_summary(block: dict[str, Any] | None) -> dict[str, Any] | None:
     if not block:
         return None
-    return {"method": block.get("method"), "summary": block.get("summary"),
-            "runtime_s": block.get("runtime_s")}
+    out = {"method": block.get("method"), "summary": block.get("summary"),
+           "runtime_s": block.get("runtime_s")}
+    if isinstance(block.get("pixel_check"), dict):
+        out["pixel_check"] = _validation_pixel_summary(block["pixel_check"])
+    return out
 
 
 def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -126,6 +141,14 @@ def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any
 
 
 _NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
+
+
+def _floor_pct(rate: float | None, digits: int = 1) -> str:
+    """Format a rate as a truncated percentage (never rounded up)."""
+    if rate is None:
+        return "—"
+    scale = 10 ** digits
+    return f"{math.floor(float(rate) * 100.0 * scale) / scale:.{digits}f}%"
 
 
 def _validation_method_text(validation: dict[str, Any]) -> str:
@@ -172,6 +195,23 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
         if case.get("injected_centroid_shift_px") and case.get("injected_depth_ppm"):
             shift = float(case["injected_centroid_shift_px"]) / (float(case["injected_depth_ppm"]) * 1e-6)
             break
+    pixel_check = blend.get("pixel_check") or {}
+    pixel_overall = (pixel_check.get("summary") or {}).get("overall") or {}
+    controls_overall = (pixel_check.get("controls") or {}).get("overall") or {}
+    pixel_text = ""
+    if pixel_overall.get("n"):
+        pixel_text = (
+            f" A separate pixel-level difference-image channel on real TPF pixels (Sector "
+            f"{pixel_check.get('sector')}; {pixel_overall.get('n')} injected blend cases, one sector per star) "
+            f"recovered {pixel_overall.get('pixel_recovered')}/{pixel_overall.get('n')} "
+            f"({_floor_pct(pixel_overall.get('pixel_rate'))} truncated) off-target, next to "
+            f"{pixel_overall.get('centroid_recovered')}/{pixel_overall.get('n')} "
+            f"({_floor_pct(pixel_overall.get('centroid_rate'))} truncated) for the light-curve centroid channel "
+            f"on the same cases, and flagged {controls_overall.get('off_target_flags')}/"
+            f"{controls_overall.get('n')} on-target planet controls off-target. The neighbour in this subset is "
+            "a shifted target PSF added to real TPF pixels with no extra neighbour photon noise; it is not the "
+            "candidate pixel screen."
+        )
     return (
         f"{single} Multi-year injection-recovery uses {n_word} quiet weak-signal stars with {sector_text} cached "
         f"sectors each ({baseline_text} baselines): planet transits at {depths(planet)} ppm ({ephem_text} across "
@@ -180,7 +220,7 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
         f"and blend false positives at {depths(blend)} ppm (bins {bins(blend)}) with an in-transit centroid shift "
         f"of observed depth x {shift:g} px. Signals are re-flattened per sector and vetted and classified at the "
         "known injected ephemeris with the extended-baseline code (period discovery is not rerun); rates are "
-        "published by depth, period bin and covered-transit count."
+        f"published by depth, period bin and covered-transit count.{pixel_text}"
     )
 
 
@@ -333,7 +373,7 @@ def write_report(
             "'New' means not found in the TOI and confirmed-planet snapshots, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP TOI/CTOI listings checked at the time of the run. It cannot rule out unpublished analyses, theses or very recent papers.",
             "Only 2-minute SPOC light curves were used: sectors 108 and 109 for the full sample, plus all other public SPOC 2-minute sectors for the flagged stars. TESS full-frame-image (QLP) light curves and Kepler/K2 data were not used. The dedicated single-transit search covers the 799 cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not scanned), and its single-dip injection-recovery is low (0% at 300 ppm, 9.2% at 600 ppm, 32.5% at 1200 ppm, 46.7% at 2400 ppm), so shallow single transits are still missed. The extended-baseline stage refines periods only within +/-1.5% in frequency of each 54-day candidate period; the separate global period-alias and harmonic search tests 3,458 wider alias and harmonic periods for the 29 inconsistent signals only and does not re-label other stars.",
             "The 29 stars labelled inconsistent_signal were re-searched with a global period-alias and harmonic search over all their cached sectors (147 sectors, 2,256,953 cadences; 3,458 alias and harmonic periods refined and checked). No alias or harmonic period gave consistent dips that capture the original dips: 0 stars are resolved as a consistent period, 12 are resolved as coherent periodic stellar variability (including OSO-045 / TIC 78055898 at 4.02 days, whose 12.9936-day BLS signal is not supported), and 17 remain unresolved. This diagnostic stage does not change any star label, and no candidate is a confirmed planet.",
-            "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure the extended-baseline vetting and classification path; they do not rerun period discovery (the single-sector blind BLS injection test covers discovery). The blend injection tests the light-curve centroid channel only: a blend is flagged as blend_candidate only when the fitted shift exceeds 0.02 px at >4 sigma, so shallow blends with smaller shifts can be labelled planet_candidate unless the separate Gaia-neighbour, variability and pixel-level checks catch them.",
+            "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure the extended-baseline vetting and classification path; they do not rerun period discovery (the single-sector blind BLS injection test covers discovery). The light-curve centroid channel recovers 30/64 blends: shallow blends at 3000-6000 ppm shift the centroid by only 0.009-0.018 px, below the 0.02 px hard threshold, so all 32 are labelled planet_candidate. A pixel-level difference-image channel on the same 64 injected cases (real Sector 108 TPF pixels, one sector per star) recovers 64/64 off-target and flags 0/48 on-target planet controls off-target, but it is a synthetic-neighbour test (a shifted target PSF added to real TPF pixels, with no extra neighbour photon noise) and it does not change candidate labels or confirm planets. Odd/even and V-shape binary recovery is low: 31/48 (64.5%, truncated) and 22/48 (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary eclipses recover 48/48.",
             "PDCSAP depths are crowding-corrected, but implied radii still assume the transit occurs on the target star and use the TIC stellar radius. Unresolved companions can bias both.",
             "The secondary-eclipse phase scan tests up to 71 orbital phases (fewer for very short periods where the box is wide compared with the orbit; boxes and baselines kept at least 2.5 durations clear of the primary are excluded), so it carries a look-elsewhere penalty. Dimmer off-phase dips stay a warning; only a dip reaching 8 sigma with at least 5% of the transit depth (too deep for a planet's TESS-band thermal emission) is treated as hard eclipsing-binary evidence.",
             "Catalogue lookups can fail transiently; when a lookup fails the candidate page says so. Missing catalogue data lowers the chance of flagging a known object, so each planet candidate's check list should be inspected.",

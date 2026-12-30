@@ -333,6 +333,8 @@ def _measure_at(
     return {
         "A": float(fit[0]), "B": float(fit[1]), "C": float(fit[2]), "U": float(fit[3]),
         "aperture_depth": float(image[aperture].sum()),
+        "image": image,
+        "var_image": var_d.reshape(ny, nx),
         "n_in": n_in, "n_out": n_out,
         "cov_formal": cov_formal,
     }

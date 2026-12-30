@@ -30,14 +30,15 @@ const KINDS = [
     key: "blend" as const,
     title: "Blend false positives",
     blurb:
-      "Diluted dips with a depth x 3 px in-transit centroid shift; recovered means labelled blend candidate (light-curve centroid channel only).",
+      "Diluted dips with a depth x 3 px in-transit centroid shift; recovered means labelled blend candidate (light-curve centroid channel). A separate pixel-level difference-image channel is shown next to it.",
     metric: "rejected" as const,
     metricLabel: "Not labelled planet",
   },
 ];
 
 function pct(rate: number | null | undefined): string {
-  return rate == null ? "—" : `${Math.round(rate * 100)}%`;
+  // Truncate, never round up.
+  return rate == null ? "—" : `${Math.floor(rate * 100)}%`;
 }
 
 function sliceLabel(row: ValidationRateRow): string {
@@ -128,6 +129,83 @@ function OverallCard({ block, kind }: { block: ValidationBlockSummary | null | u
       <p className="tnum mt-2 border-t hairline pt-2 text-[11px] leading-relaxed text-mist-400">
         {kind.metricLabel}: {metricValue ?? "—"}/{overall.n} ({pct(metricRate)})
       </p>
+      {kind.key === "blend" && block?.pixel_check?.summary?.overall?.n ? (
+        <p className="tnum mt-1 text-[11px] leading-relaxed text-mist-300">
+          Pixel difference image (Sector {block.pixel_check.sector ?? "—"}, n={block.pixel_check.summary.overall.n}):{" "}
+          {block.pixel_check.summary.overall.pixel_recovered}/{block.pixel_check.summary.overall.n} (
+          {pct(block.pixel_check.summary.overall.pixel_rate)}) off-target
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function PixelChannelBlock({ pixelCheck }: { pixelCheck: ValidationBlockSummary["pixel_check"] }) {
+  if (!pixelCheck) return null;
+  const summary = pixelCheck.summary;
+  const overall = summary?.overall;
+  if (!overall || !overall.n) {
+    return (
+      <div className="mt-3 min-w-0 border-t hairline pt-3">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">
+          Pixel-level difference-image channel
+        </h4>
+        <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
+          Pixel subset not run ({pixelCheck.status ?? "unavailable"}).
+        </p>
+      </div>
+    );
+  }
+  const rows = [overall, ...(summary?.by_depth ?? [])];
+  const controls = pixelCheck.controls;
+  return (
+    <div className="mt-3 min-w-0 border-t hairline pt-3">
+      <h4 className="text-[11px] font-semibold uppercase tracking-wide text-mist-400">
+        Pixel-level difference-image channel (same cases)
+      </h4>
+      <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
+        {pixelCheck.method ?? "Real TPF pixels with a shifted neighbour PSF."}
+      </p>
+      <div className="mt-2">
+        <table className="w-full border-collapse text-left text-[10px] sm:text-xs">
+          <thead>
+            <tr className="align-bottom text-[10px] text-mist-400 sm:text-[11px]">
+              <th scope="col" className="py-1 pr-1 font-semibold sm:pr-2">Slice</th>
+              <th scope="col" className="px-1 py-1 text-right font-semibold sm:px-2">Centroid (label)</th>
+              <th scope="col" className="py-1 pl-1 text-right font-semibold sm:pl-2">Pixel difference image</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, idx) => {
+              const label = row.depth_ppm != null ? `${row.depth_ppm} ppm` : "All cases";
+              return (
+                <tr key={`${label}-${idx}`} className={idx === 0 ? "border-t-2 hairline" : "border-t hairline"}>
+                  <td className="whitespace-nowrap py-1.5 pr-1 text-mist-200 sm:pr-2">{label}</td>
+                  <td className="tnum whitespace-nowrap px-1 py-1.5 text-right text-mist-200 sm:px-2">
+                    {row.centroid_recovered}/{row.n} <span className="text-mist-500">({pct(row.centroid_rate)})</span>
+                  </td>
+                  <td className="tnum whitespace-nowrap py-1.5 pl-1 text-right text-mint-200 sm:pl-2">
+                    {row.pixel_recovered}/{row.n} <span className="text-mist-500">({pct(row.pixel_rate)})</span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {controls?.overall && controls.overall.n > 0 && (
+        <p className="tnum mt-2 text-[11px] leading-relaxed text-mist-400">
+          <span className="font-semibold text-mist-300">On-target planet controls:</span>{" "}
+          {controls.overall.off_target_flags}/{controls.overall.n} flagged off-target (
+          {pct(controls.overall.off_target_rate)}); {controls.overall.detected}/{controls.overall.n} detected at pixel
+          level ({pct(controls.overall.detection_rate)}).
+        </p>
+      )}
+      <p className="mt-1 text-[11px] leading-relaxed text-mist-500">
+        Percentages are truncated, never rounded up. One real TPF sector per star (Sector {pixelCheck.sector ?? "—"}),
+        with a shifted target PSF added to real pixels as the neighbour (no extra neighbour photon noise); this is a
+        validation subset, not the candidate pixel screen, and it does not confirm any candidate.
+      </p>
     </div>
   );
 }
@@ -172,6 +250,7 @@ function DetailBlock({ block, kind }: { block: ValidationBlockSummary | null | u
           {labelEntries.map(([label, count]) => `${label} ${count}`).join(" · ")}
         </p>
       )}
+      {kind.key === "blend" && <PixelChannelBlock pixelCheck={block?.pixel_check} />}
       {block?.runtime_s != null && (
         <p className="tnum mt-2 text-[11px] text-mist-500">Runtime: {Math.round(block.runtime_s)} s</p>
       )}
@@ -242,8 +321,10 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
           Rates by depth, period and covered-transit count for planets, binaries and blends injected into real
           multi-year light curves. Signals are vetted and classified at the known injected ephemeris; blind
           period discovery is covered by the single-sector test and extended-baseline period refinement is not
-          tested here. Full tables on the Methods page show the not-labelled-planet and detected rates for every
-          slice, plus the final label mixes.
+          tested here. The blend card also shows the pixel-level difference-image subset on real TPF pixels (one
+          sector per star), with the old centroid rate kept next to it. Full tables on the Methods page show the
+          not-labelled-planet and detected rates for every slice, plus the final label mixes and the limits
+          (also at /methods#limits).
         </p>
       )}
     </div>

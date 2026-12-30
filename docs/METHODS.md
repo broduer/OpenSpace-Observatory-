@@ -36,7 +36,10 @@ Survey thresholds live in `oso/config.py`; classification thresholds are in
   target pixel files (TPFs) for the 6 planet candidates (28 sector files), cached
   under `data/cache/pixel/raw/` with their original SPOC names. A cached TPF is
   read directly and never re-downloaded; the results record `tpf_source` per
-  sector and a top-level `cache` block.
+  sector and a top-level `cache` block. The multi-year blend pixel channel (§6)
+  uses the Sector 108 TPF of each of the four injection stars (4 additional files,
+  48–58 MB each, cached in the same ignored directory and recorded per star in
+  `results/validation.json`).
 
 ## 2. Cleaning and detrending
 
@@ -761,22 +764,51 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
     `inconsistent_signal`, 26 `planet_candidate`.
   * **Blend false positives (3000, 6000, 12000, 24000 ppm):** diluted dips with an
     in-transit photocenter shift equal to observed depth × 3.0 px (a neighbour 63″ from
-    the target; light-curve centroid channel only, with no Gaia neighbour metadata).
+    the target; light-curve centroid channel, with no Gaia neighbour metadata).
     **30/64 (46.9%) recovered** as `blend_candidate`, **32/64 (50.0%) not labelled
     planet**; all 64 were detected. By depth: 3000 ppm 0/16, 6000 ppm 0/16, 12000 ppm
     16/16 (100%), 24000 ppm 14/16 (87.5%); the two non-blend 24000 ppm cases are
     labelled `eclipsing_binary_candidate` first (one with odd/even mismatch, one with
     oversized implied radius; both also carry `centroid_shift`). At 3000 and 6000 ppm
     the injected shift is 0.009 px and 0.018 px, below the 0.02 px hard centroid
-    threshold, so all 32 are labelled `planet_candidate`; separate Gaia-neighbour,
-    variability and pixel-level checks are not part of this injection. By period:
+    threshold, so all 32 are labelled `planet_candidate`; separate Gaia-neighbour and
+    variability checks are not part of this light-curve centroid injection. By period:
     3–5 d 7/16, 5–10 d 7/16, 10–20 d 8/16, 20–40 d 8/16 (43.8–50.0%). By covered-transit
     count: 1–4 8/16, 5–9 8/16, 10–19 7/16, 20+ 7/16. Label mix: 30 `blend_candidate`,
-    32 `planet_candidate`, 2 `eclipsing_binary_candidate`.
-  * The multi-year stage runs 256 cases in 139 s in this environment; the full
-    `oso validate --force` run took about 4 minutes. Unit tests cover the injection
-    profile and channels, duration law, coverage scoring, star selection, slice
-    summaries, cache gating, an end-to-end synthetic multi-year run, and repo-level
+    32 `planet_candidate`, 2 `eclipsing_binary_candidate`. The old centroid rates are
+    kept for comparison; the second blend channel below reports its own numbers next
+    to them on the same 64 cases.
+  * **Blend second channel — pixel-level difference image (same 64 injected cases):**
+    real SPOC 2-minute TPF pixels from Sector 108 (one sector per star; 4 TPF files,
+    12,140–14,403 cadences per star). For each case, the out-of-transit median image
+    (10th-percentile background subtracted) is normalised to unit aperture flux as the
+    target PSF; a copy shifted by 3.0 px along (0.8, 0.6) is normalised to unit aperture
+    flux as the neighbour PSF. The periodic dimming is added to the real TPF pixels as
+    signal × F_target × neighbour PSF (no extra neighbour photon noise). Per-transit
+    local difference images use the same per-pixel linear time + POS_CORR1/2 detrending
+    as the candidate pixel check (§4c); transits are stacked in a transit-count-weighted
+    mean. The flux-weighted centroid of positive difference-image pixels in the interior
+    stamp gives the dimming location relative to the out-of-transit target centroid;
+    formal per-pixel variance propagation (ignoring pixel covariance) gives depth and
+    offset errors. A case is recovered off-target when aperture depth SNR ≥ 3, offset
+    ≥ 1.0 px and offset SNR ≥ 3 (depth SNR < 3 is inconclusive). **64/64 (100.0%)
+    recovered off-target, next to 30/64 (46.8%, truncated) for the light-curve centroid
+    channel on the same 64 cases**; 34 were recovered by the pixel channel only. By
+    depth (pixel / centroid): 3000 ppm 16/16 vs 0/16; 6000 ppm 16/16 vs 0/16; 12000 ppm
+    16/16 vs 16/16; 24000 ppm 16/16 vs 14/16. On-target planet controls (unshifted
+    target PSF at 300/600/1200 ppm, same 4 stars × 4 ephemerides = 48 controls):
+    **0/48 flagged off-target**, 48/48 detected at pixel level (maximum offset
+    0.413 px; minimum depth SNR 5.3). Percentages in this new channel are truncated,
+    never rounded up. This is a small single-sector subset with a synthetic neighbour
+    PSF (no extra neighbour photon noise), separate from the candidate pixel screen
+    (§4c); a 64/64 result here does not confirm any candidate or guarantee recovery on
+    real blends.
+  * The multi-year stage runs 256 cases plus the 64-case pixel subset in
+    134 s in this environment (pixel channel 1.7 s); the full `oso validate --force` run took
+    about 4 minutes. Unit tests cover the injection profile and channels, duration law,
+    coverage scoring, star selection, slice summaries, cache gating, the pixel-level
+    difference-image helper, synthetic off-target/on-target controls, channel summaries,
+    an end-to-end synthetic multi-year run (including the pixel check), and repo-level
     agreement between `results/validation.json`, `results/summary.json` and the web
     copies.
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
@@ -863,8 +895,8 @@ check (no network), always recomputes, writes `results/dossiers.json` and copies
 The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`. `oso validate`
 writes `results/validation.json`; without `--force` a cached file is reused only when the
 positive-control, single-sector injection and all three multi-year injection blocks have
-cases, and `--force` recomputes. The 256-case multi-year stage took 139 s here and the
-full validate run about 4 minutes.
+cases, and `--force` recomputes. The multi-year stage took 134 s here (256 light-curve
+cases plus the 64-case pixel channel) and the full validate run about 4 minutes.
 
 ## 8. Known limitations
 
@@ -917,15 +949,20 @@ full validate run about 4 minutes.
   V-shape rule needs fitted mean depth > 0.3%, and odd/even cases can become
   `inconsistent_signal` when depth coherence fails, so the overall binary rejection rate
   (81.9% not labelled planet) exceeds the eclipsing-binary labelling rate (70.1%).
-* The blend injection tests only the light-curve centroid channel: no Gaia neighbour
+* The light-curve blend injection tests only the centroid channel: no Gaia neighbour
   metadata is injected, and a blend is labelled `blend_candidate` only when the fitted
   centroid shift exceeds 0.02 px at > 4σ (or another blend rule fires). At 3000 and
   6000 ppm the injected shifts (0.009 and 0.018 px) are below that hard threshold, so all
-  32 shallow blends are labelled planet candidates in this isolated test; real candidates
-  depend on the separate Gaia-neighbour, variability and pixel-level checks (§4c, §4f)
-  to catch such blends. At 24000 ppm two cases are classified as eclipsing binaries
-  before the blend rule. The pixel-level check is not part of the multi-year injection
-  stage and covers only planet candidates.
+  32 shallow blends are labelled planet candidates in the light-curve centroid channel;
+  real candidates depend on the separate Gaia-neighbour, variability and pixel-level
+  candidate checks (§4c, §4f) to catch such blends. At 24000 ppm two cases are
+  classified as eclipsing binaries before the blend rule. The new pixel-level
+  difference-image channel on the same 64 cases (Sector 108, one TPF per star) recovers
+  64/64 off-target and flags 0/48 on-target planet controls, but it is a single-sector
+  synthetic-neighbour test (shifted target PSF, no extra neighbour photon noise): real
+  blends with neighbour shot noise, at other separations or in other sectors are not
+  measured. The candidate pixel screen (§4c) covers only planet candidates and does not
+  change labels.
 * Eclipsing-binary and planet labels on the extended baseline use the same thresholds as
   the 54-day survey; when depths change between epochs or sectors, the label is kept
   only at low confidence (binary) or downgraded to `inconsistent_signal`. The same

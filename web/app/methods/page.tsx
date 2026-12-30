@@ -1019,7 +1019,10 @@ export default function MethodsPage() {
             tested here. Each block below gives the recovery rate (correct label) and sample size by injected
             depth, period bin and covered transit count, plus the not-labelled-planet and detected rates for
             every slice and the final label counts; the overall cards also show the signal-detection rate for
-            planets and the not-labelled-planet rate for binary and blend false positives.
+            planets and the not-labelled-planet rate for binary and blend false positives. For blends, the
+            pixel-level difference-image channel on a 64-case single-sector TPF subset is shown next to the old
+            light-curve centroid rate on the same cases, with 48 on-target planet controls; the centroid rate is
+            kept for comparison.
           </p>
           <div className="mt-6">
             <MultiYearValidation data={multiYear ?? {}} />

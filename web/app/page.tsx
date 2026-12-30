@@ -924,8 +924,10 @@ export default function HomePage() {
               <p className="mb-4 mt-1.5 max-w-3xl text-sm leading-relaxed text-mist-400">
                 Planets, eclipsing binaries and blends were injected into real four-sector light curves with
                 baselines of 5.8&ndash;8.0 years and vetted and classified at the known injected ephemeris with
-                the extended-baseline code. Rates below are recovered / injected. The Methods page tables also
-                show, for every slice, the not-labelled-planet rate, the detected rate and the final label counts.
+                the extended-baseline code. Rates below are recovered / injected. For blends, a pixel-level
+                difference-image rate on real TPF pixels sits next to the old centroid rate (same cases); the weak
+                spots are listed under Limits at a glance on the Methods page. The Methods page tables also show,
+                for every slice, the not-labelled-planet rate, the detected rate and the final label counts.
               </p>
               <MultiYearValidation data={multiYear ?? {}} compact />
             </div>

@@ -2441,6 +2441,25 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertEqual(sysctl["n_trend_vetoed_snr_ge_7"], counts["n_events_trend_suspect"])
 
 
+def _pixel_tpf(tic=901001, t_start=0.0, n_days=20.0, noise=0.002, seed=0):
+    """Compact synthetic TPF with a central Gaussian PSF and 2-minute cadence."""
+    rng = np.random.default_rng(seed + int(tic))
+    t = t_start + np.arange(0.0, n_days, 2.0 / 1440.0)
+    ny, nx = 13, 11
+    yy, xx = np.indices((ny, nx))
+    cy, cx = 5.3, 4.7
+    psf = np.exp(-(((yy - cy) ** 2 + (xx - cx) ** 2) / (2.0 * 1.1 ** 2)))
+    base = 0.05 + 3.0 * psf
+    flux = base[None, :, :] + rng.normal(0.0, noise, (len(t), ny, nx))
+    aperture = np.zeros((ny, nx), dtype=bool)
+    aperture[4:7, 3:6] = True
+    zeros = np.zeros(len(t), dtype=float)
+    return {
+        "time": t, "flux": flux, "flux_err": np.full_like(flux, noise),
+        "pos1": zeros, "pos2": zeros, "aperture": aperture, "pixel_scale_arcsec": 21.0,
+    }
+
+
 def _multi_year_proc(sector, t_start, n_days=20.0, sigma=2e-4, seed=0):
     rng = np.random.default_rng(seed + sector)
     t = t_start + np.arange(0.0, n_days, 2.0 / 1440.0)
@@ -2522,6 +2541,152 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertGreater(float(t0), 0.0)
         self.assertLess(float(t0), 14.2)
 
+    def test_pixel_psf_models_and_difference_image_moments(self):
+        yy, xx = np.indices((13, 11))
+        oot = 0.05 + 5.0 * np.exp(-(((yy - 5.3) ** 2 + (xx - 4.7) ** 2) / (2.0 * 1.1 ** 2)))
+        aperture = np.zeros((13, 11), dtype=bool)
+        aperture[4:7, 3:6] = True
+        target, neighbour, target_yx, f0 = validate._pixel_psf_models(oot, aperture, offset_px=3.0)
+        self.assertAlmostEqual(float(target[aperture].sum()), 1.0, places=9)
+        self.assertAlmostEqual(float(neighbour[aperture].sum()), 1.0, places=9)
+        self.assertAlmostEqual(target_yx[0], 5.3, delta=0.05)
+        self.assertAlmostEqual(target_yx[1], 4.7, delta=0.05)
+        self.assertGreater(f0, 0.0)
+        self.assertGreater(float((neighbour * xx).sum() / neighbour.sum()), float((target * xx).sum() / target.sum()))
+        self.assertGreater(float((neighbour * yy).sum() / neighbour.sum()), float((target * yy).sum() / target.sum()))
+
+        stacked = np.zeros((7, 7), dtype=float)
+        stacked[2, 4] = 1.0
+        var = np.full((7, 7), 1.0e-4)
+        aperture = np.zeros((7, 7), dtype=bool)
+        aperture[2, 4] = True
+        region = np.ones((7, 7), dtype=bool)
+        region[[0, -1], :] = False
+        region[:, [0, -1]] = False
+        off = validate._difference_image_moments(stacked, var, aperture, region, (2.0, 2.0))
+        self.assertEqual(off["verdict"], "off_target")
+        self.assertAlmostEqual(off["offset_px"], 2.0, places=9)
+        self.assertGreater(off["depth_snr"], 3.0)
+        self.assertGreater(off["offset_snr"], 3.0)
+        on = validate._difference_image_moments(stacked, var, aperture, region, (2.0, 4.0))
+        self.assertEqual(on["verdict"], "on_target")
+        self.assertAlmostEqual(on["offset_px"], 0.0, places=9)
+        weak = validate._difference_image_moments(stacked * 1e-4, var, aperture, region, (2.0, 2.0))
+        self.assertEqual(weak["verdict"], "inconclusive")
+
+    def test_pixel_difference_image_off_target_and_on_target(self):
+        tpf = _pixel_tpf(tic=901001)
+        oot = np.median(tpf["flux"], axis=0)
+        target, neighbour, target_yx, f0 = validate._pixel_psf_models(oot, tpf["aperture"])
+        period, t0, duration, depth = 3.0, 1.4, 0.10, 0.012
+        signal = validate._periodic_injection(tpf["time"], period, t0, depth, duration, flat_frac=0.75)
+        off_flux = tpf["flux"] + signal[:, None, None] * (f0 * neighbour)[None, :, :]
+        off = validate._measure_pixel_difference_image(
+            {**tpf, "flux": off_flux}, period, t0, duration, target_yx=target_yx, sector=108)
+        self.assertEqual(off["status"], "ok")
+        self.assertEqual(off["verdict"], "off_target")
+        self.assertGreaterEqual(off["depth_snr"], 3.0)
+        self.assertGreaterEqual(off["offset_px"], 1.0)
+        self.assertGreaterEqual(off["offset_snr"], 3.0)
+        self.assertAlmostEqual(off["depth_ppm"], 12000.0, delta=2000.0)
+        on_flux = tpf["flux"] + signal[:, None, None] * (f0 * target)[None, :, :]
+        on = validate._measure_pixel_difference_image(
+            {**tpf, "flux": on_flux}, period, t0, duration, target_yx=target_yx, sector=108)
+        self.assertEqual(on["verdict"], "on_target")
+        self.assertLess(on["offset_px"], 1.0)
+
+    def test_pixel_channel_summary_and_controls(self):
+        cases = [
+            {"injected_depth_ppm": 3000.0, "period_bin": "3-5 d", "n_transits": 2,
+             "pixel_recovered": True, "centroid_recovered": False, "verdict": "off_target"},
+            {"injected_depth_ppm": 3000.0, "period_bin": "5-10 d", "n_transits": 5,
+             "pixel_recovered": False, "centroid_recovered": False, "verdict": "inconclusive"},
+            {"injected_depth_ppm": 6000.0, "period_bin": "10-20 d", "n_transits": 12,
+             "pixel_recovered": True, "centroid_recovered": True, "verdict": "off_target"},
+        ]
+        summary = validate._summarize_pixel_check(cases)
+        overall = summary["overall"]
+        self.assertEqual((overall["n"], overall["pixel_recovered"], overall["centroid_recovered"]), (3, 2, 1))
+        self.assertAlmostEqual(overall["pixel_rate"], 2.0 / 3.0)
+        self.assertAlmostEqual(overall["centroid_rate"], 1.0 / 3.0)
+        self.assertEqual(overall["both_recovered"], 1)
+        self.assertEqual(overall["pixel_only_recovered"], 1)
+        self.assertEqual(overall["label_counts"], {"inconclusive": 1, "off_target": 2})
+        for key in ("by_depth", "by_period", "by_transits"):
+            self.assertEqual(sum(r["n"] for r in summary[key]), 3, key)
+            for row in summary[key]:
+                if row["n"]:
+                    self.assertAlmostEqual(row["pixel_rate"], row["pixel_recovered"] / row["n"])
+                    self.assertAlmostEqual(row["centroid_rate"], row["centroid_recovered"] / row["n"])
+                else:
+                    self.assertIsNone(row["pixel_rate"])
+                    self.assertIsNone(row["centroid_rate"])
+        depth_rows = {r["depth_ppm"]: r for r in summary["by_depth"]}
+        self.assertEqual((depth_rows[3000.0]["n"], depth_rows[3000.0]["pixel_recovered"]), (2, 1))
+        self.assertEqual((depth_rows[6000.0]["n"], depth_rows[6000.0]["centroid_recovered"]), (1, 1))
+
+        controls = [
+            {"injected_depth_ppm": 300.0, "off_target_flag": False, "detected": True,
+             "depth_snr": 5.0, "offset_px": 0.2, "verdict": "on_target"},
+            {"injected_depth_ppm": 600.0, "off_target_flag": False, "detected": True,
+             "depth_snr": 12.0, "offset_px": 0.1, "verdict": "on_target"},
+        ]
+        ctrl = validate._summarize_pixel_controls(controls, (300.0, 600.0, 1200.0))
+        self.assertEqual(ctrl["overall"]["n"], 2)
+        self.assertEqual(ctrl["overall"]["off_target_flags"], 0)
+        self.assertAlmostEqual(ctrl["overall"]["off_target_rate"], 0.0)
+        self.assertEqual(ctrl["overall"]["detected"], 2)
+        self.assertEqual(ctrl["overall"]["depth_snr_min"], 5.0)
+        self.assertEqual(ctrl["overall"]["offset_px_max"], 0.2)
+        self.assertEqual([r["n"] for r in ctrl["by_depth"]], [1, 1, 0])
+
+    def test_run_blend_pixel_check_with_mock_tpf_and_unavailable(self):
+        tpf = _pixel_tpf(tic=901001)
+        blend_cases = [{
+            "star_id": "OSO-901", "tic": 901001, "period_bin": "3-5 d",
+            "injected_period_days": 3.0, "injected_t0": 1.4, "injected_duration_hours": 2.4,
+            "injected_depth_ppm": 12000.0, "label": "blend_candidate", "recovered": True, "rejected": True,
+        }]
+        planet_cases = [{
+            "star_id": "OSO-901", "tic": 901001, "period_bin": "3-5 d",
+            "injected_period_days": 3.0, "injected_t0": 1.4, "injected_duration_hours": 2.4,
+            "injected_depth_ppm": 1200.0, "label": "planet_candidate", "recovered": True, "rejected": False,
+        }]
+        stars = [{"id": "OSO-901", "tic": 901001}]
+        with mock.patch.object(validate, "_load_blend_pixel_tpf",
+                               return_value=(tpf, pathlib.Path("synthetic-s0108-s_tp.fits"))):
+            out = validate._run_blend_pixel_check(stars, blend_cases, planet_cases)
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["sector"], validate.MULTI_YEAR_BLEND_PIXEL_SECTOR)
+        self.assertEqual(out["n_cases"], 1)
+        self.assertEqual(out["stars"][0]["tpf"], "synthetic-s0108-s_tp.fits")
+        case = out["cases"][0]
+        self.assertTrue(case["pixel_recovered"])
+        self.assertEqual(case["verdict"], "off_target")
+        self.assertTrue(case["centroid_recovered"])
+        self.assertEqual(case["centroid_label"], "blend_candidate")
+        self.assertAlmostEqual(case["neighbor_offset_px"], 3.0)
+        self.assertEqual(case["neighbor_direction"], [0.8, 0.6])
+        summary = out["summary"]["overall"]
+        self.assertEqual((summary["n"], summary["pixel_recovered"], summary["centroid_recovered"]), (1, 1, 1))
+        self.assertEqual(summary["both_recovered"], 1)
+        self.assertEqual(out["controls"]["overall"]["n"], 1)
+        self.assertEqual(out["controls"]["overall"]["off_target_flags"], 0)
+        self.assertTrue(out["controls"]["overall"]["detected"] >= 1)
+        self.assertIn("Pixel-level difference-image channel", out["method"])
+        self.assertIn("unshifted target PSF", out["method"])
+        json.dumps(out, default=str)
+        with mock.patch.object(validate, "_load_blend_pixel_tpf", side_effect=RuntimeError("no TPF")):
+            missing = validate._run_blend_pixel_check(stars, blend_cases, planet_cases)
+        self.assertEqual(missing["status"], "unavailable")
+        self.assertEqual(missing["n_cases"], 0)
+        self.assertEqual(missing["cases"], [])
+        self.assertEqual(missing["summary"]["overall"]["n"], 0)
+        self.assertIsNone(missing["summary"]["overall"]["pixel_rate"])
+        self.assertEqual(missing["controls"]["overall"]["n"], 0)
+        self.assertEqual(len(missing["errors"]), 1)
+        self.assertIn("OSO-901", missing["errors"][0])
+
     def test_method_text_uses_constants_and_ephemerides(self):
         ephems = [{"period_bin": "10-20 d", "period_days": 12.0, "n_transits_covered": 7},
                   {"period_bin": "10-20 d", "period_days": 14.0, "n_transits_covered": 9}]
@@ -2547,6 +2712,7 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertIn("4444 ppm", blend)
         self.assertIn("depth x 3 pixels", blend)
         self.assertIn("63 arcsec", blend)
+        self.assertIn("pixel_check block", blend)
         self.assertEqual(base, empty_base)
 
     def test_rate_summary_slices_are_complete(self):
@@ -2652,7 +2818,13 @@ class TestValidationMultiYear(unittest.TestCase):
                  mock.patch.object(validate, "MULTI_YEAR_PLANET_DEPTHS_PPM", (600.0,)), \
                  mock.patch.object(validate, "MULTI_YEAR_BINARY_DEPTHS_PPM", (12000.0,)), \
                  mock.patch.object(validate, "MULTI_YEAR_BLEND_DEPTHS_PPM", (12000.0,)), \
-                 mock.patch.object(validate, "MULTI_YEAR_BINARY_SUBTYPES", ("secondary_eclipse", "v_shape")):
+                 mock.patch.object(validate, "MULTI_YEAR_BINARY_SUBTYPES", ("secondary_eclipse", "v_shape")), \
+                 mock.patch.object(
+                     validate, "_load_blend_pixel_tpf",
+                     side_effect=lambda star, sector: (
+                         _pixel_tpf(tic=int(star["tic"])), pathlib.Path("synthetic-s0108-s_tp.fits")
+                     ),
+                 ):
                 result = validate._multi_year_injection(config.DEFAULT_CONFIG, n_stars=1)
 
             self.assertEqual(len(result["stars"]), 1)
@@ -2709,6 +2881,20 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertEqual(bc["neighbor_offset_px"], 3.0)
             self.assertEqual(blend["summary"]["overall"]["not_planet_candidate"], 1)
             self.assertAlmostEqual(blend["summary"]["overall"]["not_planet_candidate_rate"], 1.0)
+            pixel_check = blend["pixel_check"]
+            self.assertEqual(pixel_check["status"], "ok")
+            self.assertEqual(pixel_check["n_cases"], 1)
+            self.assertEqual(len(pixel_check["cases"]), 1)
+            self.assertTrue(pixel_check["cases"][0]["pixel_recovered"])
+            self.assertTrue(pixel_check["cases"][0]["centroid_recovered"])
+            self.assertEqual(pixel_check["cases"][0]["verdict"], "off_target")
+            self.assertEqual(pixel_check["stars"][0]["tpf"], "synthetic-s0108-s_tp.fits")
+            self.assertEqual(pixel_check["summary"]["overall"]["pixel_recovered"], 1)
+            self.assertEqual(pixel_check["summary"]["overall"]["centroid_recovered"], 1)
+            self.assertEqual(pixel_check["summary"]["overall"]["both_recovered"], 1)
+            self.assertEqual(pixel_check["controls"]["overall"]["n"], 1)
+            self.assertEqual(pixel_check["controls"]["overall"]["off_target_flags"], 0)
+            self.assertEqual(pixel_check["controls"]["overall"]["detected"], 1)
             for kind in ("planet", "binary", "blend"):
                 summary = result[kind]["summary"]
                 overall = summary["overall"]
@@ -2737,8 +2923,9 @@ class TestValidationMultiYear(unittest.TestCase):
             def fake_my(cfg):
                 calls["my"] += 1
                 block = {"summary": {}, "cases": [{"tic": 1}]}
+                blend = {**block, "pixel_check": {"status": "ok", "cases": [{"star_id": "OSO-901"}]}}
                 return {"method": "stub", "stars": [], "ephemerides": [],
-                        "planet": block, "binary": block, "blend": block}
+                        "planet": block, "binary": block, "blend": blend}
 
             with mock.patch.object(validate, "VALIDATION_PATH", val_path), \
                  mock.patch.object(validate, "_positive_control", fake_pc), \
@@ -2777,13 +2964,15 @@ class TestValidationWebData(unittest.TestCase):
         notes = " ".join(self.val["notes"])
         self.assertIn("Multi-year injection tests inject known ephemerides", notes)
         self.assertIn("do not rerun period discovery", notes)
-        self.assertIn("centroid channel only", notes)
+        self.assertIn("pixel-level difference-image channel on a 64-case single-sector TPF subset", notes)
+        self.assertIn("candidate pixel screen and Gaia-neighbour checks are separate", notes)
         method = self.my["method"]
         self.assertIn("known injected ephemeris", method)
         self.assertIn("extended-baseline period refinement is not tested", method)
         self.assertIn("300, 600 and 1200 ppm", self.my["planet"]["method"])
         self.assertIn("3000, 6000 and 12000 ppm", self.my["binary"]["method"])
         self.assertIn("3000, 6000, 12000 and 24000 ppm", self.my["blend"]["method"])
+        self.assertIn("pixel_check block", self.my["blend"]["method"])
 
     def test_stars_and_ephemerides_cover_multi_year_baseline(self):
         stars = self.my["stars"]
@@ -2914,12 +3103,112 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual(blend_depth[24000.0]["label_counts"],
                          {"blend_candidate": 14, "eclipsing_binary_candidate": 2})
 
+    def test_blend_pixel_channel_reports_both_rates(self):
+        blend = self.my["blend"]
+        old = blend["summary"]["overall"]
+        self.assertEqual((old["recovered"], old["n"]), (30, 64))
+        self.assertAlmostEqual(old["rate"], 30.0 / 64.0, places=12)
+        pixel = blend["pixel_check"]
+        self.assertEqual(pixel["status"], "ok")
+        self.assertEqual(pixel["sector"], validate.MULTI_YEAR_BLEND_PIXEL_SECTOR)
+        self.assertEqual(pixel["n_cases"], 64)
+        self.assertEqual(len(pixel["cases"]), 64)
+        self.assertEqual(len(pixel["stars"]), 4)
+        for star in pixel["stars"]:
+            self.assertEqual(star["sector"], 108)
+            self.assertTrue(str(star["tpf"]).endswith("-s_tp.fits"))
+            self.assertGreater(star["n_points"], 1000)
+        self.assertIn("Pixel-level difference-image channel", pixel["method"])
+        self.assertIn("shifted by 3 px along (0.8, 0.6)", pixel["method"])
+        self.assertIn("no extra neighbour photon noise", pixel["method"])
+        self.assertIn("unshifted target PSF", pixel["method"])
+        self.assertIn("single-sector subset is separate from the candidate pixel screen", pixel["method"])
+
+        original = {
+            (c["star_id"], c["period_bin"], c["injected_depth_ppm"]): c for c in blend["cases"]
+        }
+        seen = set()
+        for case in pixel["cases"]:
+            key = (case["star_id"], case["period_bin"], case["injected_depth_ppm"])
+            self.assertIn(key, original)
+            seen.add(key)
+            src = original[key]
+            self.assertEqual(case["centroid_label"], src["label"])
+            self.assertEqual(case["centroid_recovered"], src["recovered"])
+            self.assertEqual(case["centroid_rejected"], src["rejected"])
+            self.assertEqual(case["pixel_recovered"], case["verdict"] == "off_target")
+            self.assertEqual(case["neighbor_offset_px"], 3.0)
+            self.assertEqual(case["neighbor_direction"], [0.8, 0.6])
+            self.assertEqual(case["sector"], 108)
+            self.assertEqual(case["status"], "ok")
+            self.assertGreaterEqual(case["n_transits"], 1)
+            self.assertGreaterEqual(case["depth_snr"], 3.0)
+            self.assertGreaterEqual(case["offset_px"], 1.0)
+            self.assertGreaterEqual(case["offset_snr"], 3.0)
+            self.assertAlmostEqual(case["depth_ppm"], src["injected_depth_ppm"], delta=1500.0)
+        self.assertEqual(len(seen), 64)
+
+        summary = pixel["summary"]
+        self.assertEqual(summary, validate._summarize_pixel_check(pixel["cases"]))
+        overall = summary["overall"]
+        self.assertEqual(overall["n"], 64)
+        self.assertEqual(overall["pixel_recovered"], 64)
+        self.assertAlmostEqual(overall["pixel_rate"], 1.0)
+        self.assertEqual(overall["centroid_recovered"], 30)
+        self.assertAlmostEqual(overall["centroid_rate"], 30.0 / 64.0, places=12)
+        self.assertEqual(overall["both_recovered"], 30)
+        self.assertEqual(overall["pixel_only_recovered"], 34)
+        self.assertEqual(overall["label_counts"], {"off_target": 64})
+        self.assertEqual([r["depth_ppm"] for r in summary["by_depth"]],
+                         [3000.0, 6000.0, 12000.0, 24000.0])
+        for row in summary["by_depth"]:
+            self.assertEqual(row["n"], 16)
+            self.assertEqual(row["pixel_recovered"], 16)
+            self.assertEqual(row["label_counts"], {"off_target": 16})
+        self.assertEqual([r["centroid_recovered"] for r in summary["by_depth"]], [0, 0, 16, 14])
+        for key in ("by_depth", "by_period", "by_transits"):
+            self.assertEqual(sum(r["n"] for r in summary[key]), 64, key)
+            for row in summary[key]:
+                if row["n"]:
+                    self.assertAlmostEqual(row["pixel_rate"], row["pixel_recovered"] / row["n"], places=12)
+                    self.assertAlmostEqual(row["centroid_rate"], row["centroid_recovered"] / row["n"], places=12)
+                else:
+                    self.assertIsNone(row["pixel_rate"])
+                    self.assertIsNone(row["centroid_rate"])
+        self.assertEqual([r["period_bin"] for r in summary["by_period"]],
+                         ["3-5 d", "5-10 d", "10-20 d", "20-40 d"])
+        self.assertEqual([r["transits_bin"] for r in summary["by_transits"]],
+                         ["1-4", "5-9", "10-19", "20+"])
+        self.assertEqual([r["n"] for r in summary["by_transits"]], [48, 16, 0, 0])
+
+        controls = pixel["controls"]
+        self.assertEqual(controls["overall"]["n"], 48)
+        self.assertEqual(controls["overall"]["off_target_flags"], 0)
+        self.assertAlmostEqual(controls["overall"]["off_target_rate"], 0.0)
+        self.assertEqual(controls["overall"]["detected"], 48)
+        self.assertEqual(controls["overall"]["detection_rate"], 1.0)
+        self.assertEqual(controls["overall"]["label_counts"], {"on_target": 48})
+        self.assertLess(controls["overall"]["offset_px_max"], 1.0)
+        self.assertGreater(controls["overall"]["depth_snr_min"], 3.0)
+        self.assertEqual([r["depth_ppm"] for r in controls["by_depth"]], [300.0, 600.0, 1200.0])
+        for row in controls["by_depth"]:
+            self.assertEqual(row["n"], 16)
+            self.assertEqual(row["off_target_flags"], 0)
+            self.assertEqual(row["detected"], 16)
+        self.assertIn("On-target controls", controls["method"])
+
     def test_summary_and_methods_describe_multi_year_validation(self):
         compact = self.summary["validation"]["multi_year_injection"]
         self.assertEqual(len(compact["stars"]), 4)
         for kind in ("planet", "binary", "blend"):
             self.assertEqual(compact[kind]["summary"], self.my[kind]["summary"])
             self.assertIn("method", compact[kind])
+        compact_pixel = compact["blend"]["pixel_check"]
+        full_pixel = self.my["blend"]["pixel_check"]
+        self.assertEqual(compact_pixel["summary"], full_pixel["summary"])
+        self.assertEqual(compact_pixel["controls"], full_pixel["controls"])
+        self.assertEqual(compact_pixel["n_cases"], 64)
+        self.assertNotIn("cases", compact_pixel)
         methods = " ".join(self.summary["methods"])
         self.assertIn("Multi-year injection-recovery uses four quiet weak-signal stars", methods)
         self.assertIn("eclipsing-binary false positives at 3000, 6000 and 12000 ppm", methods)
@@ -2927,9 +3216,22 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("known injected ephemeris", methods)
         self.assertIn("period discovery is not rerun", methods)
         self.assertIn("observed depth x 3 px", methods)
+        self.assertIn("pixel-level difference-image channel on real TPF pixels", methods)
+        self.assertIn("64/64 (100.0% truncated) off-target", methods)
+        self.assertIn("30/64 (46.8% truncated)", methods)
+        self.assertIn("flagged 0/48 on-target planet controls off-target", methods)
+        self.assertIn("no extra neighbour photon noise", methods)
         caveats = " ".join(self.summary["caveats"])
         self.assertIn("Multi-year injection tests inject known ephemerides", caveats)
         self.assertIn("0.02 px", caveats)
+        self.assertIn("3000-6000 ppm", caveats)
+        self.assertIn("0.009-0.018 px", caveats)
+        self.assertIn("64/64 off-target", caveats)
+        self.assertIn("0/48 on-target planet controls", caveats)
+        self.assertIn("synthetic-neighbour test", caveats)
+        self.assertIn("Odd/even and V-shape binary recovery is low", caveats)
+        self.assertIn("31/48 (64.5%, truncated)", caveats)
+        self.assertIn("22/48 (45.8%)", caveats)
         self.assertIn("dedicated single-transit search", caveats)
         self.assertIn("193 unflagged survey stars were not scanned", caveats)
         self.assertIn("32.5% at 1200 ppm", caveats)
@@ -2947,8 +3249,17 @@ class TestValidationWebData(unittest.TestCase):
         self.assertNotIn("Period refinement and blind discovery are covered by the single-sector test", comp)
         self.assertIn("known injected ephemeris", home)
         self.assertIn("not-labelled-planet rate, the detected rate and the final label counts", home)
+        self.assertIn("pixel-level difference-image rate on real TPF pixels sits next to the old centroid rate", home)
         self.assertIn("extended-baseline period refinement is not tested here", methods_page)
         self.assertIn("final label counts", methods_page)
+        self.assertIn("pixel-level difference-image channel on a 64-case single-sector TPF subset", methods_page)
+        self.assertIn("the centroid rate is kept for comparison", methods_page)
+        self.assertIn("Pixel-level difference-image channel (same cases)", comp)
+        self.assertIn("Pixel difference image", comp)
+        self.assertIn("On-target planet controls:", comp)
+        self.assertIn("Percentages are truncated, never rounded up", comp)
+        self.assertIn("Math.floor(rate * 100)", comp)
+        self.assertNotIn("Math.round(rate * 100)", comp)
 
     def test_methods_and_docs_state_limits_plainly(self):
         root = pathlib.Path(__file__).resolve().parents[1]

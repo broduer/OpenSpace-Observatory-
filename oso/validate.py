@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.ndimage import shift as nd_shift
 
-from . import catalog, classify, config, pipeline, tess, transit
+from . import catalog, classify, config, pipeline, pixel, tess, transit
 from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -37,6 +38,8 @@ MULTI_YEAR_BINARY_DEPTHS_PPM = (3000.0, 6000.0, 12000.0)
 MULTI_YEAR_BLEND_DEPTHS_PPM = (3000.0, 6000.0, 12000.0, 24000.0)
 MULTI_YEAR_BINARY_SUBTYPES = ("secondary_eclipse", "odd_even", "v_shape")
 MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX = 3.0
+MULTI_YEAR_BLEND_PIXEL_SECTOR = 108
+MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION = (0.8, 0.6)
 MULTI_YEAR_ARCSEC_PER_PIXEL = 21.0
 MULTI_YEAR_DURATION_MIN_DAYS = 0.05
 MULTI_YEAR_DURATION_MAX_DAYS = 0.22
@@ -671,10 +674,405 @@ def _multi_year_methods(
         "dips with an in-transit photocenter shift equal to observed depth x "
         f"{MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX:g} pixels (a neighbour "
         f"{MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX * MULTI_YEAR_ARCSEC_PER_PIXEL:g} arcsec from the target; "
-        "light-curve centroid channel only, with no Gaia neighbour metadata). Recovered means labelled "
-        "blend_candidate; rejected means not labelled planet_candidate."
+        "light-curve centroid channel, with no Gaia neighbour metadata). Recovered means labelled "
+        "blend_candidate; rejected means not labelled planet_candidate. A second pixel-level "
+        "difference-image channel is reported in the pixel_check block for the same injected blend cases "
+        "on real TPF pixels from one sector per star."
     )
     return method_base, planet_method, binary_method, blend_method
+
+
+def _pixel_psf_models(
+    oot: np.ndarray, aperture: np.ndarray, offset_px: float = MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX,
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float], float]:
+    """Target PSF, shifted neighbour PSF, target centroid and aperture flux."""
+    image = np.asarray(oot, dtype=float)
+    ap = np.asarray(aperture, dtype=bool)
+    bg = float(np.percentile(image, 10.0))
+    weights = np.clip(image - bg, 0.0, None)
+    total = float(weights.sum())
+    ap_total = float(weights[ap].sum())
+    if not np.isfinite(total) or total <= 0 or not np.isfinite(ap_total) or ap_total <= 0:
+        raise ValueError("out-of-transit image has no positive aperture flux")
+    target = weights / ap_total
+    dx = float(offset_px) * MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION[0]
+    dy = float(offset_px) * MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION[1]
+    shifted = np.clip(nd_shift(weights, (dy, dx), order=1, mode="constant", cval=0.0), 0.0, None)
+    shifted_ap = float(shifted[ap].sum())
+    if not np.isfinite(shifted_ap) or shifted_ap <= 0:
+        raise ValueError("shifted neighbour PSF has no aperture flux")
+    neighbour = shifted / shifted_ap
+    yy, xx = np.indices(image.shape)
+    yc = float((weights * yy).sum() / total)
+    xc = float((weights * xx).sum() / total)
+    return target, neighbour, (yc, xc), float(image[ap].sum())
+
+
+def _difference_image_moments(
+    stacked: np.ndarray, var_image: np.ndarray, aperture: np.ndarray, region: np.ndarray,
+    target_yx: tuple[float, float],
+) -> dict[str, Any]:
+    """Locate the dimming from a stacked difference image and its pixel variance."""
+    stacked = np.asarray(stacked, dtype=float)
+    var_image = np.asarray(var_image, dtype=float)
+    ap = np.asarray(aperture, dtype=bool)
+    reg = np.asarray(region, dtype=bool)
+    depth = float(stacked[ap].sum())
+    var_ap = np.clip(var_image[ap], 0.0, None)
+    depth_err = float(np.sqrt(var_ap.sum())) if np.all(np.isfinite(var_ap)) else None
+    depth_snr = float(depth / depth_err) if depth_err and depth_err > 0 and np.isfinite(depth) else None
+    out: dict[str, Any] = {
+        "depth": depth, "depth_err": depth_err, "depth_snr": depth_snr,
+        "offset_px": None, "offset_err_px": None, "offset_snr": None,
+        "diff_y_px": None, "diff_x_px": None, "verdict": "inconclusive",
+    }
+    weights = np.where(reg & (stacked > 0.0), stacked, 0.0)
+    fsum = float(weights.sum())
+    if not np.isfinite(fsum) or fsum <= 0:
+        return out
+    yy, xx = np.indices(stacked.shape)
+    yd = float((weights * yy).sum() / fsum)
+    xd = float((weights * xx).sum() / fsum)
+    yc, xc = float(target_yx[0]), float(target_yx[1])
+    dy = yd - yc
+    dx = xd - xc
+    offset = float(math.hypot(dy, dx))
+    var_reg = np.clip(var_image[reg], 0.0, None)
+    var_reg = np.where(np.isfinite(var_reg), var_reg, 0.0)
+    vx = float(np.sum(var_reg * (xx[reg] - xd) ** 2))
+    vy = float(np.sum(var_reg * (yy[reg] - yd) ** 2))
+    sx = math.sqrt(max(vx, 0.0)) / fsum
+    sy = math.sqrt(max(vy, 0.0)) / fsum
+    if offset > 0:
+        offset_err = math.sqrt((dx * sx) ** 2 + (dy * sy) ** 2) / offset
+    else:
+        offset_err = math.hypot(sx, sy)
+    offset_snr = float(offset / offset_err) if offset_err > 0 else None
+    if depth_snr is not None and depth_snr >= pixel.DETECTION_SNR_MIN:
+        if (offset >= pixel.OFF_TARGET_MIN_PX and offset_snr is not None
+                and offset_snr >= pixel.OFF_TARGET_SNR_MIN):
+            verdict = "off_target"
+        else:
+            verdict = "on_target"
+    else:
+        verdict = "inconclusive"
+    out.update({
+        "offset_px": offset, "offset_err_px": offset_err, "offset_snr": offset_snr,
+        "diff_y_px": yd, "diff_x_px": xd, "verdict": verdict,
+    })
+    return out
+
+
+def _measure_pixel_difference_image(
+    tpf: dict[str, Any], period: float, t0: float, duration: float,
+    target_yx: tuple[float, float] | None = None, sector: int | None = None,
+) -> dict[str, Any]:
+    """Stack per-transit difference images in one TPF and localise the dimming."""
+    t = np.asarray(tpf["time"], dtype=float)
+    f = np.asarray(tpf["flux"], dtype=float)
+    aperture = np.asarray(tpf["aperture"], dtype=bool)
+    p1 = np.asarray(tpf["pos1"], dtype=float)
+    p2 = np.asarray(tpf["pos2"], dtype=float)
+    ny, nx = int(f.shape[1]), int(f.shape[2])
+    region = pixel._fit_region(ny, nx)
+    if target_yx is None:
+        target_yx = _pixel_psf_models(np.median(f, axis=0), aperture)[2]
+    k_min = int(math.floor((t[0] - t0) / period)) - 1
+    k_max = int(math.ceil((t[-1] - t0) / period)) + 1
+    images: list[np.ndarray] = []
+    variances: list[np.ndarray] = []
+    n_in_total = 0
+    for k in range(k_min, k_max + 1):
+        tc = t0 + k * period
+        if tc < t[0] - 0.5 * duration or tc > t[-1] + 0.5 * duration:
+            continue
+        lo, hi = pixel._epoch_window(t, tc, duration, period)
+        if hi - lo < pixel.MIN_IN + pixel.MIN_OUT:
+            continue
+        m = pixel._measure_at(
+            t[lo:hi], f[lo:hi], aperture, p1[lo:hi], p2[lo:hi], tc, duration, region,
+            period=period,
+        )
+        if m is None:
+            continue
+        n_in = int(m["n_in"])
+        images.append(m["image"] * n_in)
+        variances.append(m["var_image"] * float(n_in * n_in))
+        n_in_total += n_in
+    empty = {
+        "status": "no_data", "sector": sector, "n_transits": len(images), "n_in": n_in_total,
+        "target_y_px": float(target_yx[0]), "target_x_px": float(target_yx[1]),
+        "depth_ppm": None, "depth_err_ppm": None, "depth_snr": None,
+        "offset_px": None, "offset_err_px": None, "offset_snr": None,
+        "diff_y_px": None, "diff_x_px": None, "verdict": "no_data",
+    }
+    if not images or n_in_total <= 0:
+        return empty
+    wsum = float(n_in_total)
+    stacked = sum(images) / wsum
+    vstack = sum(variances) / (wsum * wsum)
+    moments = _difference_image_moments(stacked, vstack, aperture, region, target_yx)
+    return {
+        "status": "ok", "sector": sector, "n_transits": len(images), "n_in": n_in_total,
+        "target_y_px": float(target_yx[0]), "target_x_px": float(target_yx[1]),
+        "depth_ppm": _finite_or_none(moments["depth"] * 1e6, 1),
+        "depth_err_ppm": _finite_or_none(moments["depth_err"] * 1e6, 1),
+        "depth_snr": _finite_or_none(moments["depth_snr"], 1),
+        "offset_px": _finite_or_none(moments["offset_px"], 3),
+        "offset_err_px": _finite_or_none(moments["offset_err_px"], 3),
+        "offset_snr": _finite_or_none(moments["offset_snr"], 1),
+        "diff_y_px": _finite_or_none(moments["diff_y_px"], 3),
+        "diff_x_px": _finite_or_none(moments["diff_x_px"], 3),
+        "verdict": moments["verdict"],
+    }
+
+
+def _blend_pixel_method(sector: int, n_blend: int, n_controls: int) -> str:
+    return (
+        f"Pixel-level difference-image channel (validation subset): real SPOC 2-minute TPF pixels from "
+        f"Sector {int(sector)} (one sector per star). For each of the {int(n_blend)} injected blend cases, the "
+        "out-of-transit median image (10th-percentile background subtracted) is normalised to unit aperture "
+        "flux as the target PSF, shifted by "
+        f"{MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX:g} px along "
+        f"({MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION[0]:g}, {MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION[1]:g}) "
+        "and normalised to unit aperture flux as the neighbour PSF; the periodic dimming is added to the "
+        "TPF pixels as signal x F_target x neighbour PSF (no extra neighbour photon noise). Per-transit "
+        "local difference images use the same per-pixel linear time + POS_CORR1/2 detrending as the "
+        "candidate pixel check; transits are stacked in a transit-count-weighted mean. The flux-weighted "
+        "centroid of positive difference-image pixels in the interior stamp gives the dimming location "
+        "relative to the out-of-transit target centroid; formal per-pixel variance propagation (ignoring "
+        "pixel covariance) gives depth and offset errors. A blend is recovered off-target when aperture "
+        f"depth SNR >= {pixel.DETECTION_SNR_MIN:g}, offset >= {pixel.OFF_TARGET_MIN_PX:g} px and offset "
+        f"SNR >= {pixel.OFF_TARGET_SNR_MIN:g}; depth SNR < {pixel.DETECTION_SNR_MIN:g} is inconclusive. "
+        f"{int(n_controls)} on-target controls inject the unshifted target PSF at "
+        f"{_ppm_list_text(MULTI_YEAR_PLANET_DEPTHS_PPM)} ppm for the same stars and ephemerides. This "
+        "single-sector subset is separate from the candidate pixel screen."
+    )
+
+
+def _pixel_summary_row(cases: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    n = len(cases)
+    pix = sum(1 for c in cases if c.get("pixel_recovered"))
+    cen = sum(1 for c in cases if c.get("centroid_recovered"))
+    both = sum(1 for c in cases if c.get("pixel_recovered") and c.get("centroid_recovered"))
+    verdicts = Counter(str(c.get("verdict") or "unknown") for c in cases)
+    return {
+        **extra,
+        "n": n,
+        "pixel_recovered": pix,
+        "pixel_rate": (pix / n) if n else None,
+        "centroid_recovered": cen,
+        "centroid_rate": (cen / n) if n else None,
+        "both_recovered": both,
+        "pixel_only_recovered": sum(
+            1 for c in cases if c.get("pixel_recovered") and not c.get("centroid_recovered")
+        ),
+        "label_counts": dict(sorted(verdicts.items())),
+    }
+
+
+def _summarize_pixel_check(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "overall": _pixel_summary_row(cases),
+        "by_depth": [
+            _pixel_summary_row(
+                [c for c in cases if abs(float(c.get("injected_depth_ppm") or 0.0) - d) < 1e-9],
+                depth_ppm=d,
+            )
+            for d in MULTI_YEAR_BLEND_DEPTHS_PPM
+        ],
+        "by_period": [
+            _pixel_summary_row(
+                [c for c in cases if c.get("period_bin") == pb["key"]],
+                period_bin=pb["key"], period_min_days=pb["lo"], period_max_days=pb["hi"],
+            )
+            for pb in MULTI_YEAR_PERIOD_BINS
+        ],
+        "by_transits": [
+            _pixel_summary_row(
+                [c for c in cases if _transit_bin_key(int(c.get("n_transits") or 0)) == tb["key"]],
+                transits_bin=tb["key"], min_transits=tb["min"], max_transits=tb["max"],
+            )
+            for tb in MULTI_YEAR_TRANSIT_BINS
+        ],
+    }
+
+
+def _summarize_pixel_controls(
+    cases: list[dict[str, Any]], depth_values: tuple[float, ...],
+) -> dict[str, Any]:
+    def row(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        n = len(rows)
+        off = sum(1 for c in rows if c.get("off_target_flag"))
+        det = sum(1 for c in rows if c.get("detected"))
+        snrs = [float(c["depth_snr"]) for c in rows if c.get("depth_snr") is not None]
+        offsets = [float(c["offset_px"]) for c in rows if c.get("offset_px") is not None]
+        return {
+            "n": n,
+            "off_target_flags": off,
+            "off_target_rate": (off / n) if n else None,
+            "detected": det,
+            "detection_rate": (det / n) if n else None,
+            "depth_snr_min": min(snrs) if snrs else None,
+            "offset_px_max": max(offsets) if offsets else None,
+            "label_counts": dict(sorted(Counter(
+                str(c.get("verdict") or "unknown") for c in rows
+            ).items())),
+        }
+
+    return {
+        "overall": row(cases),
+        "by_depth": [
+            {
+                **row([c for c in cases if abs(float(c.get("injected_depth_ppm") or 0.0) - d) < 1e-9]),
+                "depth_ppm": d,
+            }
+            for d in depth_values
+        ],
+    }
+
+
+def _load_blend_pixel_tpf(star: dict[str, Any], sector: int) -> tuple[dict[str, Any], Path]:
+    tic = int(star["tic"])
+    path = pixel._local_tpf(tic, int(sector))
+    if path is None:
+        path = pixel.fetch_tpf(tic, int(sector))
+    return pixel.read_tpf(path), path
+
+
+def _run_blend_pixel_check(
+    stars: list[dict[str, Any]], blend_cases: list[dict[str, Any]], planet_cases: list[dict[str, Any]],
+    sector: int = MULTI_YEAR_BLEND_PIXEL_SECTOR,
+) -> dict[str, Any]:
+    """Second blend channel: pixel-level difference-image localisation on real TPFs."""
+    t_start = time.time()
+    errors: list[str] = []
+    loaded: dict[str, dict[str, Any]] = {}
+    for star in stars:
+        sid = str(star.get("id"))
+        try:
+            tpf, path = _load_blend_pixel_tpf(star, sector)
+            flux = np.asarray(tpf["flux"], dtype=float)
+            aperture = np.asarray(tpf["aperture"], dtype=bool)
+            oot = np.median(flux, axis=0)
+            target_unit, neighbor_unit, target_yx, f0 = _pixel_psf_models(oot, aperture)
+            loaded[sid] = {
+                "star": star, "tpf": tpf, "path": path, "target_unit": target_unit,
+                "neighbor_unit": neighbor_unit, "target_yx": target_yx, "f0": f0,
+            }
+            log.info("  blend pixel TPF %s TIC %d Sector %d: %s", sid, int(star["tic"]), int(sector), path.name)
+        except Exception as exc:
+            errors.append(f"{sid}: {exc}")
+            log.warning("Blend pixel channel skipped star %s: %s", sid, exc)
+    stars_info = [
+        {
+            "id": sid, "tic": int(info["star"]["tic"]), "sector": int(sector),
+            "tpf": info["path"].name, "n_points": int(len(info["tpf"]["time"])),
+            "shape": [int(x) for x in info["tpf"]["flux"].shape[1:]],
+        }
+        for sid, info in loaded.items()
+    ]
+    if not loaded:
+        controls = _summarize_pixel_controls([], MULTI_YEAR_PLANET_DEPTHS_PPM)
+        controls["method"] = (
+            "On-target controls were not run because no TPF was loaded."
+        )
+        return {
+            "method": _blend_pixel_method(sector, 0, 0), "status": "unavailable",
+            "sector": int(sector), "stars": [], "n_cases": 0, "cases": [],
+            "summary": _summarize_pixel_check([]), "controls": controls,
+            "runtime_s": time.time() - t_start, "errors": errors,
+        }
+    pixel_cases: list[dict[str, Any]] = []
+    for case in blend_cases:
+        info = loaded.get(str(case.get("star_id")))
+        if info is None:
+            continue
+        tpf = info["tpf"]
+        time_arr = np.asarray(tpf["time"], dtype=float)
+        period = float(case["injected_period_days"])
+        t0 = float(case["injected_t0"])
+        duration = float(case["injected_duration_hours"]) / 24.0
+        depth = float(case["injected_depth_ppm"]) * 1e-6
+        signal = _periodic_injection(time_arr, period, t0, depth, duration, flat_frac=0.75)
+        base = np.asarray(tpf["flux"], dtype=float)
+        f_inj = base + signal[:, None, None] * (info["f0"] * info["neighbor_unit"])[None, :, :]
+        meas = _measure_pixel_difference_image(
+            {**tpf, "flux": f_inj}, period, t0, duration,
+            target_yx=info["target_yx"], sector=int(sector),
+        )
+        pixel_cases.append({
+            "star_id": case.get("star_id"), "tic": int(case["tic"]),
+            "period_bin": case.get("period_bin"),
+            "injected_period_days": period,
+            "injected_duration_hours": float(case["injected_duration_hours"]),
+            "injected_depth_ppm": float(case["injected_depth_ppm"]),
+            "neighbor_offset_px": MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX,
+            "neighbor_direction": list(MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION),
+            "sector": int(sector), **meas,
+            "pixel_recovered": bool(meas.get("verdict") == "off_target"),
+            "centroid_label": case.get("label"),
+            "centroid_recovered": bool(case.get("recovered")),
+            "centroid_rejected": bool(case.get("rejected")),
+        })
+        del f_inj, base
+    control_cases: list[dict[str, Any]] = []
+    for case in planet_cases:
+        info = loaded.get(str(case.get("star_id")))
+        if info is None:
+            continue
+        tpf = info["tpf"]
+        time_arr = np.asarray(tpf["time"], dtype=float)
+        period = float(case["injected_period_days"])
+        t0 = float(case["injected_t0"])
+        duration = float(case["injected_duration_hours"]) / 24.0
+        depth = float(case["injected_depth_ppm"]) * 1e-6
+        signal = _periodic_injection(time_arr, period, t0, depth, duration, flat_frac=0.75)
+        base = np.asarray(tpf["flux"], dtype=float)
+        f_inj = base + signal[:, None, None] * (info["f0"] * info["target_unit"])[None, :, :]
+        meas = _measure_pixel_difference_image(
+            {**tpf, "flux": f_inj}, period, t0, duration,
+            target_yx=info["target_yx"], sector=int(sector),
+        )
+        control_cases.append({
+            "star_id": case.get("star_id"), "tic": int(case["tic"]),
+            "period_bin": case.get("period_bin"),
+            "injected_period_days": period,
+            "injected_duration_hours": float(case["injected_duration_hours"]),
+            "injected_depth_ppm": float(case["injected_depth_ppm"]),
+            "sector": int(sector), **meas,
+            "off_target_flag": bool(meas.get("verdict") == "off_target"),
+            "detected": bool(
+                meas.get("depth_snr") is not None
+                and float(meas["depth_snr"]) >= pixel.DETECTION_SNR_MIN
+                and float(meas.get("depth_ppm") or 0.0) > 0
+            ),
+        })
+        del f_inj, base
+    status = "ok" if (len(pixel_cases) == len(blend_cases) and len(control_cases) == len(planet_cases)
+                      and not errors) else "partial"
+    summary = _summarize_pixel_check(pixel_cases)
+    controls = _summarize_pixel_controls(control_cases, MULTI_YEAR_PLANET_DEPTHS_PPM)
+    controls["method"] = (
+        f"On-target controls: the unshifted target PSF is injected at "
+        f"{_ppm_list_text(MULTI_YEAR_PLANET_DEPTHS_PPM)} ppm into the same {len(loaded)} Sector {int(sector)} "
+        "TPFs at the same ephemerides as the planet injections; off_target_flag uses the same thresholds "
+        "as the blend pixel channel."
+    )
+    runtime = time.time() - t_start
+    log.info(
+        "Blend pixel difference image: %d/%d off-target next to %d/%d centroid on the same cases; "
+        "on-target controls flagged %d/%d (%.1f s)",
+        summary["overall"]["pixel_recovered"], summary["overall"]["n"],
+        summary["overall"]["centroid_recovered"], summary["overall"]["n"],
+        controls["overall"]["off_target_flags"], controls["overall"]["n"], runtime,
+    )
+    return {
+        "method": _blend_pixel_method(sector, len(pixel_cases), len(control_cases)),
+        "status": status, "sector": int(sector), "stars": stars_info,
+        "n_cases": len(pixel_cases), "cases": pixel_cases, "summary": summary,
+        "controls": controls, "runtime_s": runtime, "errors": errors,
+    }
 
 
 def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[str, Any]:
@@ -693,9 +1091,11 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
     }
     if not stars:
         log.warning("Multi-year injection skipped: no quiet extended stars with cached sectors.")
+        empty_pixel = _run_blend_pixel_check([], [], [])
         return {
             "method": "skipped: " + method_base, "stars": [], "ephemerides": [],
-            "planet": blocks["planet"], "binary": blocks["binary"], "blend": blocks["blend"],
+            "planet": blocks["planet"], "binary": blocks["binary"],
+            "blend": {**blocks["blend"], "pixel_check": empty_pixel},
             "runtime_s": time.time() - t_start,
         }
 
@@ -756,6 +1156,8 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
                          star["id"], star["tic"], case["injected_period_days"], depth_ppm,
                          case["label"], ",".join(case["hard_flags"]) or "no hard flag")
 
+    pixel_stars = [s for s in stars if any(c.get("star_id") == s.get("id") for c in cases["planet"])]
+    blend_pixel = _run_blend_pixel_check(pixel_stars, cases["blend"], cases["planet"])
     method_base, planet_method, binary_method, blend_method = _multi_year_methods(cfg, ephemerides)
     blocks["planet"] = {
         "method": planet_method,
@@ -772,6 +1174,7 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
         "method": blend_method,
         "summary": _summarize_multi_year_cases(cases["blend"], MULTI_YEAR_BLEND_DEPTHS_PPM),
         "cases": cases["blend"], "runtime_s": elapsed["blend"],
+        "pixel_check": blend_pixel,
     }
     runtime = time.time() - t_start
     log.info("Multi-year injection: planet %s; binary %s; blend %s (%.0f s)",
@@ -801,6 +1204,7 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
                 and (my.get("planet") or {}).get("cases")
                 and (my.get("binary") or {}).get("cases")
                 and (my.get("blend") or {}).get("cases")
+                and isinstance((my.get("blend") or {}).get("pixel_check"), dict)
             ):
                 log.info("Validation results already exist (use force=True to rerun).")
                 return old
@@ -822,7 +1226,7 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
         "notes": [
             "These tests check that the search and vetting code recover signals it should find; they do not validate individual new candidates.",
             "Single-sector injection tests use the same primary sector and BLS grid as the first-pass survey.",
-            "Multi-year injection tests inject known ephemerides into real multi-year light curves and measure extended-baseline vetting and classification; they do not rerun period discovery. Blend recovery tests the light-curve centroid channel only (Gaia-neighbour and pixel-level checks are separate).",
+            "Multi-year injection tests inject known ephemerides into real multi-year light curves and measure extended-baseline vetting and classification; they do not rerun period discovery. Blend recovery reports the light-curve centroid channel and, next to it, a pixel-level difference-image channel on a 64-case single-sector TPF subset; the candidate pixel screen and Gaia-neighbour checks are separate.",
         ],
     }
     VALIDATION_PATH.write_text(json.dumps(json_clean(out), indent=1))

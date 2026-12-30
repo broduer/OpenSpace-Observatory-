@@ -481,10 +481,93 @@ export type ValidationInjectionSummary = {
   by_subtype?: ValidationRateRow[];
 };
 
+export type ValidationPixelCase = {
+  star_id: string;
+  tic: number;
+  period_bin: string;
+  injected_period_days: number;
+  injected_duration_hours: number;
+  injected_depth_ppm: number;
+  neighbor_offset_px: number;
+  neighbor_direction: number[];
+  sector: number;
+  status: string;
+  n_transits: number;
+  n_in: number;
+  target_y_px: number | null;
+  target_x_px: number | null;
+  depth_ppm: number | null;
+  depth_err_ppm: number | null;
+  depth_snr: number | null;
+  offset_px: number | null;
+  offset_err_px: number | null;
+  offset_snr: number | null;
+  diff_y_px: number | null;
+  diff_x_px: number | null;
+  verdict: string;
+  pixel_recovered: boolean;
+  centroid_label: string | null;
+  centroid_recovered: boolean;
+  centroid_rejected: boolean;
+};
+
+export type ValidationPixelSummaryRow = {
+  n: number;
+  pixel_recovered: number;
+  pixel_rate: number | null;
+  centroid_recovered: number;
+  centroid_rate: number | null;
+  both_recovered: number;
+  pixel_only_recovered: number;
+  label_counts?: Record<string, number>;
+  depth_ppm?: number;
+  period_bin?: string;
+  transits_bin?: string;
+};
+
+export type ValidationPixelSummary = {
+  overall: ValidationPixelSummaryRow;
+  by_depth: ValidationPixelSummaryRow[];
+  by_period: ValidationPixelSummaryRow[];
+  by_transits: ValidationPixelSummaryRow[];
+};
+
+export type ValidationPixelControlRow = {
+  n: number;
+  off_target_flags: number;
+  off_target_rate: number | null;
+  detected: number;
+  detection_rate: number | null;
+  depth_snr_min: number | null;
+  offset_px_max: number | null;
+  label_counts?: Record<string, number>;
+  depth_ppm?: number;
+};
+
+export type ValidationPixelControls = {
+  method?: string;
+  overall: ValidationPixelControlRow;
+  by_depth: ValidationPixelControlRow[];
+};
+
+export type ValidationBlendPixelCheck = {
+  method?: string;
+  status?: string;
+  sector?: number;
+  stars?: Array<{ id: string; tic: number; sector?: number; tpf?: string; n_points?: number; shape?: number[] }>;
+  n_cases?: number;
+  cases?: ValidationPixelCase[];
+  summary?: ValidationPixelSummary;
+  controls?: ValidationPixelControls | null;
+  runtime_s?: number;
+  errors?: string[];
+};
+
 export type ValidationBlockSummary = {
   method?: string;
   summary: ValidationInjectionSummary;
   runtime_s?: number;
+  pixel_check?: ValidationBlendPixelCheck | null;
 };
 
 export type ValidationStarSummary = {

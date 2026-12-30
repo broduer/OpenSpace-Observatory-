@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T02:48:58Z",
+ "generated_at": "2026-12-30T03:19:01Z",
  "survey": {
   "name": "OSO-TESS-S109-v1",
   "primary_sector": 109,
@@ -857,7 +857,7 @@
       }
      ]
     },
-    "runtime_s": 25.70660400390625
+    "runtime_s": 24.80392074584961
    },
    "binary": {
     "method": "Eclipsing-binary false positives at 3000, 6000 and 12000 ppm: secondary eclipse at phase 0.5 with 30% of the primary depth, odd/even alternating depths (100%/55%), and grazing V-shaped eclipses (flat-bottom fraction 0.02). Recovered means labelled eclipsing_binary_candidate; rejected means not labelled planet_candidate.",
@@ -1134,10 +1134,10 @@
       }
      ]
     },
-    "runtime_s": 77.77481603622437
+    "runtime_s": 74.20511794090271
    },
    "blend": {
-    "method": "Blend false positives at 3000, 6000, 12000 and 24000 ppm: diluted transit-like dips with an in-transit photocenter shift equal to observed depth x 3 pixels (a neighbour 63 arcsec from the target; light-curve centroid channel only, with no Gaia neighbour metadata). Recovered means labelled blend_candidate; rejected means not labelled planet_candidate.",
+    "method": "Blend false positives at 3000, 6000, 12000 and 24000 ppm: diluted transit-like dips with an in-transit photocenter shift equal to observed depth x 3 pixels (a neighbour 63 arcsec from the target; light-curve centroid channel, with no Gaia neighbour metadata). Recovered means labelled blend_candidate; rejected means not labelled planet_candidate. A second pixel-level difference-image channel is reported in the pixel_check block for the same injected blend cases on real TPF pixels from one sector per star.",
     "summary": {
      "overall": {
       "n": 64,
@@ -1371,11 +1371,309 @@
       }
      ]
     },
-    "runtime_s": 34.24826145172119
+    "runtime_s": 32.2754430770874,
+    "pixel_check": {
+     "method": "Pixel-level difference-image channel (validation subset): real SPOC 2-minute TPF pixels from Sector 108 (one sector per star). For each of the 64 injected blend cases, the out-of-transit median image (10th-percentile background subtracted) is normalised to unit aperture flux as the target PSF, shifted by 3 px along (0.8, 0.6) and normalised to unit aperture flux as the neighbour PSF; the periodic dimming is added to the TPF pixels as signal x F_target x neighbour PSF (no extra neighbour photon noise). Per-transit local difference images use the same per-pixel linear time + POS_CORR1/2 detrending as the candidate pixel check; transits are stacked in a transit-count-weighted mean. The flux-weighted centroid of positive difference-image pixels in the interior stamp gives the dimming location relative to the out-of-transit target centroid; formal per-pixel variance propagation (ignoring pixel covariance) gives depth and offset errors. A blend is recovered off-target when aperture depth SNR >= 3, offset >= 1 px and offset SNR >= 3; depth SNR < 3 is inconclusive. 48 on-target controls inject the unshifted target PSF at 300, 600 and 1200 ppm for the same stars and ephemerides. This single-sector subset is separate from the candidate pixel screen.",
+     "status": "ok",
+     "sector": 108,
+     "stars": [
+      {
+       "id": "OSO-157",
+       "tic": 37879043,
+       "sector": 108,
+       "tpf": "tess2026250081459-s0108-0000000037879043-0310-s_tp.fits",
+       "n_points": 14403,
+       "shape": [
+        13,
+        11
+       ]
+      },
+      {
+       "id": "OSO-159",
+       "tic": 49614495,
+       "sector": 108,
+       "tpf": "tess2026250081459-s0108-0000000049614495-0310-s_tp.fits",
+       "n_points": 14402,
+       "shape": [
+        13,
+        11
+       ]
+      },
+      {
+       "id": "OSO-160",
+       "tic": 127262002,
+       "sector": 108,
+       "tpf": "tess2026250081459-s0108-0000000127262002-0310-s_tp.fits",
+       "n_points": 14402,
+       "shape": [
+        13,
+        11
+       ]
+      },
+      {
+       "id": "OSO-153",
+       "tic": 98827724,
+       "sector": 108,
+       "tpf": "tess2026250081459-s0108-0000000098827724-0310-s_tp.fits",
+       "n_points": 12140,
+       "shape": [
+        11,
+        11
+       ]
+      }
+     ],
+     "n_cases": 64,
+     "summary": {
+      "overall": {
+       "n": 64,
+       "pixel_recovered": 64,
+       "pixel_rate": 1.0,
+       "centroid_recovered": 30,
+       "centroid_rate": 0.46875,
+       "both_recovered": 30,
+       "pixel_only_recovered": 34,
+       "label_counts": {
+        "off_target": 64
+       }
+      },
+      "by_depth": [
+       {
+        "depth_ppm": 3000.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 0,
+        "centroid_rate": 0.0,
+        "both_recovered": 0,
+        "pixel_only_recovered": 16,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "depth_ppm": 6000.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 0,
+        "centroid_rate": 0.0,
+        "both_recovered": 0,
+        "pixel_only_recovered": 16,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "depth_ppm": 12000.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 16,
+        "centroid_rate": 1.0,
+        "both_recovered": 16,
+        "pixel_only_recovered": 0,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "depth_ppm": 24000.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 14,
+        "centroid_rate": 0.875,
+        "both_recovered": 14,
+        "pixel_only_recovered": 2,
+        "label_counts": {
+         "off_target": 16
+        }
+       }
+      ],
+      "by_period": [
+       {
+        "period_bin": "3-5 d",
+        "period_min_days": 3.0,
+        "period_max_days": 5.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 7,
+        "centroid_rate": 0.4375,
+        "both_recovered": 7,
+        "pixel_only_recovered": 9,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "period_bin": "5-10 d",
+        "period_min_days": 5.0,
+        "period_max_days": 10.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 7,
+        "centroid_rate": 0.4375,
+        "both_recovered": 7,
+        "pixel_only_recovered": 9,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "period_bin": "10-20 d",
+        "period_min_days": 10.0,
+        "period_max_days": 20.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 8,
+        "centroid_rate": 0.5,
+        "both_recovered": 8,
+        "pixel_only_recovered": 8,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "period_bin": "20-40 d",
+        "period_min_days": 20.0,
+        "period_max_days": 40.0,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 8,
+        "centroid_rate": 0.5,
+        "both_recovered": 8,
+        "pixel_only_recovered": 8,
+        "label_counts": {
+         "off_target": 16
+        }
+       }
+      ],
+      "by_transits": [
+       {
+        "transits_bin": "1-4",
+        "min_transits": 1,
+        "max_transits": 4,
+        "n": 48,
+        "pixel_recovered": 48,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 23,
+        "centroid_rate": 0.4791666666666667,
+        "both_recovered": 23,
+        "pixel_only_recovered": 25,
+        "label_counts": {
+         "off_target": 48
+        }
+       },
+       {
+        "transits_bin": "5-9",
+        "min_transits": 5,
+        "max_transits": 9,
+        "n": 16,
+        "pixel_recovered": 16,
+        "pixel_rate": 1.0,
+        "centroid_recovered": 7,
+        "centroid_rate": 0.4375,
+        "both_recovered": 7,
+        "pixel_only_recovered": 9,
+        "label_counts": {
+         "off_target": 16
+        }
+       },
+       {
+        "transits_bin": "10-19",
+        "min_transits": 10,
+        "max_transits": 19,
+        "n": 0,
+        "pixel_recovered": 0,
+        "pixel_rate": null,
+        "centroid_recovered": 0,
+        "centroid_rate": null,
+        "both_recovered": 0,
+        "pixel_only_recovered": 0,
+        "label_counts": {}
+       },
+       {
+        "transits_bin": "20+",
+        "min_transits": 20,
+        "max_transits": null,
+        "n": 0,
+        "pixel_recovered": 0,
+        "pixel_rate": null,
+        "centroid_recovered": 0,
+        "centroid_rate": null,
+        "both_recovered": 0,
+        "pixel_only_recovered": 0,
+        "label_counts": {}
+       }
+      ]
+     },
+     "controls": {
+      "overall": {
+       "n": 48,
+       "off_target_flags": 0,
+       "off_target_rate": 0.0,
+       "detected": 48,
+       "detection_rate": 1.0,
+       "depth_snr_min": 5.3,
+       "offset_px_max": 0.413,
+       "label_counts": {
+        "on_target": 48
+       }
+      },
+      "by_depth": [
+       {
+        "n": 16,
+        "off_target_flags": 0,
+        "off_target_rate": 0.0,
+        "detected": 16,
+        "detection_rate": 1.0,
+        "depth_snr_min": 5.3,
+        "offset_px_max": 0.413,
+        "label_counts": {
+         "on_target": 16
+        },
+        "depth_ppm": 300.0
+       },
+       {
+        "n": 16,
+        "off_target_flags": 0,
+        "off_target_rate": 0.0,
+        "detected": 16,
+        "detection_rate": 1.0,
+        "depth_snr_min": 12.1,
+        "offset_px_max": 0.278,
+        "label_counts": {
+         "on_target": 16
+        },
+        "depth_ppm": 600.0
+       },
+       {
+        "n": 16,
+        "off_target_flags": 0,
+        "off_target_rate": 0.0,
+        "detected": 16,
+        "detection_rate": 1.0,
+        "depth_snr_min": 25.4,
+        "offset_px_max": 0.209,
+        "label_counts": {
+         "on_target": 16
+        },
+        "depth_ppm": 1200.0
+       }
+      ],
+      "method": "On-target controls: the unshifted target PSF is injected at 300, 600 and 1200 ppm into the same 4 Sector 108 TPFs at the same ephemerides as the planet injections; off_target_flag uses the same thresholds as the blend pixel channel."
+     },
+     "runtime_s": 1.6559038162231445,
+     "errors": []
+    }
    },
-   "runtime_s": 138.6798436641693
+   "runtime_s": 133.9119791984558
   },
-  "generated_at": "2026-12-30T02:47:37Z"
+  "generated_at": "2026-12-30T03:18:38Z"
  },
  "data_sources": [
   {
@@ -1444,14 +1742,14 @@
   "Catalogues: target matched to TOI/planet lists by TIC and coordinates; VSX within 30 arcsec and ASAS-SN within 45 arcsec; Gaia DR3 neighbours within 40 arcsec (crowding and bright-neighbour risk) and Gaia variability classes from VizieR (with ESA TAP as fallback); and ExoFOP-TESS TOI/CTOI/planet counts.",
   "Classification: explicit rule-based labels with recorded flags in priority order: known object, reported candidate, eclipsing-binary candidate, blend candidate, inconsistent signal, planet candidate, variable candidate, weak signal. A planet candidate needs no known-object match, SNR >= 7.5, >= 2 transits, depth <= 3%, implied radius <= 2.5 R_jup, no secondary eclipse (phase 0.5 deeper than 5% of the transit at >4 sigma, or an off-phase scan dip >= 8 sigma and >= 5% deep), no odd/even mismatch, no V-shaped fit at depth > 0.3%, no centroid shift, no close bright Gaia neighbour, and consistent depths across epochs/sectors. 'Strong' further needs SNR >= 10, >= 3 transits, at least two sectors, and no warnings other than crowding, RUWE or duration anomaly. 'Moderate' needs SNR >= 8.5, >= 3 transits, and no two-transit, off-phase-dip, VSX/ASAS-SN neighbour, centroid-significance, out-of-transit-modulation or depth-scatter warning. An odd/even mismatch is hard EB evidence only when the signal is coherent; if depths differ between sectors (>3 sigma and >30%) or the folded out-of-transit curve is modulated (>25% of the transit depth at >5 sigma), the odd/even mismatch is recorded as a warning. Epoch-depth scatter with reduced chi2 > 5 and fractional RMS > 25% of the mean depth is a hard inconsistency flag; chi2 > 3 alone is a warning. Eclipsing-binary candidates are 'strong' with SNR >= 15 and two or more EB indicators, 'moderate' with SNR >= 10; both need >= 2 transits, and confidence is capped at low when the depth or shape is inconsistent across epochs or sectors or when only one transit is observed. Weak signals are below SNR 7.5 or a single transit with no hard flag; stars with strong variability and no stronger transit label become variable candidates.",
   "Alias search (diagnostic): the 29 inconsistent signals are re-searched over all their cached sectors (147 sectors, 2.26 million cadences) with a global Lomb-Scargle variability test (20-minute bins, 0.05-30 d; power >= 0.20, amplitude >= 1000 ppm, variation explained >= 50%, phase scatter <= 45 deg and amplitude in at least 60% of sectors) and a global family of 3,458 alias, harmonic and window-alias periods refined on 10-minute bins. A period resolves the star only with >= 3 covered and >= 3 detected epochs (detection fraction >= 0.25), depth SNR >= 7, no depth scatter, odd/even or sector mismatch, duration <= 0.45 P, no significant non-half-phase dip (SNR >= 5 and depth >= 15% of the primary) and capture of >= 80% of the original detected dips at primary or secondary phase. Outcomes: 12 resolved as coherent variability, 0 as a consistent period, 17 unresolved; labels are unchanged.",
-  "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery). Multi-year injection-recovery uses four quiet weak-signal stars with 4 cached sectors each (5.8-8.0 yr baselines): planet transits at 300, 600 and 1200 ppm (periods 3.7-29.7 d across bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; 22-26, 13-16, 7-8, 4 covered transits), eclipsing-binary false positives at 3000, 6000 and 12000 ppm (bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) and blend false positives at 3000, 6000, 12000 and 24000 ppm (bins 3-5 d, 5-10 d, 10-20 d, 20-40 d) with an in-transit centroid shift of observed depth x 3 px. Signals are re-flattened per sector and vetted and classified at the known injected ephemeris with the extended-baseline code (period discovery is not rerun); rates are published by depth, period bin and covered-transit count."
+  "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery). Multi-year injection-recovery uses four quiet weak-signal stars with 4 cached sectors each (5.8-8.0 yr baselines): planet transits at 300, 600 and 1200 ppm (periods 3.7-29.7 d across bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; 22-26, 13-16, 7-8, 4 covered transits), eclipsing-binary false positives at 3000, 6000 and 12000 ppm (bins 3-5 d, 5-10 d, 10-20 d, 20-40 d; secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) and blend false positives at 3000, 6000, 12000 and 24000 ppm (bins 3-5 d, 5-10 d, 10-20 d, 20-40 d) with an in-transit centroid shift of observed depth x 3 px. Signals are re-flattened per sector and vetted and classified at the known injected ephemeris with the extended-baseline code (period discovery is not rerun); rates are published by depth, period bin and covered-transit count. A separate pixel-level difference-image channel on real TPF pixels (Sector 108; 64 injected blend cases, one sector per star) recovered 64/64 (100.0% truncated) off-target, next to 30/64 (46.8% truncated) for the light-curve centroid channel on the same cases, and flagged 0/48 on-target planet controls off-target. The neighbour in this subset is a shifted target PSF added to real TPF pixels with no extra neighbour photon noise; it is not the candidate pixel screen."
  ],
  "caveats": [
   "No candidate is a confirmed planet. A planet candidate is a signal that survived automated checks and needs independent follow-up (pixel-level centroid/difference imaging, spectroscopy for radius and mass, and radial-velocity confirmation).",
   "'New' means not found in the TOI and confirmed-planet snapshots, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP TOI/CTOI listings checked at the time of the run. It cannot rule out unpublished analyses, theses or very recent papers.",
   "Only 2-minute SPOC light curves were used: sectors 108 and 109 for the full sample, plus all other public SPOC 2-minute sectors for the flagged stars. TESS full-frame-image (QLP) light curves and Kepler/K2 data were not used. The dedicated single-transit search covers the 799 cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not scanned), and its single-dip injection-recovery is low (0% at 300 ppm, 9.2% at 600 ppm, 32.5% at 1200 ppm, 46.7% at 2400 ppm), so shallow single transits are still missed. The extended-baseline stage refines periods only within +/-1.5% in frequency of each 54-day candidate period; the separate global period-alias and harmonic search tests 3,458 wider alias and harmonic periods for the 29 inconsistent signals only and does not re-label other stars.",
   "The 29 stars labelled inconsistent_signal were re-searched with a global period-alias and harmonic search over all their cached sectors (147 sectors, 2,256,953 cadences; 3,458 alias and harmonic periods refined and checked). No alias or harmonic period gave consistent dips that capture the original dips: 0 stars are resolved as a consistent period, 12 are resolved as coherent periodic stellar variability (including OSO-045 / TIC 78055898 at 4.02 days, whose 12.9936-day BLS signal is not supported), and 17 remain unresolved. This diagnostic stage does not change any star label, and no candidate is a confirmed planet.",
-  "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure the extended-baseline vetting and classification path; they do not rerun period discovery (the single-sector blind BLS injection test covers discovery). The blend injection tests the light-curve centroid channel only: a blend is flagged as blend_candidate only when the fitted shift exceeds 0.02 px at >4 sigma, so shallow blends with smaller shifts can be labelled planet_candidate unless the separate Gaia-neighbour, variability and pixel-level checks catch them.",
+  "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure the extended-baseline vetting and classification path; they do not rerun period discovery (the single-sector blind BLS injection test covers discovery). The light-curve centroid channel recovers 30/64 blends: shallow blends at 3000-6000 ppm shift the centroid by only 0.009-0.018 px, below the 0.02 px hard threshold, so all 32 are labelled planet_candidate. A pixel-level difference-image channel on the same 64 injected cases (real Sector 108 TPF pixels, one sector per star) recovers 64/64 off-target and flags 0/48 on-target planet controls off-target, but it is a synthetic-neighbour test (a shifted target PSF added to real TPF pixels, with no extra neighbour photon noise) and it does not change candidate labels or confirm planets. Odd/even and V-shape binary recovery is low: 31/48 (64.5%, truncated) and 22/48 (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary eclipses recover 48/48.",
   "PDCSAP depths are crowding-corrected, but implied radii still assume the transit occurs on the target star and use the TIC stellar radius. Unresolved companions can bias both.",
   "The secondary-eclipse phase scan tests up to 71 orbital phases (fewer for very short periods where the box is wide compared with the orbit; boxes and baselines kept at least 2.5 durations clear of the primary are excluded), so it carries a look-elsewhere penalty. Dimmer off-phase dips stay a warning; only a dip reaching 8 sigma with at least 5% of the transit depth (too deep for a planet's TESS-band thermal emission) is treated as hard eclipsing-binary evidence.",
   "Catalogue lookups can fail transiently; when a lookup fails the candidate page says so. Missing catalogue data lowers the chance of flagging a known object, so each planet candidate's check list should be inspected."
