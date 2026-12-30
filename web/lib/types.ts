@@ -509,6 +509,56 @@ export type ValidationPixelCase = {
   centroid_label: string | null;
   centroid_recovered: boolean;
   centroid_rejected: boolean;
+  noise_seed?: number;
+  timedel_s?: number;
+};
+
+export type ValidationPixelOffsetStats = {
+  n: number;
+  nominal_offset_px: number;
+  offset_px_min: number | null;
+  offset_px_median: number | null;
+  offset_px_max: number | null;
+  offset_bias_px: number | null;
+  offset_err_px_median: number | null;
+  offset_snr_min: number | null;
+  offset_snr_median: number | null;
+  offset_snr_max: number | null;
+  pull_median: number | null;
+  pull_within_2sigma: number;
+  pull_within_2sigma_rate: number | null;
+};
+
+export type ValidationPixelNull = {
+  n: number;
+  off_target_flags: number;
+  off_target_rate: number | null;
+  detected: number;
+  detection_rate: number | null;
+  abs_depth_snr_ge_3: number;
+  depth_snr_min: number | null;
+  depth_snr_median: number | null;
+  depth_snr_max: number | null;
+  offset_px_median: number | null;
+  offset_px_max: number | null;
+  offset_snr_median: number | null;
+  offset_snr_max: number | null;
+  verdict_counts?: Record<string, number>;
+  cases?: Array<Record<string, unknown>>;
+  runtime_s?: number;
+};
+
+export type ValidationPixelCalibration = {
+  method?: string;
+  offset_nominal_px?: number;
+  offset_snr?: {
+    off_target_idealized: ValidationPixelOffsetStats;
+    off_target_noisy: ValidationPixelOffsetStats;
+    on_target_idealized: ValidationPixelOffsetStats;
+    on_target_noisy: ValidationPixelOffsetStats;
+  };
+  null?: ValidationPixelNull | null;
+  caveat?: string;
 };
 
 export type ValidationPixelSummaryRow = {
@@ -550,6 +600,19 @@ export type ValidationPixelControls = {
   by_depth: ValidationPixelControlRow[];
 };
 
+export type ValidationPixelNoisyCheck = {
+  method?: string;
+  status?: string;
+  seed?: number;
+  sector?: number;
+  n_cases?: number;
+  cases?: ValidationPixelCase[];
+  summary?: ValidationPixelSummary;
+  controls?: ValidationPixelControls | null;
+  runtime_s?: number;
+  errors?: string[];
+};
+
 export type ValidationBlendPixelCheck = {
   method?: string;
   status?: string;
@@ -559,8 +622,70 @@ export type ValidationBlendPixelCheck = {
   cases?: ValidationPixelCase[];
   summary?: ValidationPixelSummary;
   controls?: ValidationPixelControls | null;
+  noisy_check?: ValidationPixelNoisyCheck | null;
+  calibration?: ValidationPixelCalibration | null;
   runtime_s?: number;
   errors?: string[];
+};
+
+export type ValidationBlindRow = {
+  n: number;
+  blind_period_recovered: number;
+  blind_period_rate: number | null;
+  period_within_2pct: number;
+  period_within_2pct_rate: number | null;
+  known_ephemeris_recovered: number;
+  known_ephemeris_rate: number | null;
+  both_recovered: number;
+  blind_only_recovered: number;
+  known_only_recovered: number;
+  max_period_rel_error: number | null;
+  period_bin?: string;
+};
+
+export type ValidationBlindDiscovery = {
+  method?: string;
+  status?: string;
+  n_cases?: number;
+  n_expected?: number;
+  n_stars?: number;
+  depths_ppm?: number[];
+  period_bins?: string[];
+  excluded_period_bins?: string[];
+  summary?: { overall: ValidationBlindRow; by_period: ValidationBlindRow[] } | null;
+  cases?: Array<Record<string, unknown>>;
+  runtime_s?: number;
+};
+
+export type ValidationBinaryDiagnosticRow = {
+  description?: string;
+  condition?: string;
+  thresholds?: Record<string, number>;
+  n: number;
+  current_recovered: number;
+  current_rate: number | null;
+  current_missed: number;
+  diagnostic_flagged: number;
+  diagnostic_rate: number | null;
+  extra_over_current: number;
+  caught_of_current_misses: number;
+  by_depth: Array<{ depth_ppm: number; n: number; current_recovered: number; diagnostic_flagged: number }>;
+  controls: {
+    other_binary_subtypes: string[];
+    other_binary_n: number;
+    other_binary_flags: number;
+    planet_n: number;
+    planet_flags: number;
+    total_n: number;
+    total_flags: number;
+  };
+};
+
+export type ValidationBinaryDiagnostics = {
+  method?: string;
+  rules_unchanged?: boolean;
+  odd_even?: ValidationBinaryDiagnosticRow;
+  v_shape?: ValidationBinaryDiagnosticRow;
 };
 
 export type ValidationBlockSummary = {
@@ -588,6 +713,8 @@ export type ValidationMultiYearCompact = {
   planet?: ValidationBlockSummary | null;
   binary?: ValidationBlockSummary | null;
   blend?: ValidationBlockSummary | null;
+  blind_discovery?: ValidationBlindDiscovery | null;
+  binary_diagnostics?: ValidationBinaryDiagnostics | null;
   runtime_s?: number;
 };
 

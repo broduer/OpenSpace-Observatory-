@@ -840,8 +840,9 @@ export default function HomePage() {
               </p>
               <p className="mt-3 text-sm leading-relaxed text-mist-400">
                 Weak spots are stated plainly: shallow blends (3000-6000 ppm) fall below the 0.02 px
-                centroid threshold, odd/even and V-shape recovery is low, and the multi-year stage tests a
-                known ephemeris, not period discovery.
+                centroid threshold, odd/even and V-shape recovery is low under the current rules, and the
+                main multi-year cases use a known ephemeris, with only a 12-case blind subset testing period
+                discovery in 3-20 d.
               </p>
               <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold">
                 <Link href="/methods#validation" className="link-underline inline-block text-mist-100">
@@ -930,10 +931,14 @@ export default function HomePage() {
               <p className="mb-4 mt-1.5 max-w-3xl text-sm leading-relaxed text-mist-400">
                 Planets, eclipsing binaries and blends were injected into real four-sector light curves with
                 baselines of 5.8&ndash;8.0 years and vetted and classified at the known injected ephemeris with
-                the extended-baseline code. Rates below are recovered / injected. For blends, a pixel-level
-                difference-image rate on real TPF pixels sits next to the old centroid rate (same cases); the weak
-                spots are listed under Limits at a glance on the Methods page. The Methods page tables also show,
-                for every slice, the not-labelled-planet rate, the detected rate and the final label counts.
+                the extended-baseline code. A 12-case blind subset at 600 ppm in 3-20 d tests period discovery:
+                12/12 periods within 2%, next to 11/12 known-ephemeris labels on the same cases. Rates below
+                are recovered / injected. For blends, a pixel-level difference-image rate on real TPF pixels
+                sits next to the old centroid rate (same cases), with a noisy shot-noise repeat and offset-SNR
+                and null calibration. Binary diagnostics replay alternate odd/even and V-shape conditions
+                without changing rules. The weak spots are listed under Limits at a glance on the Methods page;
+                its tables also show, for every slice, the not-labelled-planet rate, the detected rate and the
+                final label counts.
               </p>
               <MultiYearValidation data={multiYear ?? {}} compact />
             </div>

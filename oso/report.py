@@ -114,6 +114,34 @@ def _validation_pixel_summary(pixel_check: dict[str, Any] | None) -> dict[str, A
                 "runtime_s", "errors"):
         if key in pixel_check:
             out[key] = pixel_check[key]
+    noisy = pixel_check.get("noisy_check")
+    if isinstance(noisy, dict):
+        out["noisy_check"] = {
+            k: noisy[k]
+            for k in ("method", "status", "seed", "sector", "n_cases", "summary", "controls",
+                      "runtime_s", "errors")
+            if k in noisy
+        }
+    calibration = pixel_check.get("calibration")
+    if isinstance(calibration, dict):
+        cal_out = {
+            k: calibration[k]
+            for k in ("method", "offset_nominal_px", "offset_snr", "caveat")
+            if k in calibration
+        }
+        null = calibration.get("null")
+        if isinstance(null, dict):
+            cal_out["null"] = {
+                k: null[k]
+                for k in ("n", "off_target_flags", "off_target_rate", "detected", "detection_rate",
+                          "abs_depth_snr_ge_3", "depth_snr_min", "depth_snr_median", "depth_snr_max",
+                          "offset_px_median", "offset_px_max", "offset_snr_median", "offset_snr_max",
+                          "verdict_counts", "runtime_s")
+                if k in null
+            }
+        elif null is not None:
+            cal_out["null"] = null
+        out["calibration"] = cal_out
     return out
 
 
@@ -127,6 +155,17 @@ def _validation_block_summary(block: dict[str, Any] | None) -> dict[str, Any] | 
     return out
 
 
+def _validation_blind_summary(blind: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(blind, dict):
+        return None
+    return {
+        k: blind[k]
+        for k in ("method", "status", "n_cases", "n_expected", "n_stars", "depths_ppm",
+                  "period_bins", "excluded_period_bins", "summary", "runtime_s")
+        if k in blind
+    }
+
+
 def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any] | None:
     if not data:
         return None
@@ -136,6 +175,8 @@ def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any
         "planet": _validation_block_summary(data.get("planet")),
         "binary": _validation_block_summary(data.get("binary")),
         "blend": _validation_block_summary(data.get("blend")),
+        "blind_discovery": _validation_blind_summary(data.get("blind_discovery")),
+        "binary_diagnostics": data.get("binary_diagnostics"),
         "runtime_s": data.get("runtime_s"),
     }
 
@@ -149,6 +190,12 @@ def _floor_pct(rate: float | None, digits: int = 1) -> str:
         return "—"
     scale = 10 ** digits
     return f"{math.floor(float(rate) * 100.0 * scale) / scale:.{digits}f}%"
+
+
+def _fmt(value: Any, digits: int = 2, signed: bool = False) -> str:
+    if value is None:
+        return "—"
+    return f"{float(value):+.{digits}f}" if signed else f"{float(value):.{digits}f}"
 
 
 def _validation_method_text(validation: dict[str, Any]) -> str:
@@ -208,9 +255,94 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
             f"{pixel_overall.get('centroid_recovered')}/{pixel_overall.get('n')} "
             f"({_floor_pct(pixel_overall.get('centroid_rate'))} truncated) for the light-curve centroid channel "
             f"on the same cases, and flagged {controls_overall.get('off_target_flags')}/"
-            f"{controls_overall.get('n')} on-target planet controls off-target. The neighbour in this subset is "
-            "a shifted target PSF added to real TPF pixels with no extra neighbour photon noise; it is not the "
-            "candidate pixel screen."
+            f"{controls_overall.get('n')} on-target planet controls off-target. The neighbour in this idealized "
+            "subset is a shifted target PSF added to real TPF pixels with no extra neighbour photon noise; it is "
+            "not the candidate pixel screen."
+        )
+    noisy = pixel_check.get("noisy_check") or {}
+    noisy_overall = (noisy.get("summary") or {}).get("overall") or {}
+    noisy_controls = (noisy.get("controls") or {}).get("overall") or {}
+    noisy_text = ""
+    if noisy_overall.get("n"):
+        noisy_text = (
+            f" A noisy repeat adds independent Gaussian shot noise to the injected component on the same "
+            f"{noisy_overall.get('n')} blend cases (seed {noisy.get('seed')}): "
+            f"{noisy_overall.get('pixel_recovered')}/{noisy_overall.get('n')} "
+            f"({_floor_pct(noisy_overall.get('pixel_rate'))} truncated) off-target, with noisy on-target controls "
+            f"flagged off-target {noisy_controls.get('off_target_flags')}/{noisy_controls.get('n')} and detected "
+            f"{noisy_controls.get('detected')}/{noisy_controls.get('n')} "
+            f"({_floor_pct(noisy_controls.get('detection_rate'))} truncated)."
+        )
+    calibration = pixel_check.get("calibration") or {}
+    offset = calibration.get("offset_snr") or {}
+    off_i = offset.get("off_target_idealized") or {}
+    off_n = offset.get("off_target_noisy") or {}
+    on_i = offset.get("on_target_idealized") or {}
+    on_n = offset.get("on_target_noisy") or {}
+    null = calibration.get("null") or {}
+    cal_text = ""
+    if off_i.get("n"):
+        cal_text = (
+            f" Offset-SNR calibration against nominal 3 px: off-target median "
+            f"{_fmt(off_i.get('offset_px_median'), 4)} px (bias {_fmt(off_i.get('offset_bias_px'), 4, signed=True)} px; "
+            f"formal offset error median {_fmt(off_i.get('offset_err_px_median'), 3)} px), offset SNR median "
+            f"{_fmt(off_i.get('offset_snr_median'), 1)} but pull within 2 sigma "
+            f"{off_i.get('pull_within_2sigma')}/{off_i.get('n')} "
+            f"({_floor_pct(off_i.get('pull_within_2sigma_rate'))} truncated), so offset SNR is not an absolute error "
+            f"calibration. Noisy off-target: offset median {_fmt(off_n.get('offset_px_median'), 4)} px, offset SNR median "
+            f"{_fmt(off_n.get('offset_snr_median'), 1)}, pull within 2 sigma {off_n.get('pull_within_2sigma')}/"
+            f"{off_n.get('n')} ({_floor_pct(off_n.get('pull_within_2sigma_rate'))} truncated). On-target idealized/noisy: "
+            f"offset median {_fmt(on_i.get('offset_px_median'), 3)}/{_fmt(on_n.get('offset_px_median'), 3)} px, pull within "
+            f"2 sigma {on_i.get('pull_within_2sigma')}/{on_i.get('n')} "
+            f"({_floor_pct(on_i.get('pull_within_2sigma_rate'))} truncated) and {on_n.get('pull_within_2sigma')}/"
+            f"{on_n.get('n')} ({_floor_pct(on_n.get('pull_within_2sigma_rate'))} truncated)."
+        )
+    if null.get("n"):
+        cal_text += (
+            f" Null calibration (no injection, {null.get('n')} fixed ephemerides): "
+            f"{null.get('off_target_flags')}/{null.get('n')} flagged off-target "
+            f"({_floor_pct(null.get('off_target_rate'))} truncated), |depth SNR| >= 3 for "
+            f"{null.get('abs_depth_snr_ge_3')}/{null.get('n')}, depth SNR {_fmt(null.get('depth_snr_min'), 1, signed=True)} "
+            f"to {_fmt(null.get('depth_snr_max'), 1, signed=True)} (median {_fmt(null.get('depth_snr_median'), 1, signed=True)}), "
+            f"offset SNR median {_fmt(null.get('offset_snr_median'), 1)} and max {_fmt(null.get('offset_snr_max'), 1)}; "
+            "it uses fixed ephemerides on quiet stars, does not measure a period-search false-alarm rate and does "
+            "not confirm candidates."
+        )
+    blind = my.get("blind_discovery") or {}
+    blind_overall = (blind.get("summary") or {}).get("overall") or {}
+    planet_rate = ((planet.get("summary") or {}).get("overall") or {}).get("rate")
+    blind_text = ""
+    if blind_overall.get("n"):
+        blind_text = (
+            f" A separate blind period-discovery subset ({blind_overall.get('n')} cases at "
+            f"{', '.join(f'{float(d):g}' for d in blind.get('depths_ppm') or [])} ppm in bins "
+            f"{', '.join(blind.get('period_bins') or [])}; {blind.get('n_stars')} stars) injects unknown "
+            "ephemerides, runs the 54-day BLS search, then refines the top power-ranked peak locally on the "
+            f"multi-year curve: {blind_overall.get('blind_period_recovered')}/{blind_overall.get('n')} "
+            f"({_floor_pct(blind_overall.get('blind_period_rate'))} truncated) recover the injected period within 2%, "
+            f"next to known-ephemeris label recovery {blind_overall.get('known_ephemeris_recovered')}/"
+            f"{blind_overall.get('n')} ({_floor_pct(blind_overall.get('known_ephemeris_rate'))} truncated) on the same "
+            f"cases (full 48-case known-ephemeris rate {_floor_pct(planet_rate)} truncated). Bins "
+            f"{', '.join(blind.get('excluded_period_bins') or [])} are excluded, full multi-year global BLS is not "
+            "run, and labels are not rerun in this subset."
+        )
+    diagnostics = my.get("binary_diagnostics") or {}
+    oe = diagnostics.get("odd_even") or {}
+    vshape = diagnostics.get("v_shape") or {}
+    diag_text = ""
+    if oe.get("n") and vshape.get("n"):
+        oe_controls = oe.get("controls") or {}
+        v_controls = vshape.get("controls") or {}
+        diag_text = (
+            f" Binary diagnostic replay (flags and labels unchanged): odd/even "
+            f"{oe.get('current_recovered')}/{oe.get('n')} ({_floor_pct(oe.get('current_rate'))} truncated) -> "
+            f"{oe.get('diagnostic_flagged')}/{oe.get('n')} ({_floor_pct(oe.get('diagnostic_rate'))} truncated), catching "
+            f"{oe.get('caught_of_current_misses')}/{oe.get('current_missed')} current misses, "
+            f"{oe_controls.get('total_flags')}/{oe_controls.get('total_n')} controls flagged; V-shape "
+            f"{vshape.get('current_recovered')}/{vshape.get('n')} ({_floor_pct(vshape.get('current_rate'))} truncated) -> "
+            f"{vshape.get('diagnostic_flagged')}/{vshape.get('n')} ({_floor_pct(vshape.get('diagnostic_rate'))} truncated), "
+            f"catching {vshape.get('caught_of_current_misses')}/{vshape.get('current_missed')} current misses, "
+            f"{v_controls.get('total_flags')}/{v_controls.get('total_n')} controls flagged."
         )
     return (
         f"{single} Multi-year injection-recovery uses {n_word} quiet weak-signal stars with {sector_text} cached "
@@ -219,9 +351,111 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
         f"{bins(binary)}; secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) "
         f"and blend false positives at {depths(blend)} ppm (bins {bins(blend)}) with an in-transit centroid shift "
         f"of observed depth x {shift:g} px. Signals are re-flattened per sector and vetted and classified at the "
-        "known injected ephemeris with the extended-baseline code (period discovery is not rerun); rates are "
-        f"published by depth, period bin and covered-transit count.{pixel_text}"
+        "known injected ephemeris with the extended-baseline code (the main 256-case block does not rerun period "
+        f"discovery); rates are published by depth, period bin and covered-transit count.{pixel_text}{noisy_text}"
+        f"{cal_text}{blind_text}{diag_text}"
     )
+
+
+def _validation_caveat(validation: dict[str, Any] | None) -> str:
+    """Caveat text for multi-year validation, keeping old numbers beside new ones."""
+    my = (validation or {}).get("multi_year_injection") or {}
+    blend = my.get("blend") or {}
+    pixel_check = blend.get("pixel_check") or {}
+    pixel_overall = (pixel_check.get("summary") or {}).get("overall") or {}
+    controls_overall = (pixel_check.get("controls") or {}).get("overall") or {}
+    n_pixel = pixel_overall.get("n") or 64
+    n_controls = controls_overall.get("n") or 48
+    text = (
+        "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure "
+        "the extended-baseline vetting and classification path; the main 256-case block does not rerun period "
+        "discovery. The light-curve centroid channel recovers 30/64 blends: shallow blends at 3000-6000 ppm shift "
+        "the centroid by only 0.009-0.018 px, below the 0.02 px hard threshold, so all 32 are labelled "
+        f"planet_candidate. A pixel-level difference-image channel on the same {n_pixel} injected cases (real Sector "
+        f"{pixel_check.get('sector', 108)} TPF pixels, one sector per star) recovers "
+        f"{pixel_overall.get('pixel_recovered', '—')}/{n_pixel} off-target and flags "
+        f"{controls_overall.get('off_target_flags', '—')}/{n_controls} on-target planet controls off-target. That "
+        "idealized channel is a synthetic-neighbour test (a shifted target PSF added to real TPF pixels, with no "
+        "extra neighbour photon noise) and it does not change candidate labels or confirm planets."
+    )
+    noisy = pixel_check.get("noisy_check") or {}
+    noisy_overall = (noisy.get("summary") or {}).get("overall") or {}
+    noisy_controls = (noisy.get("controls") or {}).get("overall") or {}
+    if noisy_overall.get("n"):
+        text += (
+            f" A noisy repeat adds independent Gaussian shot noise to the injected component on the same cases "
+            f"(fixed seed {noisy.get('seed')}) and recovers {noisy_overall.get('pixel_recovered')}/"
+            f"{noisy_overall.get('n')} ({_floor_pct(noisy_overall.get('pixel_rate'))} truncated) off-target, with "
+            f"noisy on-target controls {noisy_controls.get('off_target_flags')}/{noisy_controls.get('n')} flagged "
+            f"off-target and {noisy_controls.get('detected')}/{noisy_controls.get('n')} detected."
+        )
+    calibration = pixel_check.get("calibration") or {}
+    offset = calibration.get("offset_snr") or {}
+    off_i = offset.get("off_target_idealized") or {}
+    off_n = offset.get("off_target_noisy") or {}
+    on_i = offset.get("on_target_idealized") or {}
+    on_n = offset.get("on_target_noisy") or {}
+    null = calibration.get("null") or {}
+    if off_i.get("n"):
+        text += (
+            f" Against nominal 3 px, off-target offset is median {_fmt(off_i.get('offset_px_median'), 4)} px (bias "
+            f"{_fmt(off_i.get('offset_bias_px'), 4, signed=True)} px, formal error median "
+            f"{_fmt(off_i.get('offset_err_px_median'), 3)} px): offset SNR median {_fmt(off_i.get('offset_snr_median'), 1)} "
+            f"but pull within 2 sigma {off_i.get('pull_within_2sigma')}/{off_i.get('n')} "
+            f"({_floor_pct(off_i.get('pull_within_2sigma_rate'))} truncated) idealized and "
+            f"{off_n.get('pull_within_2sigma')}/{off_n.get('n')} "
+            f"({_floor_pct(off_n.get('pull_within_2sigma_rate'))} truncated) noisy, so formal offset SNR is a "
+            f"noise-scale significance, not an absolute error calibration; on-target pull within 2 sigma is "
+            f"{on_i.get('pull_within_2sigma')}/{on_i.get('n')} ({_floor_pct(on_i.get('pull_within_2sigma_rate'))} "
+            f"truncated) idealized and {on_n.get('pull_within_2sigma')}/{on_n.get('n')} "
+            f"({_floor_pct(on_n.get('pull_within_2sigma_rate'))} truncated) noisy."
+        )
+    if null.get("n"):
+        text += (
+            f" Null calibration (no injection, {null.get('n')} fixed ephemerides) flags "
+            f"{null.get('off_target_flags')}/{null.get('n')} off-target "
+            f"({_floor_pct(null.get('off_target_rate'))} truncated) and "
+            f"{null.get('abs_depth_snr_ge_3')}/{null.get('n')} with |depth SNR| >= 3; it uses fixed ephemerides on "
+            "quiet stars, does not prove a period-search false-alarm rate and does not confirm any candidate."
+        )
+    blind = my.get("blind_discovery") or {}
+    blind_overall = (blind.get("summary") or {}).get("overall") or {}
+    if blind_overall.get("n"):
+        text += (
+            f" Blind period discovery on a {blind_overall.get('n')}-case subset at "
+            f"{', '.join(f'{float(d):g}' for d in blind.get('depths_ppm') or [])} ppm in bins "
+            f"{', '.join(blind.get('period_bins') or [])} recovers the injected period within 2% for "
+            f"{blind_overall.get('blind_period_recovered')}/{blind_overall.get('n')} "
+            f"({_floor_pct(blind_overall.get('blind_period_rate'))} truncated), next to known-ephemeris label "
+            f"recovery {blind_overall.get('known_ephemeris_recovered')}/{blind_overall.get('n')} "
+            f"({_floor_pct(blind_overall.get('known_ephemeris_rate'))} truncated) on the same cases; this checks "
+            f"period recovery only, excludes bins {', '.join(blind.get('excluded_period_bins') or [])}, does not run a "
+            "full multi-year global BLS search and does not rerun labels."
+        )
+    diag = my.get("binary_diagnostics") or {}
+    oe = diag.get("odd_even") or {}
+    vshape = diag.get("v_shape") or {}
+    if oe.get("n") and vshape.get("n"):
+        oe_controls = oe.get("controls") or {}
+        v_controls = vshape.get("controls") or {}
+        text += (
+            f" Binary diagnostic replay (labels and rules unchanged): odd/even flags "
+            f"{oe.get('diagnostic_flagged')}/{oe.get('n')} ({_floor_pct(oe.get('diagnostic_rate'))} truncated) vs "
+            f"{oe.get('current_recovered')}/{oe.get('n')} current, catching {oe.get('caught_of_current_misses')}/"
+            f"{oe.get('current_missed')} current misses with {oe_controls.get('total_flags')}/"
+            f"{oe_controls.get('total_n')} controls flagged; V-shape flags {vshape.get('diagnostic_flagged')}/"
+            f"{vshape.get('n')} ({_floor_pct(vshape.get('diagnostic_rate'))} truncated) vs "
+            f"{vshape.get('current_recovered')}/{vshape.get('n')} current, catching "
+            f"{vshape.get('caught_of_current_misses')}/{vshape.get('current_missed')} current misses with "
+            f"{v_controls.get('total_flags')}/{v_controls.get('total_n')} controls flagged. These alternates are "
+            "post-hoc, are not adopted classifiers or confirmation rules, and do not prove low false-flag rates on "
+            "real variable stars."
+        )
+    text += (
+        " Odd/even and V-shape binary recovery is low: 31/48 (64.5%, truncated) and 22/48 (45.8%), including "
+        "V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary eclipses recover 48/48."
+    )
+    return text
 
 
 def write_report(
@@ -373,7 +607,7 @@ def write_report(
             "'New' means not found in the TOI and confirmed-planet snapshots, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP TOI/CTOI listings checked at the time of the run. It cannot rule out unpublished analyses, theses or very recent papers.",
             "Only 2-minute SPOC light curves were used: sectors 108 and 109 for the full sample, plus all other public SPOC 2-minute sectors for the flagged stars. TESS full-frame-image (QLP) light curves and Kepler/K2 data were not used. The dedicated single-transit search covers the 799 cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not scanned), and its single-dip injection-recovery is low (0% at 300 ppm, 9.1% at 600 ppm, 32.5% at 1200 ppm, 46.6% at 2400 ppm), so shallow single transits are still missed. The extended-baseline stage refines periods only within +/-1.5% in frequency of each 54-day candidate period; the separate global period-alias and harmonic search tests 3,458 wider alias and harmonic periods for the 29 inconsistent signals only and does not re-label other stars.",
             "The 29 stars labelled inconsistent_signal were re-searched with a global period-alias and harmonic search over all their cached sectors (147 sectors, 2,256,953 cadences; 3,458 alias and harmonic periods refined and checked). No alias or harmonic period gave consistent dips that capture the original dips: 0 stars are resolved as a consistent period, 12 are resolved as coherent periodic stellar variability (including OSO-045 / TIC 78055898 at 4.02 days, whose 12.9936-day BLS signal is not supported), and 17 remain unresolved. This diagnostic stage does not change any star label, and no candidate is a confirmed planet.",
-            "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure the extended-baseline vetting and classification path; they do not rerun period discovery (the single-sector blind BLS injection test covers discovery). The light-curve centroid channel recovers 30/64 blends: shallow blends at 3000-6000 ppm shift the centroid by only 0.009-0.018 px, below the 0.02 px hard threshold, so all 32 are labelled planet_candidate. A pixel-level difference-image channel on the same 64 injected cases (real Sector 108 TPF pixels, one sector per star) recovers 64/64 off-target and flags 0/48 on-target planet controls off-target, but it is a synthetic-neighbour test (a shifted target PSF added to real TPF pixels, with no extra neighbour photon noise) and it does not change candidate labels or confirm planets. Odd/even and V-shape binary recovery is low: 31/48 (64.5%, truncated) and 22/48 (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm; secondary eclipses recover 48/48.",
+            _validation_caveat(validation),
             "PDCSAP depths are crowding-corrected, but implied radii still assume the transit occurs on the target star and use the TIC stellar radius. Unresolved companions can bias both.",
             "The secondary-eclipse phase scan tests up to 71 orbital phases (fewer for very short periods where the box is wide compared with the orbit; boxes and baselines kept at least 2.5 durations clear of the primary are excluded), so it carries a look-elsewhere penalty. Dimmer off-phase dips stay a warning; only a dip reaching 8 sigma with at least 5% of the transit depth (too deep for a planet's TESS-band thermal emission) is treated as hard eclipsing-binary evidence.",
             "Catalogue lookups can fail transiently; when a lookup fails the candidate page says so. Missing catalogue data lowers the chance of flagging a known object, so each planet candidate's check list should be inspected.",

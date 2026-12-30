@@ -887,8 +887,12 @@ export default function MethodsPage() {
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
             Positive-control and injection tests check that the search and vetting code recovers signals it
             should find and rejects false positives. The multi-year block injects known ephemerides into real
-            multi-year light curves and reports rates by depth, period and transit count. These tests check the
-            pipeline, not the nature of any individual candidate. The main weak spots are summarised under
+            multi-year light curves and reports rates by depth, period and transit count. A separate 12-case
+            subset reruns blind period discovery (54-day BLS plus multi-year local refinement) at 600 ppm in the
+            3-20 d bins; the blend card also repeats the pixel channel with shot noise and reports offset-SNR and
+            null calibration; binary diagnostics replay alternate odd/even and V-shape conditions without
+            changing rules. These tests check the pipeline, not the nature of any individual candidate. The main
+            weak spots are summarised under
             <a href="#limits" className="link-underline ml-1 text-mist-100">Limits at a glance</a> below.
           </p>
         </div>
@@ -1020,15 +1024,18 @@ export default function MethodsPage() {
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
             The quietest four weak-signal stars with four cached sectors each (5.8&ndash;8.0 year baselines) had
             synthetic signals added to their real light curves, which were then re-flattened per sector and
-            vetted and classified at the known injected ephemeris with the extended-baseline code. Blind
-            period discovery is covered by the single-sector test; extended-baseline period refinement is not
-            tested here. Each block below gives the recovery rate (correct label) and sample size by injected
-            depth, period bin and covered transit count, plus the not-labelled-planet and detected rates for
-            every slice and the final label counts; the overall cards also show the signal-detection rate for
-            planets and the not-labelled-planet rate for binary and blend false positives. For blends, the
+            vetted and classified at the known injected ephemeris with the extended-baseline code. A separate
+            12-case subset (600 ppm, 3-20 d bins) searches blindly with 54-day BLS then multi-year local
+            refinement; the 20-40 d bin and a full multi-year global BLS search are not tested, and labels are
+            not rerun in that subset. Each block below gives the recovery rate (correct label) and sample size by
+            injected depth, period bin and covered transit count, plus the not-labelled-planet and detected rates
+            for every slice and the final label counts; the overall cards also show the signal-detection rate
+            for planets and the not-labelled-planet rate for binary and blend false positives. For blends, the
             pixel-level difference-image channel on a 64-case single-sector TPF subset is shown next to the old
-            light-curve centroid rate on the same cases, with 48 on-target planet controls; the centroid rate is
-            kept for comparison.
+            light-curve centroid rate on the same cases, with 48 on-target planet controls; the card also repeats
+            it with injected-component shot noise and reports offset-SNR and null calibration. Binary
+            diagnostics replay alternate odd/even and V-shape conditions on the measured cases; rules and
+            labels stay unchanged. The centroid rate is kept for comparison.
           </p>
           <div className="mt-6">
             <MultiYearValidation data={multiYear ?? {}} />
@@ -1051,24 +1058,37 @@ export default function MethodsPage() {
               Shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold: the injected shift
               is 0.009-0.018 px, so the light-curve centroid channel recovers 0/32 of these cases (all 32
               are labelled planet candidates). The pixel-level difference-image channel recovers 64/64 on
-              its 64-case single-sector subset, but that is a synthetic-neighbour test (shifted target PSF,
-              no extra neighbour photon noise) and does not confirm real candidates.
+              its 64-case single-sector subset, and a noisy repeat that adds shot noise to the injected
+              component gives the same 64/64 (0/48 on-target controls flagged; 48/48 detected). Off-target
+              offset is median 2.86 px against nominal 3.0 px (bias -0.143 px; median formal error 0.003 px):
+              offset SNR median 867 but pull within 2&sigma; 0/64, so offset SNR is not an absolute error
+              calibration. The 16 fixed-ephemeris null trials flag 0/16 off-target (|depth SNR| &ge; 3 for
+              0/16) and do not measure a period-search false-alarm rate. Formal pixel errors ignore
+              covariance, this is still a synthetic-neighbour test (shifted target PSF, not a real neighbour
+              star), and none of this confirms real candidates.
             </p>
           </li>
           <li className="panel min-w-0 rounded-2xl p-5">
             <p className="font-display text-xl text-mist-50">Odd/even and V-shape</p>
             <p className="mt-2 text-sm leading-relaxed text-mist-300">
               Odd/even and V-shape recovery is low: odd/even 31/48 (64.5%, truncated) and V-shape 22/48
-              (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm. Secondary eclipses
-              recover 48/48.
+              (45.8%), including V-shape 0/16 at 3000 ppm and 6/16 at 6000 ppm. Secondary eclipses recover
+              48/48. A post-hoc diagnostic replay (rules and labels unchanged) that drops the
+              sector-coherence downgrade flags odd/even 48/48 vs 31/48 current (17/17 current misses
+              caught), and dropping the depth &gt; 0.3% cut flags V-shape 48/48 vs 22/48 current (26/26
+              misses caught); both flag 0/144 injected controls. These alternates are not adopted
+              classifiers or confirmation rules and do not prove low false-flag rates on real variable stars.
             </p>
           </li>
           <li className="panel min-w-0 rounded-2xl p-5">
             <p className="font-display text-xl text-mist-50">Known ephemeris</p>
             <p className="mt-2 text-sm leading-relaxed text-mist-300">
-              The multi-year stage tests a known ephemeris, not period discovery: signals are vetted and
-              classified at the known injected ephemeris. Blind period discovery is covered only by the
-              single-sector injection test, and extended-baseline period refinement is not tested here.
+              The main 256 multi-year cases test a known ephemeris, not period discovery: signals are vetted
+              and classified at the known injected ephemeris. A separate 12-case blind subset at 600 ppm in
+              the 3-5, 5-10 and 10-20 d bins runs 54-day BLS plus multi-year local refinement and recovers the
+              injected period within 2% for 12/12 (100.0%), next to known-ephemeris label recovery 11/12
+              (91.6%, truncated) on the same cases. The 20-40 d bin is excluded, a full multi-year global BLS
+              search is not run, and labels are not rerun in that subset.
             </p>
           </li>
         </ul>
