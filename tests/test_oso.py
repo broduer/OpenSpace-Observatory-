@@ -12,9 +12,11 @@ from collections import Counter
 from unittest import mock
 
 import numpy as np
+import astropy.units as u
 from astropy.io import fits
+from astropy.time import Time
 
-from oso import aliassearch, classify, cli, config, extension, followup, longsearch, pixel, report, tess, transit
+from oso import aliassearch, classify, cli, config, dossiers, extension, followup, longsearch, pixel, report, tess, transit
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -2439,6 +2441,230 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertEqual(sysctl["n_trend_vetoed_snr_ge_7"], counts["n_events_trend_suspect"])
 
 
+class TestDossiers(unittest.TestCase):
+    """Unit tests for the planet-candidate follow-up dossiers."""
+
+    FIXED_START = "2026-12-30T00:00:00Z"
+
+    def _planet_record(self, tic=999001, oid="OSO-901", period=17.0, t0=1449.9, **overrides):
+        rec = {
+            "id": oid, "tic": tic, "label": "planet_candidate", "confidence": "strong",
+            "status": "ok", "ra": 69.5, "dec": -22.9,
+            "stellar": {"ra": 69.5, "dec": -22.9, "tmag": 9.2, "teff": 6117.0,
+                        "logg": 4.345, "radius_rsun": 1.195},
+            "signal": {"period_days": period, "t0": t0, "duration_hours": 4.896,
+                       "depth_ppm": 724.0, "depth_err_ppm": 73.0, "snr": 10.6,
+                       "n_transits": 3, "odd_even_sigma": 2.38},
+            "planet_if_on_target": {"radius_rearth": 3.51, "radius_rjup": 0.313},
+            "centroid": {"dx": 0.0, "dy": -0.001, "significance": 3.7},
+            "secondary": {"snr_half": -0.03},
+            "sectors_used": [5, 108, 109], "baseline_days": 2907.2,
+            "flags": [{"code": "high_ruwe", "severity": "warning", "detail": "stub"}],
+            "known": {
+                "gaia_neighbors": {
+                    "target": {"source_id": 123, "ruwe": 3.3, "parallax_mas": 8.0},
+                    "neighbors": [], "crowding_ratio_21": 0.0, "close_neighbor_risk": False,
+                },
+                "vsx": [], "asassn": [],
+            },
+            "extension": {"refined": {"period_days": period, "t0": t0,
+                                       "duration_hours": 4.896, "n_transits": 3}},
+        }
+        rec.update(overrides)
+        return rec
+
+    def test_star_mass_and_rv_amplitudes(self):
+        mass = dossiers.star_mass_msun(4.34522009, 1.19544005)
+        self.assertAlmostEqual(mass, 1.155, delta=0.02)
+        self.assertAlmostEqual(dossiers.star_mass_msun(4.4377, 1.0), 1.0, delta=0.01)
+        self.assertIsNone(dossiers.star_mass_msun(None, 1.0))
+        self.assertIsNone(dossiers.star_mass_msun(4.4, 0.0))
+        self.assertIsNone(dossiers.star_mass_msun(9.0, 1.0))
+        amps = dossiers.rv_amplitudes(365.25, 1.0)
+        self.assertAlmostEqual(amps["k_ms_1_mjup"], 28.43, delta=0.02)
+        self.assertAlmostEqual(amps["k_ms_10_mearth"], 28.4329 * 10.0 / 317.83, delta=0.01)
+        self.assertAlmostEqual(amps["k_ms_1_mearth"] * 10.0, amps["k_ms_10_mearth"], places=9)
+        self.assertGreater(dossiers.rv_amplitudes(0.5418, 1.03)["k_ms_1_mjup"], 200.0)
+        self.assertEqual(dossiers.rv_amplitudes(10.0, None),
+                         {"k_ms_1_mearth": None, "k_ms_10_mearth": None, "k_ms_1_mjup": None})
+        expected = math.ceil(2.0 * (5.0 * 1.5 / 2.0) ** 2)
+        self.assertEqual(dossiers.rv_epochs(2.0), expected)
+        self.assertEqual(dossiers.rv_epochs(25.0), 1)
+        self.assertIsNone(dossiers.rv_epochs(0.0))
+        self.assertIsNone(dossiers.rv_epochs(None))
+
+    def test_compute_visibility_criteria_and_listing(self):
+        period, t0 = 17.09323352177489, 1449.9243481006383
+        vis = dossiers.compute_visibility(69.5059, -22.9216, period, t0, 4.896,
+                                          start_utc=self.FIXED_START)
+        self.assertEqual(vis["n_predicted_in_window"], 22)
+        self.assertEqual(vis["n_observable_in_window"], 10)
+        self.assertLessEqual(len(vis["next_observable"]), dossiers.MAX_TRANSITS_LISTED)
+        self.assertEqual(len(vis["next_observable"]), 8)
+        self.assertEqual(len(vis["sites"]), len(dossiers.SITES))
+        times = [t["mid_utc"] for t in vis["next_observable"]]
+        self.assertEqual(times, sorted(times))
+        first = vis["next_observable"][0]
+        self.assertEqual(first["epoch"], 173)
+        self.assertTrue(first["mid_utc"].startswith("2027-01-01T13:16"))
+        self.assertEqual(first["best_site_id"], "siding_spring")
+        self.assertEqual(vis["best_site"]["id"], "siding_spring")
+        self.assertEqual(vis["next_transit"]["epoch"], 173)
+        self.assertTrue(vis["next_transit"]["observable"])
+        # The listed transit time must match t0 + epoch * P and lie inside the window.
+        expected = Time(t0 + 2457000.0, format="jd", scale="tdb") + (first["epoch"] * period) * u.day
+        self.assertLess(abs(Time(first["mid_utc"]).jd - expected.utc.jd) * 86400.0, 1.5)
+        for tr in vis["next_observable"]:
+            self.assertGreater(tr["n_sites"], 0)
+            self.assertEqual(tr["n_sites"], len(tr["sites"]))
+            self.assertEqual(tr["best_altitude_deg"], tr["sites"][0]["altitude_deg"])
+            self.assertLessEqual(tr["start_utc"], tr["mid_utc"])
+            self.assertLessEqual(tr["mid_utc"], tr["end_utc"])
+            self.assertGreaterEqual(tr["mid_utc"], self.FIXED_START)
+            self.assertLess(tr["mid_utc"], "2027-12-30T00:00:00Z")
+            for site in tr["sites"]:
+                self.assertGreaterEqual(site["altitude_deg"], dossiers.MIN_TARGET_ALTITUDE_DEG)
+                self.assertLessEqual(site["sun_altitude_deg"], dossiers.MAX_SUN_ALTITUDE_DEG)
+                self.assertGreaterEqual(site["airmass"], 1.0)
+        for row in vis["sites"]:
+            self.assertGreaterEqual(row["n_observable"], 0)
+            self.assertLessEqual(row["n_observable"], vis["n_predicted_in_window"])
+            if row["n_observable"]:
+                self.assertIsNotNone(row["next_observable_utc"])
+                self.assertGreaterEqual(row["max_altitude_deg"], dossiers.MIN_TARGET_ALTITUDE_DEG)
+            else:
+                self.assertIsNone(row["next_observable_utc"])
+            self.assertGreaterEqual(row["next_observable_utc"] or self.FIXED_START, self.FIXED_START)
+        self.assertEqual(vis["n_sites_observable"], sum(1 for s in vis["sites"] if s["n_observable"] > 0))
+        # A short window with no predicted transit returns empty lists.
+        none = dossiers.compute_visibility(69.5, -22.9, 17.0932, 1449.924, 4.9,
+                                           start_utc="2027-01-05T00:00:00Z", window_days=2.0)
+        self.assertEqual(none["n_predicted_in_window"], 0)
+        self.assertEqual(none["n_observable_in_window"], 0)
+        self.assertEqual(none["next_observable"], [])
+        self.assertIsNone(none["next_transit"])
+        self.assertIsNone(none["best_site"])
+        # A short period lists at most max_listed observable transits.
+        many = dossiers.compute_visibility(69.5, -22.9, 0.7, 1449.9, 2.0,
+                                           start_utc=self.FIXED_START, window_days=30.0, max_listed=3)
+        self.assertGreater(many["n_predicted_in_window"], 40)
+        self.assertEqual(len(many["next_observable"]), 3)
+        # Invalid inputs raise clear errors.
+        with self.assertRaises(ValueError):
+            dossiers.compute_visibility(None, -20.0, 10.0, 1400.0, 3.0)
+        with self.assertRaises(ValueError):
+            dossiers.compute_visibility(10.0, -20.0, 0.0, 1400.0, 3.0)
+        with self.assertRaises(ValueError):
+            dossiers.compute_visibility(10.0, -20.0, 10.0, 1400.0, 3.0, start_utc="not-a-date")
+
+    def test_imaging_and_build_dossier_notes(self):
+        rec = self._planet_record()
+        px = {"verdict": "inconclusive", "amplitude_ppm": 600.0, "amplitude_err_ppm": 400.0,
+              "flags": [{"code": "low_pixel_snr"}]}
+        d = dossiers.build_dossier(rec, px, start_utc=self.FIXED_START)
+        self.assertTrue(d["not_confirmed"])
+        self.assertEqual((d["id"], d["tic"], d["label"]), ("OSO-901", 999001, "planet_candidate"))
+        self.assertAlmostEqual(d["stellar_mass_msun"], 1.155, delta=0.02)
+        self.assertEqual(d["radius_rearth"], 3.51)
+        self.assertGreater(d["rv"]["k_ms_10_mearth"], 0)
+        self.assertEqual(d["rv"]["n_epochs_5sigma"],
+                         math.ceil(2.0 * (5.0 * 1.5 / d["rv"]["k_ms_10_mearth"]) ** 2))
+        self.assertIn("1.5 m/s per-epoch precision", d["rv"]["needed"])
+        self.assertIn("10 M⊕", d["rv"]["needed"])
+        self.assertIn("5σ", d["rv"]["needed"])
+        self.assertIn("high-resolution", d["imaging"]["needed"].lower())
+        self.assertIn("Gaia RUWE is 3.30", d["imaging"]["needed"])
+        self.assertIn("inconclusive", d["imaging"]["needed"])
+        self.assertIn("high_ruwe", d["imaging"]["findings"])
+        self.assertIn("pixel_check_inconclusive", d["imaging"]["findings"])
+        self.assertEqual(d["signal_quality"]["pixel_verdict"], "inconclusive")
+        self.assertEqual(d["ephemeris"]["n_transits_observed"], 3)
+        self.assertEqual(len(d["transits"]["next_observable"]), dossiers.MAX_TRANSITS_LISTED)
+        # Neighbour and VSX details appear in the imaging work text.
+        rec2 = self._planet_record(oid="OSO-902")
+        rec2["flags"] = []
+        rec2["known"] = {
+            "gaia_neighbors": {
+                "target": {"source_id": 1, "ruwe": 1.0, "parallax_mas": 10.0},
+                "neighbors": [
+                    {"source_id": 2, "separation_arcsec": 8.0, "g_mag": 14.0, "delta_g": 2.5},
+                    {"source_id": 3, "separation_arcsec": 30.0, "g_mag": 19.0, "delta_g": 8.0},
+                ],
+                "crowding_ratio_21": 0.1, "close_neighbor_risk": False,
+            },
+            "vsx": [{"name": "Gaia DR3 2", "type": "ROT", "period_days": 0.79,
+                     "separation_arcsec": 11.0}],
+            "asassn": [],
+        }
+        d2 = dossiers.build_dossier(rec2, {"verdict": "on_target"}, start_utc=self.FIXED_START)
+        self.assertEqual(d2["imaging"]["n_neighbors_within_pixel"], 1)
+        self.assertFalse(d2["imaging"]["high_ruwe"])
+        self.assertIn("bright_neighbor_inside_pixel", d2["imaging"]["findings"])
+        self.assertIn("vsx_neighbor_inside_pixel", d2["imaging"]["findings"])
+        self.assertIn("8.0 arcsec", d2["imaging"]["needed"])
+        self.assertIn("0.7900 d", d2["imaging"]["needed"])
+        self.assertIn("on the target", d2["imaging"]["needed"])
+        self.assertEqual(d2["distance_pc"], 100.0)
+        # Missing mass gives honest text and no crash.
+        rec3 = self._planet_record(oid="OSO-903")
+        rec3["stellar"] = {"ra": 69.5, "dec": -22.9, "logg": None, "radius_rsun": None}
+        d3 = dossiers.build_dossier(rec3, None, start_utc=self.FIXED_START)
+        self.assertIsNone(d3["rv"]["stellar_mass_msun"])
+        self.assertIsNone(d3["rv"]["n_epochs_5sigma"])
+        self.assertIn("could not be derived", d3["rv"]["needed"])
+        self.assertIsNone(d3["signal_quality"]["pixel_verdict"])
+        # Missing ephemeris raises a clear error.
+        bad = self._planet_record(oid="OSO-904")
+        bad["signal"] = {"period_days": None, "t0": None}
+        with self.assertRaises(ValueError):
+            dossiers.build_dossier(bad, None, start_utc=self.FIXED_START)
+
+    def test_cli_dossier_limit_and_canonical_copies(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results_dir, web_dir = root / "results", root / "web"
+            results_dir.mkdir()
+            web_dir.mkdir()
+            recs = [self._planet_record(tic=999001, oid="OSO-901"),
+                    self._planet_record(tic=999002, oid="OSO-902", period=20.0, t0=1450.0)]
+            (results_dir / "vetted_raw.json").write_text(json.dumps(recs))
+            (results_dir / "pixel_check.json").write_text(json.dumps(
+                {"candidates": [{"id": "OSO-901", "verdict": "on_target"}]}))
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir):
+                # A limited run writes only its own file.
+                self.assertEqual(cli.main(["dossier", "--limit", "1", "--start", self.FIXED_START]), 0)
+                limit_path = results_dir / "dossiers.limit1.json"
+                self.assertTrue(limit_path.exists())
+                self.assertFalse((results_dir / "dossiers.json").exists())
+                self.assertFalse((web_dir / "dossiers.json").exists())
+                limited = json.loads(limit_path.read_text())
+                self.assertEqual(limited["counts"]["n_candidates"], 1)
+                self.assertEqual(limited["dossiers"][0]["id"], "OSO-901")
+                # Full run writes both canonical copies.
+                self.assertEqual(cli.main(["dossier", "--start", self.FIXED_START]), 0)
+                path = results_dir / "dossiers.json"
+                payload = json.loads(path.read_text())
+                self.assertEqual(json.loads((web_dir / "dossiers.json").read_text()), payload)
+                self.assertEqual(payload["planning"]["start_utc"], self.FIXED_START)
+                self.assertEqual(payload["planning"]["end_utc"], "2027-12-30T00:00:00Z")
+                self.assertEqual(payload["counts"]["n_candidates"], 2)
+                self.assertEqual([d["id"] for d in payload["dossiers"]], ["OSO-901", "OSO-902"])
+                self.assertEqual(len(payload["sites"]), 9)
+                self.assertEqual(payload["method"], dossiers.METHOD)
+                self.assertEqual(payload["settings"], dossiers._settings())
+                self.assertIn("no candidate is a confirmed planet", " ".join(payload["notes"]))
+                self.assertEqual(payload["dossiers"][0]["signal_quality"]["pixel_verdict"], "on_target")
+                # An invalid start time or missing input exits cleanly.
+                with self.assertRaises(SystemExit) as ctx:
+                    cli.main(["dossier", "--start", "bad-date"])
+                self.assertIn("Invalid UTC start time", str(ctx.exception))
+                (results_dir / "vetted_raw.json").unlink()
+                with self.assertRaises(SystemExit) as ctx:
+                    cli.main(["dossier"])
+                self.assertIn("No vetted results found", str(ctx.exception))
+
+
 class TestAliasSearchWebData(unittest.TestCase):
     """Repo-level checks that the dashboard alias-search payload is current and complete."""
 
@@ -2667,6 +2893,157 @@ class TestAliasSearchWebData(unittest.TestCase):
         methods = " ".join(summary["methods"])
         self.assertIn("Alias search (diagnostic)", methods)
         self.assertIn("3,458", methods)
+
+
+class TestDossiersWebData(unittest.TestCase):
+    """Repo-level checks that the dashboard follow-up dossier payload is current and complete."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = json.loads((config.RESULTS_DIR / "dossiers.json").read_text())
+        cls.web = json.loads((config.WEB_DATA_DIR / "dossiers.json").read_text())
+        cls.payload = cls.web
+
+    def test_web_payload_matches_results_and_counts(self):
+        p = self.payload
+        self.assertEqual(self.results, self.web)
+        self.assertEqual(p["method"], dossiers.METHOD)
+        self.assertEqual(p["planning"]["start_utc"], "2026-12-30T00:00:00Z")
+        self.assertEqual(p["planning"]["end_utc"], "2027-12-30T00:00:00Z")
+        self.assertEqual(p["planning"]["window_days"], dossiers.PLANNING_WINDOW_DAYS)
+        self.assertEqual(p["settings"], dossiers._settings())
+        self.assertEqual([s["id"] for s in p["sites"]], [s["id"] for s in dossiers.SITES])
+        self.assertEqual(len(p["sites"]), 9)
+        ds = p["dossiers"]
+        self.assertEqual([d["id"] for d in ds],
+                         ["OSO-001", "OSO-002", "OSO-003", "OSO-004", "OSO-005", "OSO-006"])
+        self.assertEqual({d["id"]: d["tic"] for d in ds}, {
+            "OSO-001": 121589312, "OSO-002": 33552799, "OSO-003": 24399433,
+            "OSO-004": 441507299, "OSO-005": 441128616, "OSO-006": 24623618,
+        })
+        counts = p["counts"]
+        self.assertEqual(counts["n_candidates"], 6)
+        self.assertEqual(counts["n_transits_predicted_in_window"],
+                         sum(d["transits"]["n_predicted_in_window"] for d in ds))
+        self.assertEqual(counts["n_transits_observable_in_window"],
+                         sum(d["transits"]["n_observable_in_window"] for d in ds))
+        self.assertEqual(counts["n_transits_predicted_in_window"], 1227)
+        self.assertEqual(counts["n_transits_observable_in_window"], 617)
+        self.assertEqual(counts["n_candidates_with_observable_transit"], 6)
+        self.assertEqual(counts["n_candidates_with_high_ruwe"], 3)
+        self.assertEqual(counts["n_candidates_with_neighbor_within_pixel"], 4)
+        self.assertEqual(counts["n_candidates_with_pixel_warning"], 4)
+        for d in ds:
+            with self.subTest(id=d["id"]):
+                self.assertEqual(d["label"], "planet_candidate")
+                self.assertTrue(d["not_confirmed"])
+                self.assertGreater(d["ephemeris"]["period_days"], 0.0)
+                self.assertGreater(d["ephemeris"]["depth_ppm"], 0.0)
+                self.assertTrue(d["ephemeris"]["sectors"])
+                self.assertGreater(d["ephemeris"]["n_transits_observed"], 0)
+                tr = d["transits"]
+                self.assertGreater(tr["n_observable_in_window"], 0)
+                self.assertLessEqual(len(tr["next_observable"]), dossiers.MAX_TRANSITS_LISTED)
+                self.assertEqual(len(tr["next_observable"]),
+                                 min(tr["n_observable_in_window"], dossiers.MAX_TRANSITS_LISTED))
+                self.assertEqual(len(tr["sites"]), len(dossiers.SITES))
+                self.assertGreaterEqual(sum(s["n_observable"] for s in tr["sites"]),
+                                        tr["n_observable_in_window"])
+                times = [t["mid_utc"] for t in tr["next_observable"]]
+                self.assertEqual(times, sorted(times))
+                for t in tr["next_observable"]:
+                    self.assertGreaterEqual(t["mid_utc"], p["planning"]["start_utc"])
+                    self.assertLess(t["mid_utc"], p["planning"]["end_utc"])
+                    self.assertGreaterEqual(t["n_sites"], 1)
+                    self.assertEqual(t["n_sites"], len(t["sites"]))
+                    self.assertEqual(t["best_altitude_deg"], t["sites"][0]["altitude_deg"])
+                    for site in t["sites"]:
+                        self.assertGreaterEqual(site["altitude_deg"], dossiers.MIN_TARGET_ALTITUDE_DEG)
+                        self.assertLessEqual(site["sun_altitude_deg"], dossiers.MAX_SUN_ALTITUDE_DEG)
+                        self.assertGreaterEqual(site["airmass"], 1.0)
+                for row in tr["sites"]:
+                    self.assertLessEqual(row["n_observable"], tr["n_predicted_in_window"])
+                    self.assertEqual(row["next_observable_utc"] is None, row["n_observable"] == 0)
+                rv = d["rv"]
+                mass = dossiers.star_mass_msun(d["logg"], d["radius_rsun"])
+                self.assertAlmostEqual(rv["stellar_mass_msun"], round(mass, 2), places=2)
+                amps = dossiers.rv_amplitudes(d["ephemeris"]["period_days"], mass)
+                self.assertAlmostEqual(rv["k_ms_10_mearth"], round(amps["k_ms_10_mearth"], 3), places=3)
+                self.assertAlmostEqual(rv["k_ms_1_mjup"], round(amps["k_ms_1_mjup"], 2), places=2)
+                self.assertEqual(rv["n_epochs_5sigma"], dossiers.rv_epochs(rv["k_ms_10_mearth"]))
+                self.assertGreaterEqual(rv["recommended_epochs"], 12)
+                self.assertIn("1.5 m/s per-epoch precision", rv["needed"])
+                self.assertIn("10 M⊕", rv["needed"])
+                self.assertIn("spectrograph", rv["needed"])
+                im = d["imaging"]
+                self.assertEqual(im["n_neighbors_within_pixel"],
+                                 sum(1 for n in im["neighbors"] if n["inside_tess_pixel"]))
+                self.assertGreaterEqual(im["benchmark_contrast_mag"], 5)
+                self.assertIn("TESS aperture", im["needed"])
+                self.assertIn("arcsec", im["needed"])
+                self.assertIn("pixel-level check", im["needed"])
+                self.assertEqual(d["signal_quality"]["ruwe"], im["ruwe"])
+
+    def test_key_candidates_imaging_rv_and_visibility(self):
+        by = {d["id"]: d for d in self.payload["dossiers"]}
+        o1 = by["OSO-001"]
+        self.assertAlmostEqual(o1["ephemeris"]["period_days"], 17.0932, delta=0.001)
+        self.assertEqual(o1["rv"]["stellar_mass_msun"], 1.15)
+        self.assertAlmostEqual(o1["rv"]["k_ms_10_mearth"], 2.255, delta=0.01)
+        self.assertEqual(o1["rv"]["n_epochs_5sigma"], 23)
+        self.assertEqual(o1["rv"]["recommended_epochs"], 46)
+        self.assertAlmostEqual(o1["imaging"]["ruwe"], 3.3, delta=0.01)
+        self.assertTrue(o1["imaging"]["high_ruwe"])
+        self.assertEqual(o1["imaging"]["n_neighbors_within_pixel"], 0)
+        self.assertIn("high_ruwe", o1["imaging"]["findings"])
+        self.assertEqual(o1["signal_quality"]["pixel_verdict"], "inconclusive")
+        self.assertEqual(o1["transits"]["n_predicted_in_window"], 22)
+        self.assertEqual(o1["transits"]["n_observable_in_window"], 10)
+        first = o1["transits"]["next_observable"][0]
+        self.assertEqual(first["mid_utc"], "2027-01-01T13:16:14Z")
+        self.assertEqual(first["best_site_id"], "siding_spring")
+        self.assertEqual(first["best_altitude_deg"], 70.9)
+        o2 = by["OSO-002"]
+        self.assertIn("bright_neighbor_inside_pixel", o2["imaging"]["findings"])
+        self.assertIn("vsx_neighbor_inside_pixel", o2["imaging"]["findings"])
+        self.assertIn("0.7867 d", o2["imaging"]["needed"])
+        self.assertIn("11.5 arcsec", o2["imaging"]["needed"])
+        o3 = by["OSO-003"]
+        self.assertEqual(o3["signal_quality"]["pixel_verdict"], "on_target")
+        self.assertEqual(o3["rv"]["n_epochs_5sigma"], 2)
+        self.assertEqual(o3["transits"]["n_predicted_in_window"], 674)
+        o4 = by["OSO-004"]
+        self.assertAlmostEqual(o4["imaging"]["ruwe"], 8.396, delta=0.01)
+        self.assertIn("high_ruwe", o4["imaging"]["findings"])
+        self.assertIn("centroid_warning", o4["imaging"]["findings"])
+        self.assertAlmostEqual(o4["rv"]["k_ms_10_mearth"], 1.517, delta=0.01)
+        self.assertEqual(o4["rv"]["n_epochs_5sigma"], 49)
+        o5 = by["OSO-005"]
+        self.assertFalse(o5["transits"]["next_transit"]["observable"])
+        self.assertIsNone(o5["transits"]["next_transit"]["best_site"])
+        self.assertGreater(len(o5["transits"]["next_observable"]), 0)
+        self.assertEqual(o5["transits"]["next_observable"][0]["mid_utc"], "2027-02-21T19:13:16Z")
+        o6 = by["OSO-006"]
+        self.assertIn("bright_neighbor_inside_pixel", o6["imaging"]["findings"])
+        self.assertIn("vsx_neighbor_inside_pixel", o6["imaging"]["findings"])
+        self.assertGreater(o6["imaging"]["crowding_ratio_21"], 0.08)
+        self.assertIn("14.9 arcsec", o6["imaging"]["needed"])
+        self.assertIn("15.1 arcsec", o6["imaging"]["needed"])
+        self.assertEqual(o6["signal_quality"]["pixel_verdict"], "inconclusive")
+
+    def test_notes_are_honest_about_limits(self):
+        notes = " ".join(self.payload["notes"])
+        for phrase in (
+            "planning aids", "No observations are taken or scheduled",
+            "no candidate is a confirmed planet", "assume a constant period",
+            "ignores weather, moonlight", "about 10-20% uncertainty", "benchmarks, not guarantees",
+        ):
+            self.assertIn(phrase, notes)
+        for d in self.payload["dossiers"]:
+            self.assertEqual(d["label"], "planet_candidate")
+            self.assertTrue(d["not_confirmed"])
+            self.assertNotIn("confirmed planet", d["rv"]["needed"].lower())
+            self.assertNotIn("confirmed planet", d["imaging"]["needed"].lower())
 
 
 if __name__ == "__main__":

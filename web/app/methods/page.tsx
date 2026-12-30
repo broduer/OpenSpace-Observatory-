@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getAliasSearch, getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
+import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
 import { PixelCheckCard } from "@/components/PixelCheck";
 import {
   LABEL_ORDER,
@@ -9,14 +9,16 @@ import {
   cx,
   fmtCompact,
   fmtNum,
+  fmtPeriod,
   fmtPpm,
+  fmtUtcDateTime,
   labelMeta,
 } from "@/lib/format";
 
 export const metadata: Metadata = {
   title: "Method, validation and caveats",
   description:
-    "How OpenSpace Observatory searches TESS light curves for transits, extends flagged stars with other TESS sectors, resolves inconsistent signals with a global alias and harmonic search, how candidates are vetted and classified, how the pipeline is validated, and what its limits are.",
+    "How OpenSpace Observatory searches TESS light curves for transits, extends flagged stars with other TESS sectors, resolves inconsistent signals with a global alias and harmonic search, builds follow-up dossiers (transit visibility, radial velocity and imaging planning) for the planet candidates, vets and classifies candidates, validates the pipeline, and what its limits are.",
 };
 
 const STEPS: Array<{ title: string; text: string }> = [
@@ -65,6 +67,10 @@ const STEPS: Array<{ title: string; text: string }> = [
     text: "For the 6 planet candidates, fetch the SPOC 2-minute target pixel file of every sector in the candidate's coverage (28 files, cached under data/cache/pixel/raw/). For each predicted transit, detrend every pixel on the out-of-transit cadences with a linear time term plus the pointing corrections POS_CORR1/2, subtract the mean in-transit image from the model prediction, divide by the out-of-transit aperture flux, and fit the target PSF plus two gradients and a constant. The fit gives the dimming amplitude A and the first-order offset (−B/A, −C/A) in pixels. Errors come from 400 random control epochs (fewer than four transits) or transit-to-transit scatter (four or more), plus a formal covariance from the out-of-transit residuals. Sectors are combined by inverse variance with a √χ²_red error inflation when they disagree; an outlier sector more than 5σ away is excluded. Verdicts: on_target (amplitude SNR ≥ 3 and offset < 1 px or < 3σ), off_target (offset ≥ 1 px at ≥ 3σ), inconclusive (linear amplitude SNR < 3 or unconstrained centroid) and no_data. Only QUALITY = 0 cadences with finite pixel flux and pointing are used; the results count missing cadences (data gaps) and manual-exclude cadences (quality bit 8, no pointing solution) separately. This is a localisation screen, not a full PRF fit and not a confirmation.",
   },
   {
+    title: "Build follow-up dossiers for the planet candidates",
+    text: "For each of the 6 planet candidates, predict transits in a 365-day planning window from the stored ephemeris (t₀ in BTJD, converted from TDB to UTC) and screen nine approximate observatory sites: a transit counts as observable when the target is at altitude ≥ 30° and the Sun at altitude ≤ −12° at predicted mid-transit. The next 8 observable transits per candidate are listed with per-site counts and altitudes. The stellar mass is estimated from TIC log g and radius, then the radial-velocity semi-amplitude K = 28.4329 M★^(−2/3) (P/365.25)^(−1/3) m/s for 1 M♃ (circular, edge-on), scaled to 1 and 10 M⊕; epochs for a 5σ detection of 10 M⊕ at 1.5 m/s per-epoch precision are derived, with at least 12 spectra recommended. Imaging needs (Δmag ≥ 5 at 0.1–1.5″ and wide field to 21″) combine Gaia RUWE, neighbours inside the pixel, VSX/ASAS-SN variables, the centroid test and the pixel check. These dossiers are planning aids: they schedule no observations and confirm no planet.",
+  },
+  {
     title: "Resolve inconsistent signals with an alias and harmonic search",
     text: "The 29 stars labelled inconsistent_signal (147 cached sectors, 2.26 million cadences) are re-searched without the ±1.5% frequency limit of the extended-baseline refinement. A global Lomb–Scargle periodogram on 20-minute bins (0.05–30 d) and a per-sector Fourier series (fundamental + 4 harmonics) test coherent variability across sectors; separately, 3,458 periods built from the stored signal, the survey LS period, the global peak and the top BLS peaks — ratios ×2, ×3, ×4, ÷2, ÷3, ÷4, 3/2, 2/3 and sampling-window aliases for 1, 13.7, 27.4 and 365.25 d — are refined on 10-minute bins and measured epoch by epoch. A period passes only with at least 3 covered and 3 detected epochs, depth SNR ≥ 7, consistent depths across epochs and sectors, duration ≤ 0.45 P, no significant dip at other orbital phases, and capture of at least 80% of the original detected dips. No period passed; 12 stars are resolved as coherent periodic variability (including OSO-045 at 4.02 d) and 17 remain unresolved. This is a diagnostic stage; it does not change any label and no candidate is a confirmed planet.",
   },
@@ -109,6 +115,8 @@ export default function MethodsPage() {
   const aliasUnresolved = aliasSearch?.stars.filter((s) => s.outcome === "unresolved") ?? [];
   const aliasOso045 = aliasSearch?.stars.find((s) => s.id === "OSO-045") ?? null;
   const aliasRejections = Object.entries(aliasSearch?.counts.candidate_rejection_counts ?? {}).slice(0, 8);
+  const dossiers = getDossiers();
+  const dossierList = dossiers?.dossiers ?? [];
   const lsInj = longSearch?.validation?.injection_recovery ?? null;
   const lsHardCentroid = longSearch?.events.filter((e) => e.flags.includes("centroid_off_target")).length ?? 0;
   const pc = validation?.positive_control;
@@ -137,6 +145,7 @@ export default function MethodsPage() {
           <a href="#pixel" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Pixel check</a>
           <a href="#longsearch" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Single transits</a>
           <a href="#aliassearch" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Alias search</a>
+          <a href="#dossiers" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Follow-up dossiers</a>
           <a href="#sources" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Data sources</a>
           <a href="#caveats" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Caveats</a>
           <a href="#reproduce" className="link-underline inline-flex min-h-8 items-center font-semibold text-mist-100">Reproduce</a>
@@ -676,6 +685,188 @@ export default function MethodsPage() {
         </section>
       )}
 
+      {/* Follow-up dossiers */}
+      {dossiers && dossierList.length > 0 && (
+        <section id="dossiers" className="mt-16 scroll-mt-24">
+          <div className="border-b rule-strong pb-4">
+            <h2 className="font-display text-4xl text-mist-50">Follow-up dossiers for the planet candidates</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+              A dossier states what would be needed to test each of the {fmtNum(dossiers.counts.n_candidates)} planet
+              candidates: when its transits can be observed from the ground in the next{" "}
+              {fmtNum(dossiers.planning.window_days, 0)} days, which observatories can see them, and what
+              radial-velocity and high-resolution imaging work is needed. It is a planning aid. It schedules no
+              observations, takes no measurements and confirms no planet.
+            </p>
+          </div>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { label: "Candidates with a dossier", value: fmtNum(dossiers.counts.n_candidates), hint: "all current planet candidates; no candidate is a confirmed planet" },
+              { label: "Observable transits in window", value: fmtNum(dossiers.counts.n_transits_observable_in_window), hint: `of ${fmtNum(dossiers.counts.n_transits_predicted_in_window)} predicted; target altitude ≥ ${fmtNum(dossiers.planning.min_target_altitude_deg, 0)}° and Sun ≤ ${fmtNum(dossiers.planning.max_sun_altitude_deg, 0)}° at mid-transit` },
+              { label: "High Gaia RUWE", value: fmtNum(dossiers.counts.n_candidates_with_high_ruwe), hint: `RUWE above ${fmtNum(Number(dossiers.settings.gaia_ruwe_warn), 1)} hints at an unresolved companion` },
+              { label: "Gaia neighbour inside the pixel", value: fmtNum(dossiers.counts.n_candidates_with_neighbor_within_pixel), hint: `at least one neighbour within ${fmtNum(Number(dossiers.settings.tess_pixel_arcsec), 0)}″; ${fmtNum(dossiers.counts.n_candidates_with_pixel_warning)} candidates have a non-on-target pixel verdict` },
+            ].map((s) => (
+              <div key={s.label} className="panel rounded-xl p-4">
+                <p className="text-xs text-mist-400">{s.label}</p>
+                <p className="tnum mt-1 font-display text-3xl text-mist-50">{s.value}</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist-500">{s.hint}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 grid gap-6 lg:grid-cols-12">
+            <div className="min-w-0 space-y-4 text-sm leading-relaxed text-mist-300 lg:col-span-7">
+              <div>
+                <h3 className="font-display text-2xl text-mist-50">How the dossier is built</h3>
+                <ol className="mt-3 list-decimal space-y-2.5 pl-5 marker:text-mist-500">
+                  <li>
+                    <strong className="text-mist-100">Transits and visibility.</strong> Predicted mid-transit times are
+                    t₀ + E·P, with t₀ stored in BTJD (BJD − 2457000, TDB) and converted to UTC. Transit windows run from
+                    mid-transit − half the stored duration to mid-transit + half. Each site uses approximate coordinates
+                    and a standard atmosphere refraction model. A transit is observable when the target altitude is ≥{" "}
+                    {fmtNum(dossiers.planning.min_target_altitude_deg, 0)}° and the Sun altitude is ≤{" "}
+                    {fmtNum(dossiers.planning.max_sun_altitude_deg, 0)}° at predicted mid-transit. Up to{" "}
+                    {dossiers.planning.max_transits_listed} next observable transits are listed per candidate, with
+                    altitude, airmass and Sun altitude at every site that passes. Weather, moonlight, pointing limits,
+                    aperture, instrument availability and telescope time are ignored. Dates assume a constant period;
+                    they drift if the period is slightly off or if transit-timing variations exist.
+                  </li>
+                  <li>
+                    <strong className="text-mist-100">Radial velocity.</strong> The stellar mass is estimated from TIC
+                    values as M★ = 10^(log g − log10 27400) · R★² in solar units. For a circular, edge-on orbit and a
+                    companion much lighter than the star, the velocity semi-amplitude is K = 28.4329 · M★^(−2/3) ·
+                    (P/365.25)^(−1/3) m/s for 1 M♃, scaled to 1 and 10 M⊕. The epoch estimate N = ceil[2 · (5 · σ / K₁₀)²]
+                    gives a 5σ detection of a 10 M⊕ companion at σ = 1.5 m/s per-epoch precision; the recommendation is
+                    max(12, 2N) spectra spread over at least three orbits, including in-transit and out-of-transit
+                    points. This needs a high-resolution optical spectrograph with about 1.5 m/s stability (for example
+                    ESPRESSO, EXPRES, NEID or MAROON-X). Activity indicators and line bisectors are needed to rule out
+                    stellar activity. Stellar mass, activity, rotation and instrument systematics limit real precision:
+                    the epoch counts are benchmarks, not guarantees.
+                  </li>
+                  <li>
+                    <strong className="text-mist-100">High-resolution imaging.</strong> The screening benchmark is to
+                    detect companions Δmag ≥ {fmtNum(Number(dossiers.settings.imaging_contrast_mag), 0)} at 0.1–1.5″ with
+                    speckle or adaptive optics, plus wide-field imaging out to the TESS pixel size (about{" "}
+                    {fmtNum(Number(dossiers.settings.tess_pixel_arcsec), 0)}″). Flags combine Gaia RUWE above{" "}
+                    {fmtNum(Number(dossiers.settings.gaia_ruwe_warn), 1)}, Gaia neighbours inside 21″ (ΔG &lt;{" "}
+                    {fmtNum(Number(dossiers.settings.bright_neighbor_delta_g), 0)} counted as a blend concern), VSX or
+                    ASAS-SN variable neighbours inside the pixel, a centroid-shift warning and a non-on-target
+                    pixel-level verdict. A neighbour inside the pixel can dilute the transit or cause it; high RUWE
+                    hints at an unresolved companion. Real contrast and inner-working-angle requirements depend on the
+                    instrument, the star and the conditions.
+                  </li>
+                </ol>
+              </div>
+              <p className="text-[11px] leading-relaxed text-mist-500">
+                Visibility uses the bundled IERS tables (no network) and ignores UT1 − UTC, which shifts altitudes by
+                at most a fraction of an arcsecond. It is a rough screen for planning, not a scheduling tool. The
+                dossier always recomputes on each run because the dates depend on the planning start time.
+              </p>
+            </div>
+            <div className="min-w-0 lg:col-span-5">
+              <h3 className="font-display text-2xl text-mist-50">Observatory sites screened</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
+                Approximate site coordinates used for the altitude and Sun-altitude screen. Telescope apertures and
+                instrument availability are not modelled.
+              </p>
+              <div className="mt-3 overflow-x-auto thin-scroll">
+                <table className="w-full min-w-[380px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="text-[11px] text-mist-400">
+                      <th scope="col" className="py-2 pr-3 font-semibold">Site</th>
+                      <th scope="col" className="px-3 py-2 font-semibold">Country</th>
+                      <th scope="col" className="px-3 py-2 text-right font-semibold">Lat.</th>
+                      <th scope="col" className="px-3 py-2 text-right font-semibold">Lon.</th>
+                      <th scope="col" className="py-2 pl-3 text-right font-semibold">Elev. (m)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dossiers.sites.map((s) => (
+                      <tr key={s.id} className="border-t hairline">
+                        <td className="py-2 pr-3 font-medium text-mist-100">{s.short_name}</td>
+                        <td className="px-3 py-2 text-mist-400">{s.country}</td>
+                        <td className="tnum px-3 py-2 text-right text-mist-300">{fmtNum(s.latitude_deg, 2)}°</td>
+                        <td className="tnum px-3 py-2 text-right text-mist-300">{fmtNum(s.longitude_deg, 2)}°</td>
+                        <td className="tnum py-2 pl-3 text-right text-mist-300">{fmtNum(s.elevation_m, 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-6 overflow-x-auto thin-scroll">
+            <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="text-[11px] text-mist-400">
+                  <th scope="col" className="py-2 pr-3 font-semibold">Candidate</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Period · depth</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Next observable transit (UTC)</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Observable / predicted</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Best site</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">RV K (10 M⊕) · epochs</th>
+                  <th scope="col" className="py-2 pl-3 font-semibold">Imaging findings</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dossierList.map((d) => {
+                  const first = d.transits.next_observable[0] ?? null;
+                  return (
+                    <tr key={d.id} className="border-t hairline align-top">
+                      <td className="py-3 pr-3">
+                        <Link href={`/followup#${d.id.toLowerCase()}`} className="tnum font-semibold text-mist-100 hover:text-signal-300">
+                          {d.id}
+                        </Link>
+                        <span className="block text-[11px] text-mist-500">TIC {d.tic}</span>
+                      </td>
+                      <td className="tnum px-3 py-3 text-mist-300">
+                        {fmtPeriod(d.ephemeris.period_days)}
+                        <span className="block text-[11px] text-mist-500">{fmtNum(d.ephemeris.depth_ppm, 0)} ppm</span>
+                      </td>
+                      <td className="px-3 py-3">
+                        {first ? (
+                          <>
+                            <span className="tnum block font-semibold text-mist-50">{fmtUtcDateTime(first.mid_utc)}</span>
+                            <span className="block text-[11px] text-mist-400">
+                              {first.best_site} · {fmtNum(first.best_altitude_deg, 0)}° · {first.n_sites} site{first.n_sites === 1 ? "" : "s"}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-mist-500">None in window</span>
+                        )}
+                      </td>
+                      <td className="tnum px-3 py-3 text-mist-300">
+                        {fmtNum(d.transits.n_observable_in_window)} / {fmtNum(d.transits.n_predicted_in_window)}
+                        <span className="block text-[11px] text-mist-500">{d.transits.n_sites_observable} of 9 sites</span>
+                      </td>
+                      <td className="px-3 py-3 text-mist-300">{d.transits.best_site?.short_name ?? "—"}</td>
+                      <td className="tnum px-3 py-3 text-mist-300">
+                        {d.rv.k_ms_10_mearth != null ? `${fmtNum(d.rv.k_ms_10_mearth, 2)} m/s` : "—"}
+                        <span className="block text-[11px] text-mist-500">
+                          ≥ {d.rv.n_epochs_5sigma != null ? fmtNum(d.rv.n_epochs_5sigma) : "—"} epochs at 1.5 m/s for 5σ
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-[11px] leading-relaxed text-mist-400">
+                        {d.imaging.findings.map((f) => f.replaceAll("_", " ")).join(", ") || "no extra imaging warning flags"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs leading-relaxed text-mist-400">
+            Planning window: {fmtUtcDateTime(dossiers.planning.start_utc)} → {fmtUtcDateTime(dossiers.planning.end_utc)}. Full
+            per-candidate tables, the RV and imaging work texts and all limits are on the{" "}
+            <Link href="/followup" className="link-underline">follow-up dossiers page</Link>. The committed payload was
+            built with <code className="text-xs text-mist-200">python -m oso dossier --start {dossiers.planning.start_utc}</code>;
+            a plain run starts the window at the current time, and <code className="text-xs text-mist-200">--limit N</code>{" "}
+            writes a debug copy (<code className="text-xs text-mist-200">results/dossiers.limitN.json</code>) without
+            touching the canonical files.
+          </p>
+        </section>
+      )}
+
       {/* Validation */}
       <section id="validation" className="mt-16 scroll-mt-24">
         <div className="border-b rule-strong pb-4">
@@ -1000,6 +1191,10 @@ python3 -m venv .venv
 .venv/bin/python -m oso longsearch
 #    global period-alias and harmonic search for inconsistent signals:
 .venv/bin/python -m oso aliassearch
+#    follow-up dossiers for the planet candidates (--start gives a reproducible window):
+.venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z
+#    debug run on the first N candidates (writes results/dossiers.limitN.json only):
+.venv/bin/python -m oso dossier --limit 2
 
 # 3. Dashboard
 cd web
@@ -1033,7 +1228,10 @@ npm run dev        # http://localhost:3000
                 : ""}
               Follow-up of {summary ? summary.survey.followup.n_vetted_ok : "each"} flagged stars is network-bound and
               takes roughly 15–25 minutes. The extended-baseline stage adds a few minutes of local computation (the
-              extra light curves are cached under data/cache/proc). Validation takes a few minutes.
+              extra light curves are cached under data/cache/proc). Validation takes a few minutes. The follow-up
+              dossier stage takes a few seconds, always recomputes (dates move with the start time), and writes both{" "}
+              <code className="text-xs text-mist-300">results/dossiers.json</code> and{" "}
+              <code className="text-xs text-mist-300">web/public/data/dossiers.json</code>.
             </p>
             <p className="text-xs text-mist-500">
               Snapshot counts: {selection ? `${fmtNum(selection.dwarf_parent_sample)} FGK dwarfs selected` : "—"}

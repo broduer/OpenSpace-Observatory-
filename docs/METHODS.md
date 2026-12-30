@@ -545,6 +545,91 @@ stellar variability; the 12.9936-day transit-like ephemeris is not supported, th
 stays `inconsistent_signal`, and it is not a planet. Spots, pulsation or a close binary
 can all produce such smooth variability; the light curve alone does not decide which.
 
+### 4f. Follow-up dossiers (planet candidates)
+
+`python -m oso dossier` reads `results/vetted_raw.json` and `results/pixel_check.json`
+(no network) and builds one dossier for each planet candidate (the 6 records labelled
+`planet_candidate`). It writes `results/dossiers.json` and copies it to
+`web/public/data/dossiers.json`. It always recomputes because the dates depend on the
+planning start: `--start <ISO UTC>` sets the start (default: current time), and the
+committed payload used `--start 2026-12-30T00:00:00Z` (window 2026-12-30 00:00 UTC to
+2027-12-30 00:00 UTC). `--limit N` processes the first N planet candidates and writes
+only `results/dossiers.limitN.json`. The run takes about 4 s. **These dossiers are
+planning aids: no observations are taken or scheduled, and no candidate is a confirmed
+planet.**
+
+**Transits and visibility.** Each predicted mid-transit time is t0 + E·P, with t0 stored
+in BTJD (BJD − 2457000, TDB); times are converted to UTC for display. Every predicted
+transit whose mid-transit falls in [start, start + 365 days) is screened at each of the
+nine approximate site coordinates with astropy AltAz (offline IERS tables, standard
+refraction model; UT1 − UTC is ignored). A transit counts as observable at a site when
+the target altitude is ≥ 30° and the Sun altitude is ≤ −12° at predicted mid-transit.
+The transit window shown on the dashboard is mid-transit ± half the stored duration.
+Up to 8 next observable transits are listed per candidate, with every passing site's
+altitude, airmass and Sun altitude; per-site rows count observable transits, give the
+next observable date and the maximum altitude. Weather, moonlight, pointing limits,
+aperture, instrument availability and telescope time are ignored. Dates assume a
+constant period and drift if P is slightly off or transit-timing variations exist.
+
+| Site id | Observatory | Country | Lat. (°) | Lon. (°) | Elev. (m) |
+| --- | --- | --- | ---: | ---: | ---: |
+| lco | Las Campanas Observatory | Chile | −29.014 | −70.692 | 2,380 |
+| paranal | Paranal Observatory | Chile | −24.627 | −70.404 | 2,635 |
+| ctio | Cerro Tololo Inter-American Observatory | Chile | −30.165 | −70.806 | 2,207 |
+| sutherland | Sutherland (SAAO) | South Africa | −32.380 | 20.811 | 1,760 |
+| siding_spring | Siding Spring Observatory | Australia | −31.273 | 149.061 | 1,165 |
+| la_palma | Roque de los Muchachos Observatory | Spain | 28.760 | −17.892 | 2,396 |
+| mcdonald | McDonald Observatory | USA | 30.671 | −104.022 | 2,070 |
+| kitt_peak | Kitt Peak National Observatory | USA | 31.958 | −111.597 | 2,096 |
+| mauna_kea | Mauna Kea Observatory | USA | 19.826 | −155.474 | 4,205 |
+
+**Radial velocity.** The stellar mass is estimated from TIC values as
+M★ = 10^(log g − log10 27400) · R★² in solar units. For a circular, edge-on orbit with a
+companion much lighter than the star, the stellar velocity semi-amplitude is
+K = 28.4329 · M★^(−2/3) · (P/365.25)^(−1/3) m/s for a 1 M♃ companion, scaled to 1 M⊕
+(÷ 317.83) and 10 M⊕ (× 10 / 317.83). The epoch estimate for a 5σ detection of a
+10 M⊕ companion at 1.5 m/s per-epoch precision is N = ceil[2 · (5 · 1.5 / K₁₀)²], and
+the recommendation is max(12, 2N) spectra over at least three orbits, including
+in-transit and out-of-transit points. The dossier text calls for a high-resolution
+optical spectrograph with about 1.5 m/s stability (for example ESPRESSO, EXPRES, NEID
+or MAROON-X) and for activity indicators and line bisectors to rule out stellar
+activity. Stellar mass (about 10–20% uncertainty from log g and radius), activity,
+rotation, instrument systematics and cadence limit real precision; the epoch counts
+are benchmarks, not guarantees.
+
+**Imaging.** The screening benchmark is to detect companions Δmag ≥ 5 at 0.1–1.5″ with
+speckle or adaptive optics, plus wide-field imaging out to 21″ (about one TESS pixel).
+Findings are assembled from Gaia RUWE > 1.4 (`high_ruwe`), Gaia neighbours inside 21″
+(ΔG < 6 gives `bright_neighbor_inside_pixel`, otherwise `faint_neighbor_inside_pixel`),
+VSX or ASAS-SN variable neighbours inside the pixel (`vsx_neighbor_inside_pixel`,
+`asassn_neighbor_inside_pixel`), the centroid warning (`centroid_warning`, > 4σ and
+< 0.02 px, or wherever the vetting flag fired) and any non-on-target pixel verdict
+(`pixel_check_inconclusive`, `pixel_check_off_target`, `pixel_check_no_data`). High RUWE
+hints at an unresolved companion; a neighbour inside the pixel can dilute or mimic the
+transit; VSX variables near the aperture must be imaged to check which star dims. Real
+contrast and inner-working-angle requirements depend on instrument, star and conditions.
+
+| OSO ID | TIC | Observable / predicted transits | Sites observable | Best site (count) | Next observable mid-transit (UTC) | K(10 M⊕) (m/s) | 5σ epochs (plan) | RUWE · Gaia neighbours in pixel · crowding 21″ | Findings |
+| --- | --- | ---: | ---: | --- | --- | ---: | ---: | --- | --- |
+| OSO-001 | 121589312 | 10 / 22 | 9 | Siding Spring (4) | 2027-01-01 13:16:14 (Siding Spring, 70.9°) | 2.255 | 23 (46) | 3.30 · 0 · 0.000 | high_ruwe, pixel_check_inconclusive |
+| OSO-002 | 33552799 | 254 / 489 | 9 | Paranal (72) | 2026-12-30 16:19:19 (Siding Spring, 49.2°) | 6.901 | 3 (12) | 1.74 · 4 · 0.045 | high_ruwe, bright_neighbor_inside_pixel, vsx_neighbor_inside_pixel (ROT, P = 0.78671 d, 11.5″) |
+| OSO-003 | 24399433 | 336 / 674 | 7 | Cerro Tololo (105) | 2026-12-30 06:11:19 (Cerro Tololo, 56.6°) | 7.687 | 2 (12) | 1.003 · 1 (12.07″, ΔG 5.12) · 0.009 | bright_neighbor_inside_pixel |
+| OSO-004 | 441507299 | 3 / 10 | 8 | Paranal (2) | 2027-01-25 02:46:41 (Paranal, 44.2°) | 1.517 | 49 (98) | 8.40 · 0 · 0.000 | high_ruwe, pixel_check_inconclusive, centroid_warning |
+| OSO-005 | 441128616 | 9 / 22 | 8 | Siding Spring (4) | 2027-02-21 19:13:16 (Sutherland, 31.6°) | 2.187 | 24 (48) | 0.869 · 2 (9.24″, 13.25″) · 0.006 | bright_neighbor_inside_pixel, pixel_check_inconclusive, centroid_warning |
+| OSO-006 | 24623618 | 5 / 10 | 6 | Cerro Tololo (2) | 2027-01-17 02:56:34 (Cerro Tololo, 85.3°) | 1.781 | 36 (72) | 0.984 · 2 (12.63″, 14.94″ ΔG 2.64) · 0.088 | bright_neighbor_inside_pixel, vsx_neighbor_inside_pixel (ROT, 15.1″), pixel_check_inconclusive, centroid_warning |
+
+Counts over all six candidates: 1,227 predicted transits and 617 observable transits in
+the committed window; every candidate has at least one observable transit. OSO-005's
+next predicted transit (2027-01-01 15:21:41 UTC, altitude below 30° or Sun above −12°
+at all sites) is not observable; its first observable transit is 2027-02-21 19:13:16 UTC
+at Sutherland. OSO-002 has four Gaia neighbours inside the pixel (separations 5.84″,
+6.09″, 9.88″ and 10.79″; the closest in brightness is ΔG 3.46 at 10.79″) and a VSX
+ROT neighbour at 11.51″; OSO-006's VSX ROT neighbour at 15.13″ is the bright Gaia
+neighbour at 14.94″ (ΔG 2.64). OSO-002 and OSO-003 have pixel verdict `on_target`
+(not a confirmation); the pixel check is inconclusive for OSO-001, OSO-004, OSO-005 and
+OSO-006. A background neighbour or a bound companion can still mimic or dilute a
+transit even when the pixel centroid agrees with the target within this screen.
+
 ## 5. Classification rules
 
 Labels are applied in this priority order; the first match wins. Every test that fires
@@ -638,6 +723,22 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
   capture). On the real data the 54-day survey period of OSO-045 (4.0136 d) is recovered
   at 4.0194 d, and no real alias or harmonic period passes the strict cuts (12 resolved
   as coherent variability, 0 as a consistent period, 17 unresolved; §4e).
+* **Follow-up dossier checks (`oso dossier`):** unit tests verify the stellar-mass and
+  RV semi-amplitude formulas (1 M♃ at 1 yr around 1 M☉ gives 28.43 m/s; linear scaling
+  in companion mass), the epoch formula, the visibility cuts on synthetic and real
+  candidates (listed transits lie in the window, at least one site reaches altitude
+  ≥ 30° with Sun altitude ≤ −12°, times are sorted, the first OSO-001 transit matches
+  t0 + 173 P to within 1.5 s, an empty window returns no transits, a short-period star
+  lists at most the cap, invalid coordinates or periods raise errors), the imaging
+  findings and work text (high RUWE, bright neighbours inside the pixel, VSX neighbours,
+  centroid warning, pixel verdict, missing stellar mass, missing ephemeris), notes
+  honesty, and an end-to-end CLI run in temporary directories (`--limit N` writes only
+  the debug file, a full run writes identical results and web copies, invalid `--start`
+  and missing inputs exit cleanly). Repo-level tests check that `results/dossiers.json`
+  equals the web copy, contains all six planet candidates, satisfies the visibility
+  criteria and count agreements, reproduces masses, K values and epoch counts, matches
+  the fixed snapshot dates (OSO-001 2027-01-01 13:16:14 UTC; OSO-005's next predicted
+  transit is not observable), and states the limits honestly (§4f).
 
 ## 7. Reproduce
 
@@ -652,6 +753,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (cached after first run)
 .venv/bin/python -m oso longsearch # single-transit and long-period search over all cached sectors (no network)
 .venv/bin/python -m oso aliassearch # global period-alias and harmonic search for inconsistent signals (no network)
+.venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z # follow-up dossiers for planet candidates (no network)
 cd web && npm install && npm run build && npm run start
 ```
 
@@ -677,7 +779,11 @@ takes about 2.5 minutes on one CPU core
 `results/aliassearch.limitN.json`, and a cached file is reused without `--force` only
 when its method string, settings and ordered star IDs match (the web copy is restored
 from the cache if missing or stale). The full alias search took 183 s with 4 workers
-(3,458 candidate periods).
+(3,458 candidate periods). `oso dossier` reads only the stored vetted records and pixel
+check (no network), always recomputes, writes `results/dossiers.json` and copies it to
+`web/public/data/dossiers.json` in about 4 s; `--start <ISO UTC>` sets the planning start
+(default: current time), and `--limit N` writes only `results/dossiers.limitN.json`.
+The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`.
 
 ## 8. Known limitations
 
@@ -748,6 +854,20 @@ from the cache if missing or stale). The full alias search took 183 s with 4 wor
   `on_target` verdict does not confirm a signal. OSO-001 is inconclusive at pixel
   level; the other five candidates are either `on_target` at the same precision or
   inconclusive.
+* The follow-up dossiers (§4f) are planning aids, not observations or confirmations.
+  Transit dates assume a constant period and drift if the period is slightly off or if
+  transit-timing variations exist; they should be refined with fresh observations.
+  Visibility checks only target altitude ≥ 30° and Sun altitude ≤ −12° at predicted
+  mid-transit from nine approximate site coordinates and ignores weather, moonlight,
+  pointing limits, aperture, instrument availability and telescope time. The offline
+  IERS tables ignore UT1 − UTC (a negligible altitude shift). Radial-velocity amplitudes
+  assume a circular, edge-on orbit and a stellar mass from TIC log g and radius (about
+  10–20% uncertainty); real precision depends on stellar activity, rotation, the
+  spectrograph and cadence. The 1.5 m/s per-epoch precision, the 5σ epoch count and the
+  imaging goal (Δmag ≥ 5 at 0.1–1.5″ plus wide field to 21″) are benchmarks, not
+  guarantees. Imaging findings are drawn from catalogue entries and the centroid/pixel
+  screens, not from new observations; a Gaia neighbour may be bound or unrelated, and
+  `on_target` does not exclude a blend or confirm a planet.
 * No candidate is a confirmed planet. Follow-up requires full pixel-level PRF/centroid
   analysis (the first-pass TPF screen here is not sufficient), spectroscopy and
   radial-velocity confirmation by professional astronomers.

@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import aliassearch, config, extension, longsearch, pixel, pipeline, report, validate
+from . import aliassearch, config, dossiers, extension, longsearch, pixel, pipeline, report, validate
 
 log = logging.getLogger("oso")
 
@@ -93,6 +93,28 @@ def cmd_aliassearch(args: argparse.Namespace) -> None:
                  counts.get("n_resolved_variability", 0), counts.get("n_unresolved", 0))
 
 
+def cmd_dossier(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = dossiers.run_dossiers(limit=args.limit, start_utc=args.start)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    counts = payload.get("counts") or {}
+    planning = payload.get("planning") or {}
+    if args.limit:
+        log.info("Dossiers limited to %d candidates in %.0f s; canonical results untouched",
+                 counts.get("n_candidates", 0), time.time() - t0)
+    else:
+        log.info(
+            "Dossiers finished in %.0f s: %d planet candidates, %d of %d predicted transits observable "
+            "(%s to %s)",
+            time.time() - t0, counts.get("n_candidates", 0),
+            counts.get("n_transits_observable_in_window", 0),
+            counts.get("n_transits_predicted_in_window", 0),
+            planning.get("start_utc"), planning.get("end_utc"),
+        )
+
+
 def cmd_pixel(args: argparse.Namespace) -> None:
     t0 = time.time()
     try:
@@ -164,13 +186,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="recompute even if results/aliassearch.json exists")
     p.set_defaults(func=cmd_aliassearch)
 
+    p = sub.add_parser(
+        "dossier",
+        help="follow-up dossiers for planet candidates: transits, visibility, RV and imaging work",
+    )
+    p.add_argument(
+        "--limit", type=int, default=None,
+        help="limit planet candidates for a debug run (writes results/dossiers.limitN.json only)",
+    )
+    p.add_argument(
+        "--start", default=None,
+        help="planning start time in UTC, ISO format (default: now); use for reproducible runs",
+    )
+    p.set_defaults(func=cmd_dossier)
+
     p = sub.add_parser("pixel", help="pixel-level TPF difference-image check for planet candidates")
     p.add_argument("--id", default=None, help="only this OSO id (e.g. OSO-001); comma-separated ids allowed")
     p.add_argument("--limit", type=int, default=None, help="limit candidates (debugging)")
     p.add_argument("--force", action="store_true", help="replace the existing pixel-check file instead of merging")
     p.set_defaults(func=cmd_pixel)
 
-    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, aliassearch")
+    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=None)
@@ -194,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
         pipeline.build_and_write_report(config.DEFAULT_CONFIG)
         longsearch.run_longsearch(force=args.force, validate=True)
         aliassearch.run_aliassearch(force=args.force)
+        dossiers.run_dossiers()
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0

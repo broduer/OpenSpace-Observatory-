@@ -954,6 +954,195 @@ export type AliasSearchPayload = {
   notes: string[];
 };
 
+export type DossierSite = {
+  id: string;
+  name: string;
+  short_name: string;
+  country: string;
+  latitude_deg: number;
+  longitude_deg: number;
+  elevation_m: number;
+};
+
+export type DossierTransitSite = {
+  site_id: string;
+  name: string;
+  altitude_deg: number;
+  airmass: number;
+  sun_altitude_deg: number;
+};
+
+export type DossierTransit = {
+  epoch: number;
+  mid_utc: string;
+  start_utc: string;
+  end_utc: string;
+  duration_hours: number;
+  n_sites: number;
+  best_site_id: string;
+  best_site: string;
+  best_altitude_deg: number;
+  sites: DossierTransitSite[];
+};
+
+export type DossierNextTransit = {
+  epoch: number;
+  mid_utc: string;
+  observable: boolean;
+  n_sites: number;
+  best_site_id: string | null;
+  best_site: string | null;
+  best_altitude_deg: number | null;
+};
+
+export type DossierSiteVisibility = {
+  id: string;
+  name: string;
+  short_name: string;
+  country: string;
+  n_observable: number;
+  next_observable_utc: string | null;
+  max_altitude_deg: number | null;
+};
+
+export type DossierTransits = {
+  n_predicted_in_window: number;
+  n_observable_in_window: number;
+  next_transit: DossierNextTransit | null;
+  next_observable: DossierTransit[];
+  sites: DossierSiteVisibility[];
+  best_site: { id: string; name: string; short_name: string } | null;
+  n_sites_observable: number;
+};
+
+export type DossierRv = {
+  stellar_mass_msun: number | null;
+  assumptions: string;
+  k_ms_1_mearth: number | null;
+  k_ms_10_mearth: number | null;
+  k_ms_1_mjup: number | null;
+  benchmark_mass_mearth: number;
+  benchmark_k_ms: number | null;
+  benchmark_precision_ms: number;
+  detection_sigma: number;
+  n_epochs_5sigma: number | null;
+  recommended_epochs: number | null;
+  needed: string;
+};
+
+export type DossierImagingNeighbor = {
+  source_id: string;
+  separation_arcsec: number;
+  g_mag: number | null;
+  delta_g: number | null;
+  inside_tess_pixel: boolean;
+};
+
+export type DossierImagingVsx = {
+  name: string | null;
+  type: string | null;
+  period_days: number | null;
+  separation_arcsec: number | null;
+  inside_tess_pixel: boolean;
+};
+
+export type DossierImagingAsassn = DossierImagingVsx;
+
+export type DossierImaging = {
+  ruwe: number | null;
+  high_ruwe: boolean;
+  crowding_ratio_21: number | null;
+  close_neighbor_risk: boolean;
+  n_neighbors_within_pixel: number;
+  neighbors: DossierImagingNeighbor[];
+  vsx_neighbors: DossierImagingVsx[];
+  asassn_neighbors: DossierImagingAsassn[];
+  pixel_verdict: string | null;
+  benchmark_contrast_mag: number;
+  benchmark_separation_range_arcsec: number[];
+  tess_pixel_arcsec: number;
+  findings: string[];
+  needed: string;
+};
+
+export type DossierSignalQuality = {
+  flags: Flag[];
+  flag_codes: string[];
+  pixel_verdict: string | null;
+  pixel_amplitude_ppm: number | null;
+  pixel_amplitude_err_ppm: number | null;
+  pixel_flags: string[];
+  centroid_significance: number | null;
+  centroid_offset_px: number | null;
+  secondary_snr_half: number | null;
+  odd_even_sigma: number | null;
+  ruwe: number | null;
+};
+
+export type Dossier = {
+  id: string;
+  tic: number;
+  label: string;
+  confidence: string;
+  not_confirmed: boolean;
+  ra_deg: number;
+  dec_deg: number;
+  tmag: number | null;
+  teff_k: number | null;
+  logg: number | null;
+  radius_rsun: number | null;
+  stellar_mass_msun: number | null;
+  gaia_source_id: string | null;
+  parallax_mas: number | null;
+  distance_pc: number | null;
+  radius_rearth: number | null;
+  radius_rjup: number | null;
+  ephemeris: {
+    period_days: number;
+    t0_btjd: number;
+    duration_hours: number;
+    depth_ppm: number;
+    depth_err_ppm: number | null;
+    snr: number | null;
+    n_transits_observed: number | null;
+    baseline_days: number | null;
+    sectors: number[];
+  };
+  signal_quality: DossierSignalQuality;
+  transits: DossierTransits;
+  rv: DossierRv;
+  imaging: DossierImaging;
+};
+
+export type DossierPayload = {
+  generated_at: string;
+  survey_name: string;
+  method: string;
+  planning: {
+    start_utc: string;
+    end_utc: string;
+    window_days: number;
+    min_target_altitude_deg: number;
+    max_sun_altitude_deg: number;
+    max_transits_listed: number;
+    criteria: string;
+    runtime_s: number;
+  };
+  settings: Record<string, number | string | number[] | string[]>;
+  sites: DossierSite[];
+  counts: {
+    n_candidates: number;
+    n_transits_predicted_in_window: number;
+    n_transits_observable_in_window: number;
+    n_candidates_with_observable_transit: number;
+    n_candidates_with_high_ruwe: number;
+    n_candidates_with_neighbor_within_pixel: number;
+    n_candidates_with_pixel_warning: number;
+  };
+  dossiers: Dossier[];
+  notes: string[];
+};
+
 export type ValidationPayload = {
   generated_at: string;
   pipeline: string;

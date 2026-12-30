@@ -193,6 +193,22 @@ export function fmtDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
+const UTC_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Compact, locale-independent UTC date-time for planning tables: "Jan 1, 2027 · 13:16 UTC".
+export function fmtUtcDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const s = d.toISOString();
+  const year = s.slice(0, 4);
+  const month = UTC_MONTHS[Number(s.slice(5, 7)) - 1] ?? s.slice(5, 7);
+  const day = Number(s.slice(8, 10));
+  const hour = s.slice(11, 13);
+  const minute = s.slice(14, 16);
+  return `${month} ${day}, ${year} · ${hour}:${minute} UTC`;
+}
+
 export function fmtCompact(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
   return Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(v);

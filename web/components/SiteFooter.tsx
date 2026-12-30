@@ -49,6 +49,11 @@ export function SiteFooter() {
               </Link>
             </li>
             <li>
+              <Link href="/followup" className="inline-block py-1 transition-colors hover:text-signal-300">
+                Follow-up dossiers
+              </Link>
+            </li>
+            <li>
               <Link href="/#field" className="inline-block py-1 transition-colors hover:text-signal-300">
                 Sector field map
               </Link>

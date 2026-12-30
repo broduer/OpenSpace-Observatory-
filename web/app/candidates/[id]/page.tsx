@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getAliasSearch, getCandidate, getCandidateIds, getCandidatePayload, getPixelCandidate } from "@/lib/data";
+import { getAliasSearch, getCandidate, getCandidateIds, getCandidatePayload, getDossiers, getPixelCandidate } from "@/lib/data";
 import { LightCurveChart } from "@/components/LightCurveChart";
 import { PixelCheckDetail } from "@/components/PixelCheck";
 import {
@@ -16,6 +16,7 @@ import {
   fmtPeriod,
   fmtPpm,
   fmtRadius,
+  fmtUtcDateTime,
   labelMeta,
 } from "@/lib/format";
 import type { Candidate, Flag } from "@/lib/types";
@@ -433,6 +434,12 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
   const payload = getCandidatePayload();
   const pixel = getPixelCandidate(c.id);
   const alias = getAliasSearch()?.stars.find((s) => s.id === c.id) ?? null;
+  const dossierPayload = getDossiers();
+  const dossier =
+    c.label === "planet_candidate"
+      ? dossierPayload?.dossiers.find((d) => d.id.toLowerCase() === c.id.toLowerCase()) ?? null
+      : null;
+  const dossierFirst = dossier?.transits.next_observable[0] ?? null;
   const all = payload?.candidates ?? [];
   const idx = all.findIndex((x) => x.id === c.id);
   const prev = idx > 0 ? all[idx - 1] : null;
@@ -667,6 +674,75 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                 {alias.period_search.n_passed} of {alias.period_search.n_candidates} period candidates passed;{" "}
                 {alias.period_search.n_original_ephemeris} matched the stored ephemeris.{" "}
                 <Link href="/methods#aliassearch" className="link-underline">Method and limits</Link>
+              </p>
+            </section>
+          )}
+
+          {/* Follow-up dossier */}
+          {dossier && (
+            <section className="panel rounded-2xl p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-2xl text-mist-50">Follow-up dossier</h2>
+                <span className="rounded-full border border-signal-400/35 bg-signal-400/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-signal-300">
+                  Planning aid · not a confirmed planet
+                </span>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-mist-400">
+                When transits are observable from ground-based sites, and the radial-velocity and high-resolution
+                imaging work needed to test the signal. Transit times assume a constant period; visibility ignores
+                weather, moonlight and telescope limits; RV and imaging goals are benchmarks, not guarantees.
+              </p>
+              <dl className="mt-4 grid grid-cols-1 gap-px overflow-hidden rounded-xl border hairline bg-mist-200/10 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="bg-night-900/80 px-3.5 py-3">
+                  <dt className="text-[11px] text-mist-400">Next observable transit</dt>
+                  <dd className="tnum mt-1 text-sm font-semibold text-mist-50">
+                    {dossierFirst ? fmtUtcDateTime(dossierFirst.mid_utc) : "None in the window"}
+                  </dd>
+                  <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
+                    {dossierFirst
+                      ? `${dossierFirst.best_site} · ${fmtNum(dossierFirst.best_altitude_deg, 0)}° · ${dossierFirst.n_sites} site${dossierFirst.n_sites === 1 ? "" : "s"}`
+                      : "No screened site meets the altitude and Sun-altitude cuts."}
+                  </dd>
+                </div>
+                <div className="bg-night-900/80 px-3.5 py-3">
+                  <dt className="text-[11px] text-mist-400">Visibility in {fmtNum(dossierPayload?.planning.window_days ?? 365, 0)} days</dt>
+                  <dd className="tnum mt-1 text-sm font-semibold text-mist-50">
+                    {fmtNum(dossier.transits.n_observable_in_window)} of {fmtNum(dossier.transits.n_predicted_in_window)} predicted
+                  </dd>
+                  <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
+                    {dossier.transits.n_sites_observable} of 9 sites · best {dossier.transits.best_site?.short_name ?? "—"}
+                  </dd>
+                </div>
+                <div className="bg-night-900/80 px-3.5 py-3">
+                  <dt className="text-[11px] text-mist-400">RV benchmark (10 M⊕)</dt>
+                  <dd className="tnum mt-1 text-sm font-semibold text-mist-50">
+                    {dossier.rv.k_ms_10_mearth != null ? `${fmtNum(dossier.rv.k_ms_10_mearth, 2)} m/s` : "Unavailable"}
+                  </dd>
+                  <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
+                    {dossier.rv.n_epochs_5sigma != null
+                      ? `≥ ${fmtNum(dossier.rv.n_epochs_5sigma)} epochs at 1.5 m/s for 5σ; plan ${fmtNum(dossier.rv.recommended_epochs ?? 12)} spectra`
+                      : "Stellar mass could not be derived from TIC values."}
+                  </dd>
+                </div>
+                <div className="bg-night-900/80 px-3.5 py-3">
+                  <dt className="text-[11px] text-mist-400">Imaging clues</dt>
+                  <dd className="tnum mt-1 text-sm font-semibold text-mist-50">
+                    RUWE {dossier.imaging.ruwe != null ? fmtNum(dossier.imaging.ruwe, 2) : "—"} · {dossier.imaging.n_neighbors_within_pixel} Gaia neighbour{dossier.imaging.n_neighbors_within_pixel === 1 ? "" : "s"} within 21″
+                  </dd>
+                  <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
+                    {dossier.imaging.findings.map((f) => f.replaceAll("_", " ")).join(", ") || "no extra imaging warning flags"}
+                  </dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                <Link href={`/followup#${c.id.toLowerCase()}`} className="link-underline font-semibold text-mist-100">
+                  Open the full follow-up dossier
+                </Link>{" "}
+                for next observable transit dates, site-by-site visibility and the RV and imaging work texts ·{" "}
+                <Link href="/methods#dossiers" className="link-underline">
+                  Method and limits
+                </Link>
+                .
               </p>
             </section>
           )}

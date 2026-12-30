@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   getAliasSearch,
   getCandidatePayload,
+  getDossiers,
   getLongSearch,
   getPixelCheck,
   getRecentPlanets,
@@ -21,6 +22,7 @@ import {
   fmtDist,
   fmtNum,
   fmtRadius,
+  fmtUtcDateTime,
   labelMeta,
 } from "@/lib/format";
 
@@ -39,6 +41,7 @@ export default function HomePage() {
   const pixelCheck = getPixelCheck();
   const longSearch = getLongSearch();
   const aliasSearch = getAliasSearch();
+  const followupDossiers = getDossiers();
   const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
   const aliasUnresolved = aliasSearch?.stars.filter((s) => s.outcome === "unresolved") ?? [];
   const aliasPeriods = aliasSearch?.stars.filter((s) => s.outcome === "resolved_period") ?? [];
@@ -389,6 +392,109 @@ export default function HomePage() {
             {pixelCandidates.map((entry) => (
               <PixelCheckCard key={entry.id} entry={entry} />
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Follow-up dossiers */}
+      {followupDossiers && followupDossiers.dossiers.length > 0 && (
+        <section id="followup" className="mx-auto max-w-7xl scroll-mt-20 px-5 pb-8 pt-6 sm:px-8">
+          <div className="max-w-3xl">
+            <p className="text-[13px] font-medium text-signal-300">
+              Follow-up dossiers · {fmtNum(followupDossiers.counts.n_candidates)} planet candidates
+            </p>
+            <h2 className="mt-2 font-display text-4xl text-mist-50 sm:text-[2.9rem] sm:leading-tight">
+              When can we see them, and what would it take to confirm them?
+            </h2>
+            <p className="mt-4 text-base leading-relaxed text-mist-300">
+              Each planet candidate now has a follow-up dossier. For each one we predict the next observable transit
+              dates from nine ground-based observatory sites, list which sites can see the transits in the next{" "}
+              {fmtNum(followupDossiers.planning.window_days, 0)} days ({fmtNum(followupDossiers.counts.n_transits_observable_in_window)}{" "}
+              of {fmtNum(followupDossiers.counts.n_transits_predicted_in_window)} predicted transits pass the altitude and
+              darkness screen), and state the radial-velocity and high-resolution imaging work still needed.
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-mist-400">
+              <span className="font-semibold text-mist-200">
+                These are planning aids, not observations. No candidate is a confirmed planet.
+              </span>{" "}
+              Transit times assume a constant period; visibility ignores weather, moonlight and telescope limits; RV and
+              imaging goals are benchmarks, not guarantees.{" "}
+              <Link href="/followup" className="link-underline">
+                All follow-up dossiers
+              </Link>{" "}
+              ·{" "}
+              <Link href="/methods#dossiers" className="link-underline">
+                Method and limits
+              </Link>
+              .
+            </p>
+          </div>
+          <div className="panel mt-6 overflow-x-auto rounded-2xl p-4 thin-scroll sm:p-5">
+            <table className="w-full min-w-[880px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="text-[11px] text-mist-400">
+                  <th scope="col" className="py-2 pr-3 font-semibold">Candidate</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Next observable transit (UTC)</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Best site</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">RV K (10 M⊕) · epochs</th>
+                  <th scope="col" className="py-2 pl-3 font-semibold">Imaging focus</th>
+                </tr>
+              </thead>
+              <tbody>
+                {followupDossiers.dossiers.map((d) => {
+                  const first = d.transits.next_observable[0] ?? null;
+                  const im = d.imaging;
+                  const focus: string[] = [];
+                  if (im.high_ruwe) focus.push(`high RUWE (${im.ruwe != null ? fmtNum(im.ruwe, 2) : "—"})`);
+                  if (im.n_neighbors_within_pixel > 0)
+                    focus.push(`${im.n_neighbors_within_pixel} Gaia neighbour${im.n_neighbors_within_pixel === 1 ? "" : "s"} within 21″`);
+                  if (im.vsx_neighbors.some((v) => v.inside_tess_pixel)) focus.push("VSX variable neighbour");
+                  if (im.findings.includes("centroid_warning")) focus.push("centroid warning");
+                  if (im.pixel_verdict === "inconclusive") focus.push("pixel check inconclusive");
+                  return (
+                    <tr key={d.id} className="border-t hairline align-top">
+                      <td className="py-3 pr-3">
+                        <Link href={`/followup#${d.id.toLowerCase()}`} className="tnum font-semibold text-mist-100 hover:text-signal-300">
+                          {d.id}
+                        </Link>
+                        <span className="block text-[11px] text-mist-500">TIC {d.tic}</span>
+                      </td>
+                      <td className="px-3 py-3">
+                        {first ? (
+                          <>
+                            <span className="tnum block font-semibold text-mist-50">{fmtUtcDateTime(first.mid_utc)}</span>
+                            <span className="block text-[11px] text-mist-400">
+                              {fmtNum(d.transits.n_observable_in_window)} of {fmtNum(d.transits.n_predicted_in_window)} predicted transits observable
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-mist-500">None in window</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-mist-300">
+                        {first ? (
+                          <>
+                            <span className="block">{first.best_site}</span>
+                            <span className="block text-[11px] text-mist-500">
+                              {fmtNum(first.best_altitude_deg, 0)}° · {first.n_sites} site{first.n_sites === 1 ? "" : "s"}
+                            </span>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="tnum px-3 py-3 text-mist-300">
+                        {d.rv.k_ms_10_mearth != null ? `${fmtNum(d.rv.k_ms_10_mearth, 2)} m/s` : "—"}
+                        <span className="block text-[11px] text-mist-500">
+                          ≥ {d.rv.n_epochs_5sigma != null ? fmtNum(d.rv.n_epochs_5sigma) : "—"} epochs at 1.5 m/s
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-xs leading-relaxed text-mist-400">{focus.join(" · ") || "Check for faint companions"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </section>
       )}
