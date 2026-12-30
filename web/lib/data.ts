@@ -73,12 +73,6 @@ export function getDossiers(): DossierPayload | null {
   return cached("dossiers", () => readJson<DossierPayload>("dossiers.json"));
 }
 
-export function getDossier(id: string): DossierPayload["dossiers"][number] | null {
-  const payload = getDossiers();
-  if (!payload) return null;
-  return payload.dossiers.find((d) => d.id.toLowerCase() === id.toLowerCase()) ?? null;
-}
-
 export function getPixelCandidate(id: string): PixelCandidate | null {
   const payload = getPixelCheck();
   if (!payload) return null;

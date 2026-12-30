@@ -14,6 +14,7 @@ import {
   fmtFap,
   fmtNum,
   fmtPeriod,
+  findingLabel,
   fmtPpm,
   fmtRadius,
   fmtUtcDateTime,
@@ -710,7 +711,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                     {fmtNum(dossier.transits.n_observable_in_window)} of {fmtNum(dossier.transits.n_predicted_in_window)} predicted
                   </dd>
                   <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
-                    {dossier.transits.n_sites_observable} of 9 sites · best {dossier.transits.best_site?.short_name ?? "—"}
+                    {dossier.transits.n_sites_observable} of {dossierPayload?.sites.length ?? 9} sites · best {dossier.transits.best_site?.short_name ?? "—"}
                   </dd>
                 </div>
                 <div className="bg-night-900/80 px-3.5 py-3">
@@ -727,10 +728,10 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
                 <div className="bg-night-900/80 px-3.5 py-3">
                   <dt className="text-[11px] text-mist-400">Imaging clues</dt>
                   <dd className="tnum mt-1 text-sm font-semibold text-mist-50">
-                    RUWE {dossier.imaging.ruwe != null ? fmtNum(dossier.imaging.ruwe, 2) : "—"} · {dossier.imaging.n_neighbors_within_pixel} Gaia neighbour{dossier.imaging.n_neighbors_within_pixel === 1 ? "" : "s"} within 21″
+                    RUWE {dossier.imaging.ruwe != null ? fmtNum(dossier.imaging.ruwe, 2) : "—"} · {dossier.imaging.n_neighbors_within_pixel} Gaia neighbour{dossier.imaging.n_neighbors_within_pixel === 1 ? "" : "s"} within {fmtNum(dossier.imaging.tess_pixel_arcsec, 0)}″
                   </dd>
                   <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
-                    {dossier.imaging.findings.map((f) => f.replaceAll("_", " ")).join(", ") || "no extra imaging warning flags"}
+                    {dossier.imaging.findings.map(findingLabel).join(", ") || "no extra imaging warning flags"}
                   </dd>
                 </div>
               </dl>

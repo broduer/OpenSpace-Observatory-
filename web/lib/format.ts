@@ -262,6 +262,23 @@ export function pixelVerdictMeta(verdict: string | null | undefined): PixelVerdi
   return PIXEL_VERDICTS[verdict ?? ""] ?? PIXEL_VERDICTS.no_data;
 }
 
+export const FINDING_LABELS: Record<string, string> = {
+  high_ruwe: "High Gaia RUWE (unresolved companion hint)",
+  bright_neighbor_inside_pixel: "Gaia neighbour inside the TESS pixel",
+  faint_neighbor_inside_pixel: "Faint Gaia neighbour inside the TESS pixel",
+  vsx_neighbor_inside_pixel: "VSX variable neighbour inside the pixel",
+  asassn_neighbor_inside_pixel: "ASAS-SN variable neighbour inside the pixel",
+  pixel_check_inconclusive: "Pixel-level check inconclusive",
+  pixel_check_off_target: "Pixel-level check off target",
+  pixel_check_on_target: "Pixel-level check on target",
+  pixel_check_no_data: "Pixel-level check had no data",
+  centroid_warning: "Centroid-shift warning",
+};
+
+export function findingLabel(code: string): string {
+  return FINDING_LABELS[code] ?? code.replaceAll("_", " ");
+}
+
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }

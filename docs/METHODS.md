@@ -561,8 +561,10 @@ planet.**
 **Transits and visibility.** Each predicted mid-transit time is t0 + E·P, with t0 stored
 in BTJD (BJD − 2457000, TDB); times are converted to UTC for display. Every predicted
 transit whose mid-transit falls in [start, start + 365 days) is screened at each of the
-nine approximate site coordinates with astropy AltAz (offline IERS tables, standard
-refraction model; UT1 − UTC is ignored). A transit counts as observable at a site when
+nine approximate site coordinates with astropy AltAz (IERS tables bundled with astropy,
+no network, standard refraction model): predicted UT1 − UTC (about −0.12 s in this
+window) is applied and polar motion falls back to the table average outside the bundled
+range, which shifts altitudes by far less than a degree. A transit counts as observable at a site when
 the target altitude is ≥ 30° and the Sun altitude is ≤ −12° at predicted mid-transit.
 The transit window shown on the dashboard is mid-transit ± half the stored duration.
 Up to 8 next observable transits are listed per candidate, with every passing site's
@@ -859,8 +861,10 @@ The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`.
   transit-timing variations exist; they should be refined with fresh observations.
   Visibility checks only target altitude ≥ 30° and Sun altitude ≤ −12° at predicted
   mid-transit from nine approximate site coordinates and ignores weather, moonlight,
-  pointing limits, aperture, instrument availability and telescope time. The offline
-  IERS tables ignore UT1 − UTC (a negligible altitude shift). Radial-velocity amplitudes
+  pointing limits, aperture, instrument availability and telescope time. The local
+  IERS tables (no network download) apply predicted UT1 − UTC and the table-average
+  polar motion outside the bundled range, a negligible altitude shift (far below 1°).
+  Radial-velocity amplitudes
   assume a circular, edge-on orbit and a stellar mass from TIC log g and radius (about
   10–20% uncertainty); real precision depends on stellar activity, rotation, the
   spectrograph and cadence. The 1.5 m/s per-epoch precision, the 5σ epoch count and the

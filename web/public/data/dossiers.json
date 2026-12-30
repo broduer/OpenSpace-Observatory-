@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T01:16:50Z",
+ "generated_at": "2026-12-30T01:41:19Z",
  "survey_name": "OpenSpace Observatory TESS FGK survey",
  "method": "follow-up dossiers for planet candidates: transit ephemerides, observatory visibility, radial-velocity and imaging requirements",
  "planning": {
@@ -10,7 +10,7 @@
   "max_sun_altitude_deg": -12.0,
   "max_transits_listed": 8,
   "criteria": "mid-transit target altitude >= 30 deg and Sun altitude <= -12 deg at the approximate site coordinates; weather, moonlight and telescope limits are ignored",
-  "runtime_s": 4.38
+  "runtime_s": 4.506
  },
  "settings": {
   "target_label": "planet_candidate",

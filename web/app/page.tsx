@@ -18,6 +18,7 @@ import { PixelCheckCard } from "@/components/PixelCheck";
 import {
   LABEL_ORDER,
   aliasRelationLabel,
+  findingLabel,
   fmtCompact,
   fmtDist,
   fmtNum,
@@ -445,12 +446,14 @@ export default function HomePage() {
                   const first = d.transits.next_observable[0] ?? null;
                   const im = d.imaging;
                   const focus: string[] = [];
-                  if (im.high_ruwe) focus.push(`high RUWE (${im.ruwe != null ? fmtNum(im.ruwe, 2) : "—"})`);
+                  if (im.high_ruwe)
+                    focus.push(im.ruwe != null ? `High RUWE (${fmtNum(im.ruwe, 2)})` : findingLabel("high_ruwe"));
                   if (im.n_neighbors_within_pixel > 0)
-                    focus.push(`${im.n_neighbors_within_pixel} Gaia neighbour${im.n_neighbors_within_pixel === 1 ? "" : "s"} within 21″`);
-                  if (im.vsx_neighbors.some((v) => v.inside_tess_pixel)) focus.push("VSX variable neighbour");
-                  if (im.findings.includes("centroid_warning")) focus.push("centroid warning");
-                  if (im.pixel_verdict === "inconclusive") focus.push("pixel check inconclusive");
+                    focus.push(`${im.n_neighbors_within_pixel} Gaia neighbour${im.n_neighbors_within_pixel === 1 ? "" : "s"} within ${fmtNum(im.tess_pixel_arcsec, 0)}″`);
+                  for (const f of im.findings) {
+                    if (f === "high_ruwe" || f === "bright_neighbor_inside_pixel" || f === "faint_neighbor_inside_pixel") continue;
+                    focus.push(findingLabel(f));
+                  }
                   return (
                     <tr key={d.id} className="border-t hairline align-top">
                       <td className="py-3 pr-3">

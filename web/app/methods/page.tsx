@@ -7,6 +7,7 @@ import {
   PIXEL_VERDICTS,
   aliasRelationLabel,
   cx,
+  findingLabel,
   fmtCompact,
   fmtNum,
   fmtPeriod,
@@ -747,7 +748,8 @@ export default function MethodsPage() {
                     detect companions Δmag ≥ {fmtNum(Number(dossiers.settings.imaging_contrast_mag), 0)} at 0.1–1.5″ with
                     speckle or adaptive optics, plus wide-field imaging out to the TESS pixel size (about{" "}
                     {fmtNum(Number(dossiers.settings.tess_pixel_arcsec), 0)}″). Flags combine Gaia RUWE above{" "}
-                    {fmtNum(Number(dossiers.settings.gaia_ruwe_warn), 1)}, Gaia neighbours inside 21″ (ΔG &lt;{" "}
+                    {fmtNum(Number(dossiers.settings.gaia_ruwe_warn), 1)}, Gaia neighbours inside{" "}
+                    {fmtNum(Number(dossiers.settings.tess_pixel_arcsec), 0)}″ (ΔG &lt;{" "}
                     {fmtNum(Number(dossiers.settings.bright_neighbor_delta_g), 0)} counted as a blend concern), VSX or
                     ASAS-SN variable neighbours inside the pixel, a centroid-shift warning and a non-on-target
                     pixel-level verdict. A neighbour inside the pixel can dilute the transit or cause it; high RUWE
@@ -757,9 +759,11 @@ export default function MethodsPage() {
                 </ol>
               </div>
               <p className="text-[11px] leading-relaxed text-mist-500">
-                Visibility uses the bundled IERS tables (no network) and ignores UT1 − UTC, which shifts altitudes by
-                at most a fraction of an arcsecond. It is a rough screen for planning, not a scheduling tool. The
-                dossier always recomputes on each run because the dates depend on the planning start time.
+                Visibility uses the IERS tables bundled with astropy (no network): predicted UT1 − UTC (about −0.12 s
+                in this window) is applied, and polar motion falls back to the table average outside the bundled
+                range. The effect on altitude is far below a degree and does not change the screen. It is a rough
+                screen for planning, not a scheduling tool. The dossier always recomputes on each run because the
+                dates depend on the planning start time.
               </p>
             </div>
             <div className="min-w-0 lg:col-span-5">
@@ -837,7 +841,7 @@ export default function MethodsPage() {
                       </td>
                       <td className="tnum px-3 py-3 text-mist-300">
                         {fmtNum(d.transits.n_observable_in_window)} / {fmtNum(d.transits.n_predicted_in_window)}
-                        <span className="block text-[11px] text-mist-500">{d.transits.n_sites_observable} of 9 sites</span>
+                        <span className="block text-[11px] text-mist-500">{d.transits.n_sites_observable} of {dossiers.sites.length} sites</span>
                       </td>
                       <td className="px-3 py-3 text-mist-300">{d.transits.best_site?.short_name ?? "—"}</td>
                       <td className="tnum px-3 py-3 text-mist-300">
@@ -847,7 +851,7 @@ export default function MethodsPage() {
                         </span>
                       </td>
                       <td className="px-3 py-3 text-[11px] leading-relaxed text-mist-400">
-                        {d.imaging.findings.map((f) => f.replaceAll("_", " ")).join(", ") || "no extra imaging warning flags"}
+                        {d.imaging.findings.map(findingLabel).join(", ") || "no extra imaging warning flags"}
                       </td>
                     </tr>
                   );

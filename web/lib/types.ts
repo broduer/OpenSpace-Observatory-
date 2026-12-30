@@ -1031,7 +1031,7 @@ export type DossierRv = {
 };
 
 export type DossierImagingNeighbor = {
-  source_id: string;
+  source_id: string | null;
   separation_arcsec: number;
   g_mag: number | null;
   delta_g: number | null;
@@ -1046,7 +1046,13 @@ export type DossierImagingVsx = {
   inside_tess_pixel: boolean;
 };
 
-export type DossierImagingAsassn = DossierImagingVsx;
+export type DossierImagingAsassn = {
+  name: string | null;
+  type: string | null;
+  separation_arcsec: number | null;
+  inside_tess_pixel: boolean;
+  period_days?: number | null;
+};
 
 export type DossierImaging = {
   ruwe: number | null;

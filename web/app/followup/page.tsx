@@ -4,6 +4,7 @@ import { getDossiers } from "@/lib/data";
 import {
   confidenceMeta,
   cx,
+  findingLabel,
   fmtNum,
   fmtPeriod,
   fmtUtcDateTime,
@@ -18,28 +19,11 @@ export const metadata: Metadata = {
     "Follow-up planning dossiers for the six OpenSpace Observatory planet candidates: next observable transit dates, observatory visibility, needed radial-velocity measurements and high-resolution imaging. Not confirmed planets.",
 };
 
-export const FINDING_LABELS: Record<string, string> = {
-  high_ruwe: "High Gaia RUWE (unresolved companion hint)",
-  bright_neighbor_inside_pixel: "Gaia neighbour inside the TESS pixel",
-  faint_neighbor_inside_pixel: "Faint Gaia neighbour inside the TESS pixel",
-  vsx_neighbor_inside_pixel: "VSX variable neighbour inside the pixel",
-  asassn_neighbor_inside_pixel: "ASAS-SN variable neighbour inside the pixel",
-  pixel_check_inconclusive: "Pixel-level check inconclusive",
-  pixel_check_off_target: "Pixel-level check off target",
-  pixel_check_on_target: "Pixel-level check on target",
-  pixel_check_no_data: "Pixel-level check had no data",
-  centroid_warning: "Centroid-shift warning",
-};
-
-function findingLabel(code: string): string {
-  return FINDING_LABELS[code] ?? code.replaceAll("_", " ");
-}
-
 function transitSitesLabel(t: DossierTransit): string {
   return t.sites.map((s) => `${s.name} (${fmtNum(s.altitude_deg, 0)}°)`).join(", ");
 }
 
-function DossierSection({ d, windowDays }: { d: Dossier; windowDays: number }) {
+function DossierSection({ d, windowDays, siteCount }: { d: Dossier; windowDays: number; siteCount: number }) {
   const tr = d.transits;
   const next = tr.next_transit;
   const firstObs = tr.next_observable[0] ?? null;
@@ -99,7 +83,7 @@ function DossierSection({ d, windowDays }: { d: Dossier; windowDays: number }) {
             {fmtNum(tr.n_observable_in_window)} of {fmtNum(tr.n_predicted_in_window)} predicted
           </dd>
           <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
-            {tr.n_sites_observable} of 9 sites see at least one; best site{" "}
+            {tr.n_sites_observable} of {siteCount} sites see at least one; best site{" "}
             {tr.best_site ? tr.best_site.short_name : "—"}
           </dd>
         </div>
@@ -121,7 +105,7 @@ function DossierSection({ d, windowDays }: { d: Dossier; windowDays: number }) {
           </dd>
           <dd className="mt-1 text-[11px] leading-relaxed text-mist-400">
             RUWE {im.ruwe != null ? fmtNum(im.ruwe, 2) : "—"} · crowding {im.crowding_ratio_21 != null ? fmtNum(im.crowding_ratio_21, 3) : "—"} ·{" "}
-            {im.n_neighbors_within_pixel} Gaia neighbour{im.n_neighbors_within_pixel === 1 ? "" : "s"} within 21″
+            {im.n_neighbors_within_pixel} Gaia neighbour{im.n_neighbors_within_pixel === 1 ? "" : "s"} within {fmtNum(im.tess_pixel_arcsec, 0)}″
           </dd>
         </div>
       </dl>
@@ -143,7 +127,9 @@ function DossierSection({ d, windowDays }: { d: Dossier; windowDays: number }) {
                 Next predicted transit (epoch {next.epoch}):{" "}
                 <span className="tnum text-mist-200">{fmtUtcDateTime(next.mid_utc)}</span> —{" "}
                 {next.observable
-                  ? `observable at ${next.best_site} (altitude ${fmtNum(next.best_altitude_deg, 0)}°) and ${next.n_sites - 1} other site${next.n_sites === 2 ? "" : "s"}.`
+                  ? next.n_sites > 1
+                    ? `observable at ${next.best_site} (altitude ${fmtNum(next.best_altitude_deg, 0)}°) and ${next.n_sites - 1} other site${next.n_sites - 1 === 1 ? "" : "s"}.`
+                    : `observable at ${next.best_site} (altitude ${fmtNum(next.best_altitude_deg, 0)}°).`
                   : "no screened site meets the altitude and Sun-altitude cuts. The first observable transit is listed below."}
               </>
             ) : (
@@ -194,8 +180,8 @@ function DossierSection({ d, windowDays }: { d: Dossier; windowDays: number }) {
         <section className="min-w-0 lg:col-span-5">
           <h3 className="font-display text-2xl text-mist-50">Observatory visibility</h3>
           <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
-            Observable transits per site over {fmtNum(windowDays, 0)} days ({tr.n_sites_observable} of 9 sites see at
-            least one). Best site: {tr.best_site ? tr.best_site.name : "none"}.
+            Observable transits per site over {fmtNum(windowDays, 0)} days ({tr.n_sites_observable} of {siteCount} sites
+            see at least one). Best site: {tr.best_site ? tr.best_site.name : "none"}.
           </p>
           <div className="mt-3 overflow-x-auto thin-scroll">
             <table className="w-full min-w-[420px] border-collapse text-left text-xs">
@@ -285,10 +271,10 @@ function DossierSection({ d, windowDays }: { d: Dossier; windowDays: number }) {
                   : "hairline text-mist-300",
               )}
             >
-              {im.n_neighbors_within_pixel} Gaia neighbour{im.n_neighbors_within_pixel === 1 ? "" : "s"} within 21″
+              {im.n_neighbors_within_pixel} Gaia neighbour{im.n_neighbors_within_pixel === 1 ? "" : "s"} within {fmtNum(im.tess_pixel_arcsec, 0)}″
             </span>
             <span className="rounded-full border hairline px-2.5 py-1 text-mist-300">
-              Crowding 21″ {im.crowding_ratio_21 != null ? fmtNum(im.crowding_ratio_21, 3) : "—"}
+              Crowding {fmtNum(im.tess_pixel_arcsec, 0)}″ {im.crowding_ratio_21 != null ? fmtNum(im.crowding_ratio_21, 3) : "—"}
             </span>
             <span className={cx("rounded-full border px-2.5 py-1", pv.chip)}>Pixel check: {pv.label}</span>
           </div>
@@ -340,6 +326,8 @@ export default function FollowUpPage() {
   const ds = payload.dossiers;
   const counts = payload.counts;
   const planning = payload.planning;
+  const siteCount = payload.sites.length;
+  const tessPixel = Number(payload.settings.tess_pixel_arcsec);
 
   return (
     <div id="top" className="mx-auto max-w-7xl px-5 pb-20 pt-12 sm:px-8 sm:pt-16">
@@ -408,8 +396,8 @@ export default function FollowUpPage() {
           <p className="text-xs font-semibold text-mist-100">High-resolution imaging</p>
           <p className="mt-1.5 text-xs leading-relaxed text-mist-400">
             Benchmark goal: detect companions Δmag ≥{" "}
-            {fmtNum(Number(payload.settings.imaging_contrast_mag), 0)} at 0.1–1.5″ plus wide-field imaging out to 21″
-            (about one TESS pixel). Flags combine Gaia RUWE, neighbours inside the pixel, VSX/ASAS-SN variables, the
+            {fmtNum(Number(payload.settings.imaging_contrast_mag), 0)} at 0.1–1.5″ plus wide-field imaging out to{" "}
+            {fmtNum(tessPixel, 0)}″ (about one TESS pixel). Flags combine Gaia RUWE, neighbours inside the pixel, VSX/ASAS-SN variables, the
             centroid test and the pixel-level check.
           </p>
         </div>
@@ -466,7 +454,7 @@ export default function FollowUpPage() {
                     </td>
                     <td className="tnum px-3 py-3 text-mist-300">
                       {fmtNum(d.transits.n_observable_in_window)} / {fmtNum(d.transits.n_predicted_in_window)}
-                      <span className="block text-[11px] text-mist-500">{d.transits.n_sites_observable} of 9 sites</span>
+                      <span className="block text-[11px] text-mist-500">{d.transits.n_sites_observable} of {siteCount} sites</span>
                     </td>
                     <td className="px-3 py-3 text-mist-300">
                       {d.transits.best_site ? d.transits.best_site.short_name : "—"}
@@ -486,7 +474,7 @@ export default function FollowUpPage() {
                         <span className="block text-mist-500">{im.n_neighbors_within_pixel === 0 ? "No Gaia neighbour inside the pixel" : "Check inner working angle"}</span>
                       )}
                       <span className="mt-0.5 block text-[11px] text-mist-500">
-                        {im.pixel_verdict ? `Pixel check: ${pvShort(im.pixel_verdict)}` : "Pixel check not run"}
+                        {im.pixel_verdict ? `Pixel check: ${pixelVerdictMeta(im.pixel_verdict).label.toLowerCase()}` : "Pixel check not run"}
                       </span>
                     </td>
                   </tr>
@@ -505,7 +493,7 @@ export default function FollowUpPage() {
           </p>
         </div>
         {ds.map((d) => (
-          <DossierSection key={d.id} d={d} windowDays={planning.window_days} />
+          <DossierSection key={d.id} d={d} windowDays={planning.window_days} siteCount={siteCount} />
         ))}
       </section>
 
@@ -533,6 +521,3 @@ export default function FollowUpPage() {
   );
 }
 
-function pvShort(verdict: string): string {
-  return pixelVerdictMeta(verdict).label.toLowerCase();
-}

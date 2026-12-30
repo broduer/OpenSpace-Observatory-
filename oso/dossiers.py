@@ -26,7 +26,6 @@ confirmed planet.
 from __future__ import annotations
 
 import json
-import logging
 import math
 import time
 import warnings
@@ -43,8 +42,6 @@ from astropy.utils.iers import conf as iers_conf
 
 from . import config
 from .utils import json_clean, utc_now_iso
-
-log = logging.getLogger("oso")
 
 # Work offline with the IERS tables bundled with astropy. The polar-motion
 # warning for future dates is expected and suppressed around the transforms.
@@ -582,7 +579,10 @@ def build_dossier(rec: dict[str, Any], pixel: dict[str, Any] | None, start_utc: 
     dec = _finite(stellar.get("dec", rec.get("dec")))
     period = _finite(sig.get("period_days"))
     t0 = _finite(sig.get("t0"))
-    duration_hours = _finite(ref.get("duration_hours", sig.get("duration_hours"))) or 0.0
+    duration_hours = _finite(ref.get("duration_hours"))
+    if duration_hours is None:
+        duration_hours = _finite(sig.get("duration_hours"))
+    duration_hours = duration_hours or 0.0
     if period is None or period <= 0 or t0 is None:
         raise ValueError(f"{oid}: missing period or mid-transit time for follow-up dossier")
 
@@ -816,13 +816,6 @@ def run_dossiers(
     start_utc: str | Time | None = None,
 ) -> dict[str, Any]:
     """Build the dossiers and export the payload (always fresh; no network)."""
-    t_start = time.time()
     payload = build_payload(start_utc=start_utc, limit=limit)
     _write_payload(payload, limit=limit)
-    counts = payload["counts"]
-    log.info(
-        "Dossiers finished in %.0f s: %d planet candidates, %d observable transits of %d predicted",
-        time.time() - t_start, counts["n_candidates"], counts["n_transits_observable_in_window"],
-        counts["n_transits_predicted_in_window"],
-    )
     return payload
