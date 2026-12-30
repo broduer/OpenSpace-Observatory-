@@ -144,7 +144,9 @@ For every flagged star with extra public SPOC 2-minute sectors:
    label, confidence and SNR on the extended results. `results/vetted_54d.json` keeps the
    complete pre-extension records. The ±1.5% frequency restriction is deliberate, because
    it keeps the refinement fast and phase-coherent; signals that remain inconsistent are
-   re-searched with the global alias and harmonic family of §4e.
+   re-searched with the global alias and harmonic family of §4e. The same
+   extended-baseline vetting and classification path is tested with known ephemerides
+   injected into real multi-year light curves in §6.
 
 ### 4c. Pixel-level difference-image check (planet candidates)
 
@@ -704,6 +706,73 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
 * **Injection–recovery:** trapezoidal transits are injected into real cleaned TESS light
   curves at 300, 600 and 1200 ppm. Recovery rates are 5/8, 8/8 and 8/8. Shallow planets
   near the noise floor are therefore missed, and completeness at 300 ppm is partial.
+* **Multi-year baseline and false-positive injections:** the multi-year stage uses the
+  four quietest `weak_signal` stars with at least four cached SPOC sectors and baselines
+  of at least 3 years: OSO-157 (TIC 37879043; sectors 6, 33, 108, 109; 7.88 yr),
+  OSO-159 (TIC 49614495; same sectors; 7.88 yr), OSO-160 (TIC 127262002; sectors 34,
+  61, 108, 109; 5.79 yr) and OSO-153 (TIC 98827724; sectors 4, 31, 108, 109; 8.03 yr).
+  Synthetic signals are added to the uncorrected cached `flux`, re-flattened per sector
+  with the survey 0.75-day filter, stitched, and vetted and classified with the
+  extended-baseline code at the known injected ephemeris (`transit.vet_transit_signal`
+  and `classify.classify_candidate` with an empty known-object dict). This tests
+  multi-year vetting and classification, not period discovery; the single-sector BLS
+  injection test covers blind discovery. Each star has four fixed ephemerides, one per
+  period bin 3–5, 5–10, 10–20 and 20–40 days (centers 3.9, 7.1, 14.2 and 28.3 days with
+  a deterministic ±5% offset; periods 3.70–29.72 d). Duration follows the survey law
+  `clip(0.10 (P/3.7)^(1/3) R_*^(2/3), 0.05, 0.22)` d, and the epoch maximizes fully
+  covered transits with out-of-transit baselines inside the observed sectors. Covered
+  transits are 22–26, 12–16, 7–8 and 4 per ephemeris, grouped as 1–4, 5–9, 10–19 and
+  20+ transits. Each case records the label, confidence, hard/warning flags, event
+  and shape metrics, centroid shift, and whether the signal was detected (event depth
+  SNR ≥ 7.5 and ≥ 2 detected epochs); a case is `recovered` when its label equals the
+  expected class (`planet_candidate`, `eclipsing_binary_candidate` or `blend_candidate`)
+  and `rejected` when it is not labelled `planet_candidate`. Every slice publishes `n`,
+  `recovered`, `rate`, `detected`, `detection_rate`, `rejected`, `rejection_rate` and
+  `label_counts`; binary slices also split by channel.
+  * **Planets (300, 600, 1200 ppm):** **43/48 (89.6%) recovered**, **46/48 (95.8%)
+    detected**. By depth: 300 ppm 13/16 (81.3%), 600 ppm 15/16 (93.8%), 1200 ppm 15/16
+    (93.8%). By period: 3–5 d 12/12, 5–10 d 9/12 (75.0%), 10–20 d 12/12, 20–40 d 10/12
+    (83.3%). By covered-transit count: 1–4 10/12 (83.3%), 5–9 12/12, 10–19 9/12
+    (75.0%), 20+ 12/12. Label mix: 43 `planet_candidate`, 3 `inconsistent_signal` and
+    2 `weak_signal`. The two weak cases are 300 ppm, 4-transit injections at 20–40 d on
+    OSO-160 and OSO-153 with event depth SNR about 6.3 (below the 7.5 threshold; 4 and
+    3 transits detected). The three inconsistent cases are all on OSO-153 in the 5–10 d
+    bin at 300/600/1200 ppm; they carry the hard `sector_inconsistent` flag (OSO-153 has
+    the fewest cadences, 55,737, and the largest flat scatter, 441 ppm).
+  * **Binary false positives (3000, 6000, 12000 ppm):** **101/144 (70.1%) recovered** as
+    `eclipsing_binary_candidate`, **118/144 (81.9%) not labelled planet**; all 144 were
+    detected. Channels: secondary eclipse at phase 0.5 with 30% of the primary depth
+    48/48 (100%); odd/even alternating depths 100%/55% 31/48 (64.6%; 10/10/11 by depth,
+    with 17 `inconsistent_signal` where depth-coherence rules fail, 6/6/5 by depth);
+    V-shaped eclipses (flat fraction 0.02) 22/48 (45.8%; 16/16 planet candidates at
+    3000 ppm, 10 planet candidates and 6 binaries at 6000 ppm, 16/16 binaries at
+    12000 ppm). Shallow V-shapes stay planet candidates because the hard V-shape rule
+    requires a fitted event mean depth > 0.3% (3000 ppm). By depth: 3000 ppm 26/48
+    (54.2%), 6000 ppm 32/48 (66.7%), 12000 ppm 43/48 (89.6%). By period: 3–5 d 32/36
+    (88.9%), 5–10 d 28/36 (77.8%), 10–20 d 25/36 (69.4%), 20–40 d 16/36 (44.4%). By
+    covered-transit count: 1–4 16/36 (44.4%), 5–9 25/36 (69.4%), 10–19 28/36 (77.8%),
+    20+ 32/36 (88.9%). Label mix: 101 `eclipsing_binary_candidate`, 17
+    `inconsistent_signal`, 26 `planet_candidate`.
+  * **Blend false positives (3000, 6000, 12000, 24000 ppm):** diluted dips with an
+    in-transit photocenter shift equal to observed depth × 3.0 px (a neighbour 63″ from
+    the target; light-curve centroid channel only, with no Gaia neighbour metadata).
+    **30/64 (46.9%) recovered** as `blend_candidate`, **32/64 (50.0%) not labelled
+    planet**; all 64 were detected. By depth: 3000 ppm 0/16, 6000 ppm 0/16, 12000 ppm
+    16/16 (100%), 24000 ppm 14/16 (87.5%); the two non-blend 24000 ppm cases are
+    labelled `eclipsing_binary_candidate` first (one with odd/even mismatch, one with
+    oversized implied radius; both also carry `centroid_shift`). At 3000 and 6000 ppm
+    the injected shift is 0.009 px and 0.018 px, below the 0.02 px hard centroid
+    threshold, so all 32 are labelled `planet_candidate`; separate Gaia-neighbour,
+    variability and pixel-level checks are not part of this injection. By period:
+    3–5 d 7/16, 5–10 d 7/16, 10–20 d 8/16, 20–40 d 8/16 (43.8–50.0%). By covered-transit
+    count: 1–4 8/16, 5–9 8/16, 10–19 7/16, 20+ 7/16. Label mix: 30 `blend_candidate`,
+    32 `planet_candidate`, 2 `eclipsing_binary_candidate`.
+  * The multi-year stage runs 256 cases in 133 s in this environment; the full
+    `oso validate --force` run took about 4 minutes. Unit tests cover the injection
+    profile and channels, duration law, coverage scoring, star selection, slice
+    summaries, cache gating, an end-to-end synthetic multi-year run, and repo-level
+    agreement between `results/validation.json`, `results/summary.json` and the web
+    copies.
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
   2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three positions in
   each of 10 real cached sectors and recovered with the same single-event search. Rates
@@ -748,7 +817,7 @@ checked at the snapshot date (2026-12-27); it does not rule out unpublished work
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso prepare    # selection and catalogues (network)
 .venv/bin/python -m oso survey     # BLS + Lomb-Scargle over the sample (network, resumable)
-.venv/bin/python -m oso validate   # positive control + injection-recovery
+.venv/bin/python -m oso validate   # positive control + single-sector and multi-year injection-recovery (~4 min)
 .venv/bin/python -m oso vet        # full follow-up of flagged stars (network, resumable)
 .venv/bin/python -m oso extend     # re-vet flagged stars on all other public TESS sectors
 .venv/bin/python -m oso report     # results/ and web/public/data/
@@ -785,7 +854,11 @@ from the cache if missing or stale). The full alias search took 183 s with 4 wor
 check (no network), always recomputes, writes `results/dossiers.json` and copies it to
 `web/public/data/dossiers.json` in about 4 s; `--start <ISO UTC>` sets the planning start
 (default: current time), and `--limit N` writes only `results/dossiers.limitN.json`.
-The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`.
+The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`. `oso validate`
+writes `results/validation.json`; without `--force` a cached file is reused only when the
+positive-control, single-sector injection and all three multi-year injection blocks have
+cases, and `--force` recomputes. The 256-case multi-year stage took 133 s here and the
+full validate run about 4 minutes.
 
 ## 8. Known limitations
 
@@ -825,6 +898,28 @@ The committed snapshot was generated with `--start 2026-12-30T00:00:00Z`.
   phase 0.5; thresholds SNR ≥ 5 and depth ≥ 15% of the primary; durations ≥ 0.2 P fail as
   `off_phase_unverifiable` because no independent phase remains), and no injection-recovery
   test of aliases on real sectors — only the synthetic harmonic alias control in §6.
+* The multi-year injection stage injects known ephemerides into real four-sector light
+  curves and measures the extended-baseline vetting and classification path only; it
+  does not rerun period discovery (the single-sector blind BLS injection test covers
+  discovery). It uses four quiet stars with sparse sector coverage (101.7–105.1 d of data
+  in four sectors across 5.8–8.0 yr, with multi-year gaps) and periods 3.7–29.7 d; completeness at
+  shorter or longer periods, other stars or denser cadences is not measured. Planet
+  recovery is 43/48 and two misses are below threshold at 300 ppm with four transits
+  (SNR ≈ 6.3), while three planet injections on OSO-153 fail the sector-consistency rule
+  (hard `sector_inconsistent`). Binary false-positive recovery is incomplete: shallow
+  V-shapes (3000 ppm and 10/16 at 6000 ppm) stay planet candidates because the hard
+  V-shape rule needs fitted mean depth > 0.3%, and odd/even cases can become
+  `inconsistent_signal` when depth coherence fails, so the overall binary rejection rate
+  (81.9% not labelled planet) exceeds the eclipsing-binary labelling rate (70.1%).
+* The blend injection tests only the light-curve centroid channel: no Gaia neighbour
+  metadata is injected, and a blend is labelled `blend_candidate` only when the fitted
+  centroid shift exceeds 0.02 px at > 4σ (or another blend rule fires). At 3000 and
+  6000 ppm the injected shifts (0.009 and 0.018 px) are below that hard threshold, so all
+  32 shallow blends are labelled planet candidates in this isolated test; real candidates
+  depend on the separate Gaia-neighbour, variability and pixel-level checks (§4c, §4f)
+  to catch such blends. At 24000 ppm two cases are classified as eclipsing binaries
+  before the blend rule. The pixel-level check is not part of the multi-year injection
+  stage and covers only planet candidates.
 * Eclipsing-binary and planet labels on the extended baseline use the same thresholds as
   the 54-day survey; when depths change between epochs or sectors, the label is kept
   only at low confidence (binary) or downgraded to `inconsistent_signal`. The same

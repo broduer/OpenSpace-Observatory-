@@ -378,6 +378,7 @@ export type Summary = {
   validation: {
     positive_control: { total: number; recovered: number } | null;
     injection_recovery: Array<{ depth_ppm: number; n: number; recovered: number; rate: number | null }> | null;
+    multi_year_injection?: ValidationMultiYearCompact | null;
     generated_at?: string;
   } | null;
   data_sources: Array<{ name: string; archive: string; url: string; use: string }>;
@@ -449,6 +450,126 @@ export type MapTarget = {
   label: string | null;
   confidence: string | null;
   survey_reason: string | null;
+};
+
+export type ValidationRateRow = {
+  n: number;
+  recovered: number;
+  rate: number | null;
+  detected?: number;
+  detection_rate?: number | null;
+  rejected?: number;
+  rejection_rate?: number | null;
+  label_counts?: Record<string, number>;
+  depth_ppm?: number;
+  period_bin?: string;
+  period_min_days?: number;
+  period_max_days?: number;
+  transits_bin?: string;
+  min_transits?: number;
+  max_transits?: number | null;
+  subtype?: string;
+};
+
+export type ValidationInjectionSummary = {
+  overall: ValidationRateRow;
+  by_depth: ValidationRateRow[];
+  by_period: ValidationRateRow[];
+  by_transits: ValidationRateRow[];
+  by_subtype?: ValidationRateRow[];
+};
+
+export type ValidationBlockSummary = {
+  method?: string;
+  summary: ValidationInjectionSummary;
+  runtime_s?: number;
+};
+
+export type ValidationStarSummary = {
+  id: string;
+  tic: number;
+  label?: string | null;
+  sectors?: number[];
+  n_sectors?: number;
+  baseline_years?: number;
+  n_points?: number;
+  flat_scatter_ppm?: number;
+  radius_rsun?: number | null;
+};
+
+export type ValidationMultiYearCompact = {
+  method?: string;
+  stars?: ValidationStarSummary[];
+  planet?: ValidationBlockSummary | null;
+  binary?: ValidationBlockSummary | null;
+  blend?: ValidationBlockSummary | null;
+  runtime_s?: number;
+};
+
+export type ValidationMultiYearCase = {
+  star_id: string;
+  tic: number;
+  injection: "planet" | "binary" | "blend" | string;
+  binary_subtype?: string | null;
+  injected_depth_ppm: number;
+  injected_period_days: number;
+  period_bin: string;
+  injected_t0: number;
+  injected_duration_hours: number;
+  n_transits: number;
+  n_transits_full?: number;
+  n_transits_covered?: number;
+  baseline_years: number;
+  n_sectors: number;
+  label: string;
+  confidence?: string | null;
+  hard_flags: string[];
+  warning_codes: string[];
+  recovered: boolean;
+  detected: boolean;
+  rejected: boolean;
+  event_depth_snr: number | null;
+  measured_depth_ppm: number | null;
+  n_detections: number;
+  odd_even_sigma: number | null;
+  odd_even_fraction: number | null;
+  depth_chi2_red: number | null;
+  depth_rms_fraction: number | null;
+  secondary_snr_half: number | null;
+  secondary_snr_best: number | null;
+  secondary_phase: number | null;
+  secondary_depth_ratio: number | null;
+  ingress_frac: number | null;
+  shape_depth_ppm: number | null;
+  centroid_significance: number | null;
+  centroid_offset_px: number | null;
+  injected_centroid_shift_px?: number | null;
+  neighbor_offset_px?: number | null;
+  binary_secondary_ratio?: number | null;
+  binary_odd_even_scale?: number | null;
+  v_shape_flat_fraction?: number | null;
+};
+
+export type ValidationMultiYearEphemeris = {
+  star_id: string;
+  tic: number;
+  period_bin: string;
+  period_days: number;
+  duration_hours: number;
+  n_transits_full: number;
+  n_transits_covered: number;
+};
+
+export type ValidationMultiYearBlock = ValidationBlockSummary & { cases: ValidationMultiYearCase[] };
+
+export type ValidationMultiYearPayload = {
+  method: string;
+  stars: ValidationStarSummary[];
+  ephemerides: ValidationMultiYearEphemeris[];
+  planet: ValidationMultiYearBlock;
+  binary: ValidationMultiYearBlock;
+  blend: ValidationMultiYearBlock;
+  runtime_s?: number;
 };
 
 export type ValidationCase = {
@@ -1160,5 +1281,6 @@ export type ValidationPayload = {
     cases: ValidationCase[];
     runtime_s?: number;
   };
+  multi_year_injection?: ValidationMultiYearPayload | null;
   notes: string[];
 };

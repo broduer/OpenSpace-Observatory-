@@ -105,6 +105,26 @@ def _recent_planets_payload(planets: list[dict[str, Any]], year_from: int = 2025
     }
 
 
+def _validation_block_summary(block: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not block:
+        return None
+    return {"method": block.get("method"), "summary": block.get("summary"),
+            "runtime_s": block.get("runtime_s")}
+
+
+def _validation_multi_year_summary(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not data:
+        return None
+    return {
+        "method": data.get("method"),
+        "stars": data.get("stars") or [],
+        "planet": _validation_block_summary(data.get("planet")),
+        "binary": _validation_block_summary(data.get("binary")),
+        "blend": _validation_block_summary(data.get("blend")),
+        "runtime_s": data.get("runtime_s"),
+    }
+
+
 def write_report(
     cfg: config.SurveyConfig,
     selection: dict[str, Any],
@@ -209,6 +229,7 @@ def write_report(
             {
                 "positive_control": validation.get("positive_control", {}).get("summary"),
                 "injection_recovery": validation.get("injection_recovery", {}).get("summary"),
+                "multi_year_injection": _validation_multi_year_summary(validation.get("multi_year_injection")),
                 "generated_at": validation.get("generated_at"),
             } if validation else None
         ),
@@ -246,13 +267,14 @@ def write_report(
             "Catalogues: target matched to TOI/planet lists by TIC and coordinates; VSX within 30 arcsec and ASAS-SN within 45 arcsec; Gaia DR3 neighbours within 40 arcsec (crowding and bright-neighbour risk) and Gaia variability classes from VizieR (with ESA TAP as fallback); and ExoFOP-TESS TOI/CTOI/planet counts.",
             "Classification: explicit rule-based labels with recorded flags in priority order: known object, reported candidate, eclipsing-binary candidate, blend candidate, inconsistent signal, planet candidate, variable candidate, weak signal. A planet candidate needs no known-object match, SNR >= 7.5, >= 2 transits, depth <= 3%, implied radius <= 2.5 R_jup, no secondary eclipse (phase 0.5 deeper than 5% of the transit at >4 sigma, or an off-phase scan dip >= 8 sigma and >= 5% deep), no odd/even mismatch, no V-shaped fit at depth > 0.3%, no centroid shift, no close bright Gaia neighbour, and consistent depths across epochs/sectors. 'Strong' further needs SNR >= 10, >= 3 transits, at least two sectors, and no warnings other than crowding, RUWE or duration anomaly. 'Moderate' needs SNR >= 8.5, >= 3 transits, and no two-transit, off-phase-dip, VSX/ASAS-SN neighbour, centroid-significance, out-of-transit-modulation or depth-scatter warning. An odd/even mismatch is hard EB evidence only when the signal is coherent; if depths differ between sectors (>3 sigma and >30%) or the folded out-of-transit curve is modulated (>25% of the transit depth at >5 sigma), the odd/even mismatch is recorded as a warning. Epoch-depth scatter with reduced chi2 > 5 and fractional RMS > 25% of the mean depth is a hard inconsistency flag; chi2 > 3 alone is a warning. Eclipsing-binary candidates are 'strong' with SNR >= 15 and two or more EB indicators, 'moderate' with SNR >= 10; both need >= 2 transits, and confidence is capped at low when the depth or shape is inconsistent across epochs or sectors or when only one transit is observed. Weak signals are below SNR 7.5 or a single transit with no hard flag; stars with strong variability and no stronger transit label become variable candidates.",
             "Alias search (diagnostic): the 29 inconsistent signals are re-searched over all their cached sectors (147 sectors, 2.26 million cadences) with a global Lomb-Scargle variability test (20-minute bins, 0.05-30 d; power >= 0.20, amplitude >= 1000 ppm, variation explained >= 50%, phase scatter <= 45 deg and amplitude in at least 60% of sectors) and a global family of 3,458 alias, harmonic and window-alias periods refined on 10-minute bins. A period resolves the star only with >= 3 covered and >= 3 detected epochs (detection fraction >= 0.25), depth SNR >= 7, no depth scatter, odd/even or sector mismatch, duration <= 0.45 P, no significant non-half-phase dip (SNR >= 5 and depth >= 15% of the primary) and capture of >= 80% of the original detected dips at primary or secondary phase. Outcomes: 12 resolved as coherent variability, 0 as a consistent period, 17 unresolved; labels are unchanged.",
-            "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (injection-recovery).",
+            "Validation: the same search code is run on known TOIs (positive control) and on real light curves with synthetic transits injected at 300, 600 and 1200 ppm (single-sector injection-recovery). Multi-year injection-recovery uses four quiet weak-signal stars with four cached sectors each (5.8-8.0 yr baselines): planet transits at 300, 600 and 1200 ppm (periods 3.7-29.7 d; 4, 7-8, 12-16 and 22-26 covered transits), eclipsing-binary false positives at 3000, 6000 and 12000 ppm (secondary eclipse at phase 0.5, odd/even alternating depths, and V-shaped eclipses) and blend false positives at 3000-24000 ppm with an in-transit centroid shift of observed depth x 3.0 px. Signals are re-flattened per sector and vetted and classified at the injected ephemeris with the extended-baseline code; rates are published by depth, period bin and covered-transit count.",
         ],
         "caveats": [
             "No candidate is a confirmed planet. A planet candidate is a signal that survived automated checks and needs independent follow-up (pixel-level centroid/difference imaging, spectroscopy for radius and mass, and radial-velocity confirmation).",
             "'New' means not found in the TOI and confirmed-planet snapshots, AAVSO VSX, ASAS-SN, Gaia DR3 variability, or ExoFOP TOI/CTOI listings checked at the time of the run. It cannot rule out unpublished analyses, theses or very recent papers.",
             "Only 2-minute SPOC light curves were used: sectors 108 and 109 for the full sample, plus all other public SPOC 2-minute sectors for the flagged stars. TESS full-frame-image (QLP) light curves and Kepler/K2 data were not used. The dedicated single-transit search covers the 799 cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not scanned), and its single-dip injection-recovery is low (0% at 300 ppm, 9.2% at 600 ppm, 32.5% at 1200 ppm, 46.7% at 2400 ppm), so shallow single transits are still missed. The extended-baseline stage refines periods only within +/-1.5% in frequency of each 54-day candidate period; the separate global period-alias and harmonic search tests 3,458 wider alias and harmonic periods for the 29 inconsistent signals only and does not re-label other stars.",
             "The 29 stars labelled inconsistent_signal were re-searched with a global period-alias and harmonic search over all their cached sectors (147 sectors, 2,256,953 cadences; 3,458 alias and harmonic periods refined and checked). No alias or harmonic period gave consistent dips that capture the original dips: 0 stars are resolved as a consistent period, 12 are resolved as coherent periodic stellar variability (including OSO-045 / TIC 78055898 at 4.02 days, whose 12.9936-day BLS signal is not supported), and 17 remain unresolved. This diagnostic stage does not change any star label, and no candidate is a confirmed planet.",
+            "Multi-year injection tests inject known ephemerides into real cached multi-year light curves and measure the extended-baseline vetting and classification path; they do not rerun period discovery (the single-sector blind BLS injection test covers discovery). The blend injection tests the light-curve centroid channel only: a blend is flagged as blend_candidate only when the fitted shift exceeds 0.02 px at >4 sigma, so shallow blends with smaller shifts can be labelled planet_candidate unless the separate Gaia-neighbour, variability and pixel-level checks catch them.",
             "PDCSAP depths are crowding-corrected, but implied radii still assume the transit occurs on the target star and use the TIC stellar radius. Unresolved companions can bias both.",
             "The secondary-eclipse phase scan tests up to 71 orbital phases (fewer for very short periods where the box is wide compared with the orbit; boxes and baselines kept at least 2.5 durations clear of the primary are excluded), so it carries a look-elsewhere penalty. Dimmer off-phase dips stay a warning; only a dip reaching 8 sigma with at least 5% of the transit depth (too deep for a planet's TESS-band thermal emission) is treated as hard eclipsing-binary evidence.",
             "Catalogue lookups can fail transiently; when a lookup fails the candidate page says so. Missing catalogue data lowers the chance of flagging a known object, so each planet candidate's check list should be inspected.",

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
 import { PixelCheckCard } from "@/components/PixelCheck";
+import { MultiYearValidation } from "@/components/MultiYearValidation";
 import {
   LABEL_ORDER,
   PIXEL_VERDICTS,
@@ -123,6 +124,7 @@ export default function MethodsPage() {
   const pc = validation?.positive_control;
   const pcSummary = pc?.summary ?? null;
   const inj = validation?.injection_recovery;
+  const multiYear = validation?.multi_year_injection ?? null;
 
   const selection = summary?.survey.selection;
   const search = summary?.survey.search;
@@ -876,7 +878,9 @@ export default function MethodsPage() {
         <div className="border-b rule-strong pb-4">
           <h2 className="font-display text-4xl text-mist-50">Validation</h2>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
-            Two tests check that the search and vetting code recovers signals it should find. These tests check the
+            Positive-control and injection tests check that the search and vetting code recovers signals it
+            should find and rejects false positives. The multi-year block injects known ephemerides into real
+            multi-year light curves and reports rates by depth, period and transit count. These tests check the
             pipeline, not the nature of any individual candidate.
           </p>
         </div>
@@ -1000,6 +1004,21 @@ export default function MethodsPage() {
             ) : (
               <p className="mt-4 text-sm text-mist-400">The injection test has not produced results yet.</p>
             )}
+          </div>
+        </div>
+
+        <div className="mt-10 border-t rule-strong pt-8">
+          <h3 className="font-display text-3xl text-mist-50">Multi-year baseline and false-positive injections</h3>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-mist-400">
+            The quietest four weak-signal stars with four cached sectors each (5.8&ndash;8.0 year baselines) had
+            synthetic signals added to their real light curves, which were then re-flattened per sector and
+            vetted and classified at the injected ephemeris with the extended-baseline code. Each block below
+            gives the recovery rate (correct label) and sample size by injected depth, period bin and covered
+            transit count; the overall cards also show the signal-detection rate for planets and the
+            not-labelled-planet rate for binary and blend false positives.
+          </p>
+          <div className="mt-6">
+            <MultiYearValidation data={multiYear ?? {}} />
           </div>
         </div>
       </section>

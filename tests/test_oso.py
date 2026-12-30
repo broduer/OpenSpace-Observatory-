@@ -16,7 +16,7 @@ import astropy.units as u
 from astropy.io import fits
 from astropy.time import Time
 
-from oso import aliassearch, classify, cli, config, dossiers, extension, followup, longsearch, pixel, report, tess, transit
+from oso import aliassearch, classify, cli, config, dossiers, extension, followup, longsearch, pixel, report, tess, transit, validate
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -2439,6 +2439,405 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertEqual(sysctl["n_pool_events_snr_ge_5"], counts["n_pool_events_snr_ge_5"])
         self.assertEqual(sysctl["n_common_mode_flagged_snr_ge_7"], counts["n_events_common_mode"])
         self.assertEqual(sysctl["n_trend_vetoed_snr_ge_7"], counts["n_events_trend_suspect"])
+
+
+def _multi_year_proc(sector, t_start, n_days=20.0, sigma=2e-4, seed=0):
+    rng = np.random.default_rng(seed + sector)
+    t = t_start + np.arange(0.0, n_days, 2.0 / 1440.0)
+    t = t[rng.random(len(t)) < 0.92]
+    slow = 2.5e-4 * np.sin(2 * np.pi * (t - t_start) / 6.3) + 1.0e-4 * ((t - t_start) / n_days - 0.5)
+    flux = 1.0 + slow + rng.normal(0.0, sigma, len(t))
+    flat, trend = tess.flatten(t, flux, 0.75)
+    n = len(t)
+    return {
+        "time": t, "flux": flux, "flux_err": np.full(n, sigma),
+        "cent1": 1000.0 + rng.normal(0.0, 0.004, n), "cent2": -500.0 + rng.normal(0.0, 0.004, n),
+        "flat": flat, "trend": trend, "resid": flat - 1.0,
+        "meta": {"sector": sector}, "n_clean": n, "n_raw": n,
+        "raw_scatter": float(robust_sigma(flux - np.median(flux))),
+        "flat_scatter": float(robust_sigma(flat - 1.0)),
+        "baseline_days": float(t[-1] - t[0]),
+    }
+
+
+class TestValidationMultiYear(unittest.TestCase):
+    """Unit tests for multi-year injection validation and false-positive channels."""
+
+    def test_injection_profile_and_channels(self):
+        t = np.arange(0.0, 40.0, 0.001)
+        period, t0, duration, depth = 10.0, 3.0, 0.2, 0.001
+        i_primary = int(np.argmin(np.abs(t - t0)))
+        i_secondary = int(np.argmin(np.abs(t - (t0 + 0.5 * period))))
+        i_next = int(np.argmin(np.abs(t - (t0 + period))))
+        i_quiet = int(np.argmin(np.abs(t - (t0 + 2.3))))
+
+        flat = validate._periodic_injection(t, period, t0, depth, duration)
+        self.assertAlmostEqual(flat[i_primary], -depth, places=12)
+        self.assertAlmostEqual(flat[i_secondary], 0.0, places=12)
+        self.assertAlmostEqual(flat[i_next], -depth, places=12)
+        self.assertAlmostEqual(flat[i_quiet], 0.0, places=12)
+
+        secondary = validate._periodic_injection(
+            t, period, t0, depth, duration, secondary_depth=0.30 * depth, secondary_phase=0.5)
+        self.assertAlmostEqual(secondary[i_primary], -depth, places=12)
+        self.assertAlmostEqual(secondary[i_secondary], -0.30 * depth, places=12)
+
+        odd_even = validate._periodic_injection(t, period, t0, depth, duration, odd_even_scale=0.55)
+        self.assertAlmostEqual(odd_even[i_primary], -depth, places=12)
+        self.assertAlmostEqual(odd_even[i_next], -0.55 * depth, places=12)
+
+        v_shape = validate._trapezoid_dip(np.array([0.0, 0.02, 0.049, 0.06]), 0.1, 0.02)
+        flat_shape = validate._trapezoid_dip(np.array([0.0, 0.02, 0.049, 0.06]), 0.1, 0.75)
+        self.assertAlmostEqual(v_shape[0], 1.0)
+        self.assertAlmostEqual(flat_shape[1], 1.0)
+        self.assertLess(v_shape[1], 0.7)
+        self.assertGreater(v_shape[1], 0.5)
+        self.assertAlmostEqual(v_shape[3], 0.0)
+
+    def test_duration_law_and_transit_coverage(self):
+        self.assertAlmostEqual(validate._multi_year_duration_days(3.7, 1.0), 0.10, places=9)
+        self.assertGreater(validate._multi_year_duration_days(29.7, 1.8), 0.10)
+        self.assertLessEqual(validate._multi_year_duration_days(1000.0, 10.0), validate.MULTI_YEAR_DURATION_MAX_DAYS)
+        self.assertGreaterEqual(validate._multi_year_duration_days(0.1, 0.1), validate.MULTI_YEAR_DURATION_MIN_DAYS)
+
+        cadence = 2.0 / 1440.0
+        dense = np.arange(0.0, 30.0, cadence)
+        n_full, cover, n_total = validate._coverage_score(dense, 10.0, 15.0, 0.2, cadence)
+        self.assertEqual((n_full, n_total), (3, 3))
+        self.assertAlmostEqual(cover, 3.0, delta=0.05)
+        edge_full, _, edge_total = validate._coverage_score(dense, 10.0, 0.05, 0.2, cadence)
+        self.assertEqual(edge_full, 2)
+        self.assertEqual(edge_total, 4)
+
+        t = np.concatenate([
+            np.arange(0.0, 25.0, cadence), np.arange(700.0, 725.0, cadence),
+            np.arange(2100.0, 2125.0, cadence),
+        ])
+        t0, full, total = validate._choose_transit_epoch(t, 14.2, 0.2)
+        events = transit.measure_events(t, np.ones_like(t), 14.2, t0, 0.2)
+        self.assertGreaterEqual(full, 2)
+        self.assertGreaterEqual(total, full)
+        self.assertGreaterEqual(len(events), full)
+        self.assertLessEqual(len(events), total)
+        self.assertGreater(float(t0), 0.0)
+        self.assertLess(float(t0), 14.2)
+
+    def test_rate_summary_slices_are_complete(self):
+        cases = [
+            {"injected_depth_ppm": 300.0, "period_bin": "3-5 d", "n_transits": 3, "label": "planet_candidate",
+             "recovered": True, "detected": True, "rejected": False},
+            {"injected_depth_ppm": 600.0, "period_bin": "5-10 d", "n_transits": 8, "label": "weak_signal",
+             "recovered": False, "detected": False, "rejected": True},
+            {"injected_depth_ppm": 600.0, "period_bin": "10-20 d", "n_transits": 15, "label": "inconsistent_signal",
+             "recovered": False, "detected": True, "rejected": True},
+            {"injected_depth_ppm": 1200.0, "period_bin": "20-40 d", "n_transits": 25, "label": "planet_candidate",
+             "recovered": True, "detected": True, "rejected": False},
+        ]
+        summary = validate._summarize_multi_year_cases(cases, (300.0, 600.0, 1200.0))
+        overall = summary["overall"]
+        self.assertEqual(overall["n"], 4)
+        self.assertEqual(overall["recovered"], 2)
+        self.assertAlmostEqual(overall["rate"], 0.5)
+        self.assertEqual(overall["detected"], 3)
+        self.assertEqual(overall["rejected"], 2)
+        self.assertAlmostEqual(overall["rejection_rate"], 0.5)
+        self.assertEqual(overall["label_counts"], {"inconsistent_signal": 1, "planet_candidate": 2, "weak_signal": 1})
+        for key in ("by_depth", "by_period", "by_transits"):
+            rows = summary[key]
+            self.assertEqual(sum(r["n"] for r in rows), overall["n"])
+            for row in rows:
+                self.assertEqual(row["recovered"] + (row["n"] - row["recovered"]), row["n"])
+                if row["n"]:
+                    self.assertAlmostEqual(row["rate"], row["recovered"] / row["n"])
+                else:
+                    self.assertIsNone(row["rate"])
+                self.assertEqual(sum(row["label_counts"].values()), row["n"])
+        self.assertEqual([r["n"] for r in summary["by_depth"]], [1, 2, 1])
+        self.assertEqual([r["n"] for r in summary["by_period"]], [1, 1, 1, 1])
+        self.assertEqual([r["n"] for r in summary["by_transits"]], [1, 1, 1, 1])
+        self.assertEqual([r["transits_bin"] for r in summary["by_transits"]], ["1-4", "5-9", "10-19", "20+"])
+        self.assertNotIn("by_subtype", summary)
+        self.assertIsNone(validate._transit_bin_key(0))
+
+    def test_select_stars_prefers_quiet_weak_signals(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            raw = pathlib.Path(td) / "vetted_raw.json"
+            records = []
+            for oid, tic, label, sectors, scatter, status in (
+                ("OSO-1", 101, "weak_signal", [1, 2, 3, 4], 180.0, "ok"),
+                ("OSO-2", 102, "weak_signal", [5, 6, 7, 8], 320.0, "ok"),
+                ("OSO-3", 103, "weak_signal", [1, 2, 3], 100.0, "ok"),
+                ("OSO-4", 104, "weak_signal", [1, 2, 3, 4], 90.0, "not_covered"),
+                ("OSO-5", 105, "variable_candidate", [1, 2, 3, 4], 150.0, "ok"),
+                ("OSO-6", 106, "weak_signal", [1, 2, 3, 4], 110.0, "ok"),
+            ):
+                for sector in (sectors if status == "ok" else [1, 2, 3, 4]):
+                    path = cache / "proc" / f"tic_{tic}_s{sector}.npz"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"x")
+                records.append({
+                    "id": oid, "tic": tic, "label": label, "sectors_used": sectors,
+                    "baseline_days": 2200.0, "stellar": {"radius_rsun": 1.1},
+                    "per_sector_lightcurves": [{"flat_scatter_ppm": scatter}] * len(sectors),
+                    "extension": {"status": status},
+                })
+            raw.write_text(json.dumps(records))
+            with mock.patch.object(config, "CACHE_DIR", cache), mock.patch.object(validate, "VETTED_RAW_PATH", raw):
+                picked = validate._select_multi_year_stars(records, n_stars=3)
+                self.assertEqual([s["id"] for s in picked], ["OSO-6", "OSO-1", "OSO-2"])
+                self.assertEqual(picked[0]["sectors"], [1, 2, 3, 4])
+                self.assertAlmostEqual(picked[0]["baseline_years"], 2200.0 / 365.25, places=9)
+                self.assertEqual([s["id"] for s in validate._select_multi_year_stars(records, n_stars=1)], ["OSO-6"])
+
+    def test_multi_year_injection_smoke_with_synthetic_caches(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            raw = pathlib.Path(td) / "vetted_raw.json"
+            sectors = [1, 2, 3, 4]
+            starts = [0.0, 700.0, 2150.0, 2170.0]
+            with mock.patch.object(config, "CACHE_DIR", cache):
+                for sector, start in zip(sectors, starts):
+                    tess._save_proc_cache(901001, sector, _multi_year_proc(sector, start))
+            records = [{
+                "id": "OSO-901", "tic": 901001, "label": "weak_signal", "sectors_used": sectors,
+                "baseline_days": 2190.0, "stellar": {"radius_rsun": 1.1, "teff": 5700.0, "logg": 4.4,
+                                                           "mass_msun": 1.0, "tmag": 9.5},
+                "per_sector_lightcurves": [{"flat_scatter_ppm": 200.0}] * 4,
+                "extension": {"status": "ok"},
+            }]
+            raw.write_text(json.dumps(records))
+            period_bins = ({"key": "10-20 d", "lo": 10.0, "hi": 20.0, "center": 14.2},)
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(validate, "VETTED_RAW_PATH", raw), \
+                 mock.patch.object(validate, "MULTI_YEAR_PERIOD_BINS", period_bins), \
+                 mock.patch.object(validate, "MULTI_YEAR_PLANET_DEPTHS_PPM", (600.0,)), \
+                 mock.patch.object(validate, "MULTI_YEAR_BINARY_DEPTHS_PPM", (12000.0,)), \
+                 mock.patch.object(validate, "MULTI_YEAR_BLEND_DEPTHS_PPM", (12000.0,)), \
+                 mock.patch.object(validate, "MULTI_YEAR_BINARY_SUBTYPES", ("secondary_eclipse", "v_shape")):
+                result = validate._multi_year_injection(config.DEFAULT_CONFIG, n_stars=1)
+
+            self.assertEqual(len(result["stars"]), 1)
+            self.assertEqual(result["stars"][0]["id"], "OSO-901")
+            self.assertEqual(len(result["ephemerides"]), 1)
+            ephem = result["ephemerides"][0]
+            self.assertEqual(ephem["period_bin"], "10-20 d")
+            self.assertAlmostEqual(ephem["period_days"], 14.2 * 0.95, places=9)
+            self.assertGreaterEqual(ephem["n_transits_full"], 1)
+            self.assertGreaterEqual(ephem["n_transits_covered"], 2)
+            self.assertGreater(ephem["n_transits_covered"], ephem["n_transits_full"] - 1)
+
+            planet = result["planet"]
+            self.assertEqual(len(planet["cases"]), 1)
+            pc = planet["cases"][0]
+            self.assertEqual((pc["injection"], pc["injected_depth_ppm"], pc["period_bin"]), ("planet", 600.0, "10-20 d"))
+            self.assertEqual(pc["label"], "planet_candidate")
+            self.assertTrue(pc["recovered"])
+            self.assertTrue(pc["detected"])
+            self.assertFalse(pc["rejected"])
+            self.assertGreaterEqual(pc["event_depth_snr"], 7.5)
+            self.assertGreaterEqual(pc["n_detections"], 2)
+            self.assertEqual(planet["summary"]["overall"]["n"], 1)
+            self.assertEqual([len(planet["summary"]["by_transits"]), sum(r["n"] for r in planet["summary"]["by_transits"])], [4, 1])
+            empty_rows = [r for r in planet["summary"]["by_transits"] if r["n"] == 0]
+            self.assertTrue(empty_rows)
+            for row in empty_rows:
+                self.assertIsNone(row["rate"])
+                self.assertEqual(row["label_counts"], {})
+
+            binary = result["binary"]
+            self.assertEqual(len(binary["cases"]), 2)
+            self.assertEqual({c["binary_subtype"] for c in binary["cases"]}, {"secondary_eclipse", "v_shape"})
+            self.assertEqual([r["subtype"] for r in binary["summary"]["by_subtype"]], ["secondary_eclipse", "v_shape"])
+            self.assertEqual(sum(r["n"] for r in binary["summary"]["by_subtype"]), 2)
+            sec = next(c for c in binary["cases"] if c["binary_subtype"] == "secondary_eclipse")
+            self.assertEqual(sec["binary_secondary_ratio"], validate.MULTI_YEAR_SECONDARY_RATIO)
+            self.assertIsNone(sec["injected_centroid_shift_px"])
+            for case in binary["cases"]:
+                self.assertEqual(case["recovered"], case["label"] == "eclipsing_binary_candidate")
+                self.assertEqual(case["rejected"], case["label"] != "planet_candidate")
+                self.assertEqual(case["n_sectors"], 4)
+
+            blend = result["blend"]
+            self.assertEqual(len(blend["cases"]), 1)
+            bc = blend["cases"][0]
+            self.assertEqual(bc["label"], "blend_candidate")
+            self.assertTrue(bc["recovered"])
+            self.assertTrue(bc["rejected"])
+            self.assertAlmostEqual(bc["injected_centroid_shift_px"], 12000e-6 * 3.0, places=6)
+            self.assertGreater(bc["centroid_offset_px"], 0.02)
+            self.assertEqual(bc["neighbor_offset_px"], 3.0)
+            for kind in ("planet", "binary", "blend"):
+                summary = result[kind]["summary"]
+                overall = summary["overall"]
+                for key in ("by_depth", "by_period", "by_transits"):
+                    self.assertEqual(sum(r["n"] for r in summary[key]), overall["n"])
+                self.assertEqual(sum(overall["label_counts"].values()), overall["n"])
+            json.dumps(result, default=str)
+
+    def test_run_validation_requires_all_three_stages_in_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            val_path = pathlib.Path(td) / "validation.json"
+            val_path.write_text(json.dumps({
+                "positive_control": {"summary": {"total": 1}, "cases": [{"tic": 1}]},
+                "injection_recovery": {"summary": [], "cases": [{"tic": 1}]},
+            }))
+            calls = {"pc": 0, "inj": 0, "my": 0}
+
+            def fake_pc(cfg):
+                calls["pc"] += 1
+                return {"summary": {"total": 1, "recovered": 1}, "cases": [{"tic": 1}]}
+
+            def fake_inj(cfg):
+                calls["inj"] += 1
+                return {"summary": [], "cases": [{"tic": 1}]}
+
+            def fake_my(cfg):
+                calls["my"] += 1
+                block = {"summary": {}, "cases": [{"tic": 1}]}
+                return {"method": "stub", "stars": [], "ephemerides": [],
+                        "planet": block, "binary": block, "blend": block}
+
+            with mock.patch.object(validate, "VALIDATION_PATH", val_path), \
+                 mock.patch.object(validate, "_positive_control", fake_pc), \
+                 mock.patch.object(validate, "_injection_recovery", fake_inj), \
+                 mock.patch.object(validate, "_multi_year_injection", fake_my):
+                first = validate.run_validation(config.DEFAULT_CONFIG, force=False)
+                self.assertEqual(calls, {"pc": 1, "inj": 1, "my": 1})
+                self.assertIn("multi_year_injection", first)
+                self.assertTrue(val_path.exists())
+                second = validate.run_validation(config.DEFAULT_CONFIG, force=False)
+                self.assertEqual(calls, {"pc": 1, "inj": 1, "my": 1})
+                self.assertEqual(second["multi_year_injection"], first["multi_year_injection"])
+                validate.run_validation(config.DEFAULT_CONFIG, force=True)
+                self.assertEqual(calls, {"pc": 2, "inj": 2, "my": 2})
+
+
+class TestValidationWebData(unittest.TestCase):
+    """Repo-level checks on the published multi-year validation payload."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.val = json.loads((config.RESULTS_DIR / "validation.json").read_text())
+        cls.web_val = json.loads((config.WEB_DATA_DIR / "validation.json").read_text())
+        cls.summary = json.loads((config.RESULTS_DIR / "summary.json").read_text())
+        cls.web_summary = json.loads((config.WEB_DATA_DIR / "summary.json").read_text())
+        cls.my = cls.val["multi_year_injection"]
+
+    def test_validation_payload_is_published_and_copied(self):
+        self.assertEqual(self.val, self.web_val)
+        self.assertEqual(self.summary["validation"]["multi_year_injection"],
+                         self.web_summary["validation"]["multi_year_injection"])
+        self.assertEqual(self.summary["validation"]["positive_control"]["total"], 5)
+        self.assertEqual(self.summary["validation"]["positive_control"]["recovered"], 4)
+        self.assertEqual(self.summary["validation"]["injection_recovery"][0]["depth_ppm"], 300.0)
+        self.assertIn("multi_year_injection", self.summary["validation"])
+        notes = " ".join(self.val["notes"])
+        self.assertIn("Multi-year injection tests inject known ephemerides", notes)
+        self.assertIn("do not rerun period discovery", notes)
+        self.assertIn("centroid channel only", notes)
+
+    def test_stars_and_ephemerides_cover_multi_year_baseline(self):
+        stars = self.my["stars"]
+        self.assertEqual({s["id"] for s in stars}, {"OSO-153", "OSO-157", "OSO-159", "OSO-160"})
+        self.assertEqual(len(stars), 4)
+        for star in stars:
+            self.assertGreaterEqual(len(star["sectors"]), 4)
+            self.assertGreaterEqual(star["baseline_years"], 5.5)
+            self.assertEqual(star["n_sectors"], len(star["sectors"]))
+            self.assertGreater(star["radius_rsun"], 0.0)
+        ephems = self.my["ephemerides"]
+        self.assertEqual(len(ephems), 16)
+        self.assertEqual({e["period_bin"] for e in ephems}, {"3-5 d", "5-10 d", "10-20 d", "20-40 d"})
+        for ephem in ephems:
+            self.assertGreaterEqual(ephem["n_transits_full"], 4)
+            self.assertGreaterEqual(ephem["n_transits_covered"], ephem["n_transits_full"])
+            self.assertGreater(ephem["duration_hours"], 1.0)
+
+    def test_recovery_rates_match_cases_and_slices(self):
+        expected = {
+            "planet": (48, validate.MULTI_YEAR_PLANET_DEPTHS_PPM, None),
+            "binary": (144, validate.MULTI_YEAR_BINARY_DEPTHS_PPM, validate.MULTI_YEAR_BINARY_SUBTYPES),
+            "blend": (64, validate.MULTI_YEAR_BLEND_DEPTHS_PPM, None),
+        }
+        for kind, (n_expected, depths, subtypes) in expected.items():
+            with self.subTest(kind=kind):
+                block = self.my[kind]
+                cases = block["cases"]
+                self.assertEqual(len(cases), n_expected)
+                self.assertIn("method", block)
+                self.assertEqual(block["summary"], validate._summarize_multi_year_cases(cases, depths, subtypes))
+                summary = block["summary"]
+                overall = summary["overall"]
+                self.assertEqual(overall["n"], n_expected)
+                self.assertGreater(overall["recovered"], 0)
+                self.assertLess(overall["recovered"], n_expected)
+                self.assertGreater(overall["rejected"], 0)
+                self.assertGreater(overall["detected"], 0)
+                for key in ("by_depth", "by_period", "by_transits"):
+                    rows = summary[key]
+                    self.assertEqual(sum(r["n"] for r in rows), n_expected)
+                    self.assertTrue(all(r["n"] > 0 for r in rows), key)
+                    for row in rows:
+                        self.assertIsNotNone(row["rate"])
+                        self.assertGreaterEqual(row["rate"], 0.0)
+                        self.assertLessEqual(row["rate"], 1.0)
+                        self.assertEqual(sum(row["label_counts"].values()), row["n"])
+                self.assertEqual([r["depth_ppm"] for r in summary["by_depth"]], list(depths))
+                self.assertEqual([r["period_bin"] for r in summary["by_period"]], ["3-5 d", "5-10 d", "10-20 d", "20-40 d"])
+                self.assertEqual([r["transits_bin"] for r in summary["by_transits"]], ["1-4", "5-9", "10-19", "20+"])
+                if subtypes:
+                    self.assertEqual([r["subtype"] for r in summary["by_subtype"]], list(subtypes))
+                    self.assertEqual(sum(r["n"] for r in summary["by_subtype"]), n_expected)
+                else:
+                    self.assertNotIn("by_subtype", summary)
+                for case in cases:
+                    self.assertEqual(case["injection"], kind)
+                    expected_label = {"planet": "planet_candidate", "binary": "eclipsing_binary_candidate",
+                                      "blend": "blend_candidate"}[kind]
+                    self.assertEqual(case["recovered"], case["label"] == expected_label)
+                    self.assertEqual(case["rejected"], case["label"] != "planet_candidate")
+                    self.assertEqual(case["detected"], case["event_depth_snr"] >= 7.5 and case["n_detections"] >= 2)
+                    self.assertIsInstance(case["hard_flags"], list)
+                    self.assertGreaterEqual(case["n_sectors"], 4)
+                    if kind == "blend":
+                        self.assertAlmostEqual(case["injected_centroid_shift_px"],
+                                               case["injected_depth_ppm"] * 1e-6 * 3.0, places=5)
+                        self.assertEqual(case["neighbor_offset_px"], 3.0)
+                    else:
+                        self.assertIsNone(case["injected_centroid_shift_px"])
+                    if kind == "binary":
+                        self.assertIn(case["binary_subtype"], subtypes)
+                        self.assertIn(case["label"], ("eclipsing_binary_candidate", "inconsistent_signal", "planet_candidate"))
+        planet = self.my["planet"]["summary"]["overall"]
+        binary = self.my["binary"]["summary"]["overall"]
+        blend = self.my["blend"]["summary"]["overall"]
+        self.assertAlmostEqual(planet["rate"], planet["recovered"] / 48, places=12)
+        self.assertAlmostEqual(binary["rejection_rate"], binary["rejected"] / 144, places=12)
+        self.assertAlmostEqual(blend["rate"], blend["recovered"] / 64, places=12)
+        self.assertGreater(planet["detection_rate"], planet["rate"])
+        self.assertEqual(binary["detection_rate"], 1.0)
+        self.assertEqual(blend["detection_rate"], 1.0)
+        self.assertEqual(planet["label_counts"].get("planet_candidate"), planet["recovered"])
+        self.assertEqual(binary["label_counts"].get("eclipsing_binary_candidate"), binary["recovered"])
+        self.assertEqual(blend["label_counts"].get("blend_candidate"), blend["recovered"])
+
+    def test_summary_and_methods_describe_multi_year_validation(self):
+        compact = self.summary["validation"]["multi_year_injection"]
+        self.assertEqual(len(compact["stars"]), 4)
+        for kind in ("planet", "binary", "blend"):
+            self.assertEqual(compact[kind]["summary"], self.my[kind]["summary"])
+            self.assertIn("method", compact[kind])
+        methods = " ".join(self.summary["methods"])
+        self.assertIn("Multi-year injection-recovery uses four quiet weak-signal stars", methods)
+        self.assertIn("eclipsing-binary false positives", methods)
+        self.assertIn("blend false positives", methods)
+        caveats = " ".join(self.summary["caveats"])
+        self.assertIn("Multi-year injection tests inject known ephemerides", caveats)
+        self.assertIn("0.02 px", caveats)
+        self.assertIn("dedicated single-transit search", caveats)
+        self.assertIn("193 unflagged survey stars were not scanned", caveats)
+        self.assertIn("32.5% at 1200 ppm", caveats)
 
 
 class TestDossiers(unittest.TestCase):

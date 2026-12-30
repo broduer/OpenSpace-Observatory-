@@ -53,6 +53,12 @@ def cmd_validate(args: argparse.Namespace) -> None:
     log.info("Validation: positive control %s; injection %s",
              result.get("positive_control", {}).get("summary"),
              result.get("injection_recovery", {}).get("summary"))
+    multi = result.get("multi_year_injection") or {}
+    for kind in ("planet", "binary", "blend"):
+        overall = ((multi.get(kind) or {}).get("summary") or {}).get("overall")
+        if overall:
+            log.info("Validation multi-year %s: %d/%d recovered",
+                     kind, overall.get("recovered", 0), overall.get("n", 0))
 
 
 def cmd_report(_: argparse.Namespace) -> None:

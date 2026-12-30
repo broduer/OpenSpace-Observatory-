@@ -1,4 +1,4 @@
-"""Validation: positive control on known TOIs and injection-recovery tests."""
+"""Validation: positive control, single-sector and multi-year injection-recovery tests."""
 
 from __future__ import annotations
 
@@ -6,17 +6,42 @@ import json
 import logging
 import math
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from . import catalog, config, pipeline, tess, transit
-from .utils import json_clean, utc_now_iso
+from . import catalog, classify, config, pipeline, tess, transit
+from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
 
 VALIDATION_PATH = config.RESULTS_DIR / "validation.json"
+VETTED_RAW_PATH = config.RESULTS_DIR / "vetted_raw.json"
+
+MULTI_YEAR_PERIOD_BINS = (
+    {"key": "3-5 d", "lo": 3.0, "hi": 5.0, "center": 3.9},
+    {"key": "5-10 d", "lo": 5.0, "hi": 10.0, "center": 7.1},
+    {"key": "10-20 d", "lo": 10.0, "hi": 20.0, "center": 14.2},
+    {"key": "20-40 d", "lo": 20.0, "hi": 40.0, "center": 28.3},
+)
+MULTI_YEAR_TRANSIT_BINS = (
+    {"key": "1-4", "min": 1, "max": 4},
+    {"key": "5-9", "min": 5, "max": 9},
+    {"key": "10-19", "min": 10, "max": 19},
+    {"key": "20+", "min": 20, "max": None},
+)
+MULTI_YEAR_PLANET_DEPTHS_PPM = (300.0, 600.0, 1200.0)
+MULTI_YEAR_BINARY_DEPTHS_PPM = (3000.0, 6000.0, 12000.0)
+MULTI_YEAR_BLEND_DEPTHS_PPM = (3000.0, 6000.0, 12000.0, 24000.0)
+MULTI_YEAR_BINARY_SUBTYPES = ("secondary_eclipse", "odd_even", "v_shape")
+MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX = 3.0
+MULTI_YEAR_DURATION_MIN_DAYS = 0.05
+MULTI_YEAR_DURATION_MAX_DAYS = 0.22
+MULTI_YEAR_V_SHAPE_FLAT_FRACTION = 0.02
+MULTI_YEAR_SECONDARY_RATIO = 0.30
+MULTI_YEAR_ODD_EVEN_SCALE = 0.55
 
 
 def _positive_control(cfg: config.SurveyConfig, n_toi: int = 5) -> dict[str, Any]:
@@ -193,12 +218,554 @@ def _injection_recovery(cfg: config.SurveyConfig, n_stars: int = 8, seed: int = 
     }
 
 
+# ---------------------------------------------------------------------------
+# Multi-year baseline injection-recovery and false-positive injections
+# ---------------------------------------------------------------------------
+
+def _finite_or_none(value: Any, digits: int | None = None) -> float | None:
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(x):
+        return None
+    return round(x, digits) if digits is not None else x
+
+
+def _trapezoid_dip(phase: np.ndarray, duration: float, flat_frac: float = 0.75) -> np.ndarray:
+    """Unit-depth periodic dip profile (1 at transit centre, 0 outside)."""
+    z = np.abs(np.asarray(phase, dtype=float))
+    half = 0.5 * float(duration)
+    flat_half = half * float(np.clip(flat_frac, 0.0, 1.0))
+    out = np.zeros_like(z)
+    if half <= 0:
+        return out
+    out[z <= flat_half] = 1.0
+    ramp = (z > flat_half) & (z < half)
+    out[ramp] = (half - z[ramp]) / max(half - flat_half, 1e-12)
+    return out
+
+
+def _periodic_injection(
+    time: np.ndarray,
+    period: float,
+    t0: float,
+    depth: float,
+    duration: float,
+    *,
+    flat_frac: float = 0.75,
+    secondary_depth: float = 0.0,
+    secondary_phase: float = 0.5,
+    odd_even_scale: float | None = None,
+) -> np.ndarray:
+    """Return a flux decrement (negative values) for a periodic injected signal."""
+    t = np.asarray(time, dtype=float)
+    phase = ((t - t0 + 0.5 * period) % period) - 0.5 * period
+    if odd_even_scale is not None:
+        epoch = np.floor((t - t0) / period + 0.5).astype(np.int64)
+        depths = np.where(epoch % 2 == 0, float(depth), float(depth) * float(odd_even_scale))
+        return -depths * _trapezoid_dip(phase, duration, flat_frac)
+    signal = -float(depth) * _trapezoid_dip(phase, duration, flat_frac)
+    if secondary_depth:
+        phase2 = ((t - t0 - float(secondary_phase) * period + 0.5 * period) % period) - 0.5 * period
+        signal = signal - float(secondary_depth) * _trapezoid_dip(phase2, duration, flat_frac)
+    return signal
+
+
+def _coverage_score(
+    time: np.ndarray, period: float, t0: float, duration: float, cadence: float,
+) -> tuple[int, float, int]:
+    """Count fully covered transits and partial transits for one ephemeris."""
+    t = np.asarray(time, dtype=float)
+    t_min, t_max = float(t[0]), float(t[-1])
+    k0 = int(math.floor((t_min - t0) / period)) - 1
+    k1 = int(math.ceil((t_max - t0) / period)) + 1
+    tc = t0 + np.arange(k0, k1 + 1, dtype=float) * period
+    tc = tc[(tc >= t_min - 0.5 * duration) & (tc <= t_max + 0.5 * duration)]
+    if len(tc) == 0:
+        return 0, 0.0, 0
+    half = 0.45 * duration
+    out_in = 0.65 * duration
+    out_out = 2.0 * duration
+    li = np.searchsorted(t, tc - half, side="left")
+    ri = np.searchsorted(t, tc + half, side="right")
+    n_in = np.maximum(ri - li, 0)
+    llo = np.searchsorted(t, tc - out_out, side="left")
+    lhi = np.searchsorted(t, tc - out_in, side="right")
+    n_out_l = np.maximum(lhi - llo, 0)
+    rlo = np.searchsorted(t, tc + out_in, side="left")
+    rhi = np.searchsorted(t, tc + out_out, side="right")
+    n_out_r = np.maximum(rhi - rlo, 0)
+    exp_in = max(1.0, 0.9 * duration / cadence)
+    exp_out = max(1.0, 1.35 * duration / cadence)
+    full = (n_in >= 0.8 * exp_in) & (n_out_l >= 0.4 * exp_out) & (n_out_r >= 0.4 * exp_out)
+    return int(full.sum()), float(np.minimum(n_in / exp_in, 1.0).sum()), int(len(tc))
+
+
+def _choose_transit_epoch(
+    time: np.ndarray, period: float, duration: float, phase_hint: float = 0.37,
+) -> tuple[float, int, int]:
+    t = np.asarray(time, dtype=float)
+    cadence = float(np.median(np.diff(t))) if len(t) > 1 else 120.0 / 86400.0
+    if not np.isfinite(cadence) or cadence <= 0:
+        cadence = 120.0 / 86400.0
+    best = None
+    for j in range(240):
+        ph = (phase_hint + j / 240.0) % 1.0
+        t0 = float(t[0] + ph * period)
+        n_full, cover, n_total = _coverage_score(t, period, t0, duration, cadence)
+        key = (n_full, -(n_total - n_full), cover, -abs(ph - phase_hint))
+        if best is None or key > best[0]:
+            best = (key, ph, t0, n_full, n_total)
+    if best is None:
+        return float(t[0]), 0, 0
+    ph = float(best[1])
+    for scale in (1.0, 0.25, 0.06):
+        base_ph = ph
+        for j in range(-8, 9):
+            ph2 = (base_ph + j * scale / 240.0) % 1.0
+            t0 = float(t[0] + ph2 * period)
+            n_full, cover, n_total = _coverage_score(t, period, t0, duration, cadence)
+            key = (n_full, -(n_total - n_full), cover)
+            if key > best[0][:3]:
+                best = (key + (0.0,), ph2, t0, n_full, n_total)
+        ph = float(best[1])
+    return float(best[2]), int(best[3]), int(best[4])
+
+
+def _select_multi_year_stars(records: list[dict[str, Any]], n_stars: int = 4) -> list[dict[str, Any]]:
+    """Pick the quietest weak-signal stars with at least four cached sectors."""
+    rows = []
+    for r in records:
+        ext = r.get("extension") or {}
+        if ext.get("status") != "ok":
+            continue
+        sectors = [int(s) for s in (r.get("sectors_used") or [])]
+        if len(sectors) < 4:
+            continue
+        baseline_years = float(r.get("baseline_days") or 0.0) / 365.25
+        if baseline_years < 3.0:
+            continue
+        stellar = r.get("stellar") or {}
+        radius = stellar.get("radius_rsun")
+        if radius is None or not np.isfinite(radius) or radius <= 0:
+            continue
+        tic = int(r["tic"])
+        if not all(tess._proc_cache_path(tic, s).exists() for s in sectors):
+            continue
+        scatters = [
+            float(s["flat_scatter_ppm"])
+            for s in (r.get("per_sector_lightcurves") or [])
+            if s.get("flat_scatter_ppm") is not None and np.isfinite(s["flat_scatter_ppm"])
+        ]
+        if not scatters:
+            continue
+        scatter = float(np.median(scatters))
+        quiet_rank = 0 if r.get("label") == "weak_signal" else 1
+        rows.append((quiet_rank, scatter, -baseline_years, str(r.get("id") or ""), r))
+    rows.sort(key=lambda x: x[:4])
+    out = []
+    for _, scatter, _, _, r in rows[:max(0, int(n_stars))]:
+        out.append({
+            "id": r.get("id"), "tic": int(r["tic"]), "label": r.get("label"),
+            "sectors": [int(s) for s in (r.get("sectors_used") or [])],
+            "stellar": r.get("stellar") or {},
+            "baseline_years": float(r.get("baseline_days") or 0.0) / 365.25,
+            "flat_scatter_ppm": scatter,
+        })
+    return out
+
+
+def _load_multi_year_curve(star: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    procs = []
+    for sector in star.get("sectors") or []:
+        proc = tess._load_proc_cache(int(star["tic"]), int(sector))
+        if proc is not None:
+            procs.append(proc)
+    if len(procs) < 2:
+        return [], None
+    stitched = tess.stitch_sectors(procs)
+    if not stitched or stitched.get("n_points", 0) < 200:
+        return [], None
+    return procs, stitched
+
+
+def _multi_year_duration_days(period: float, radius_rsun: Any) -> float:
+    radius = float(radius_rsun) if radius_rsun and np.isfinite(radius_rsun) and radius_rsun > 0 else 1.0
+    value = 0.10 * (float(period) / 3.7) ** (1.0 / 3.0) * radius ** (2.0 / 3.0)
+    return float(np.clip(value, MULTI_YEAR_DURATION_MIN_DAYS, MULTI_YEAR_DURATION_MAX_DAYS))
+
+
+def _plan_multi_year_ephemerides(
+    star: dict[str, Any], stitched: dict[str, Any], star_index: int,
+) -> list[dict[str, Any]]:
+    time = np.asarray(stitched["time"], dtype=float)
+    radius = (star.get("stellar") or {}).get("radius_rsun")
+    phase_hint = (0.21 + 0.17 * star_index) % 1.0
+    out = []
+    for bi, pb in enumerate(MULTI_YEAR_PERIOD_BINS):
+        factor = 1.0 + 0.05 * (((star_index * 2 + bi) % 3) - 1)
+        period = float(pb["center"] * factor)
+        duration = _multi_year_duration_days(period, radius)
+        t0, n_full, n_total = _choose_transit_epoch(time, period, duration, phase_hint)
+        events = transit.measure_events(time, stitched["flux"], period, t0, duration)
+        out.append({
+            "period_bin": pb["key"], "period_min_days": pb["lo"], "period_max_days": pb["hi"],
+            "period_days": period, "t0": t0, "duration_days": duration,
+            "duration_hours": duration * 24.0, "n_transits_full": n_full,
+            "n_transits_covered": len(events), "n_predicted_windows": n_total,
+        })
+    return out
+
+
+def _inject_multi_year(
+    procs: list[dict[str, Any]],
+    period: float,
+    t0: float,
+    duration: float,
+    depth_ppm: float,
+    injection: str,
+    subtype: str | None,
+    cfg: config.SurveyConfig,
+) -> dict[str, Any]:
+    depth = float(depth_ppm) * 1e-6
+    flat_frac = MULTI_YEAR_V_SHAPE_FLAT_FRACTION if subtype == "v_shape" else 0.75
+    injected = []
+    for proc in procs:
+        t = proc["time"]
+        if injection == "binary" and subtype == "secondary_eclipse":
+            signal = _periodic_injection(
+                t, period, t0, depth, duration, flat_frac=flat_frac,
+                secondary_depth=MULTI_YEAR_SECONDARY_RATIO * depth, secondary_phase=0.5,
+            )
+        elif injection == "binary" and subtype == "odd_even":
+            signal = _periodic_injection(
+                t, period, t0, depth, duration, flat_frac=flat_frac,
+                odd_even_scale=MULTI_YEAR_ODD_EVEN_SCALE,
+            )
+        else:
+            signal = _periodic_injection(t, period, t0, depth, duration, flat_frac=flat_frac)
+        y = proc["flux"] + signal
+        flat, trend = tess.flatten(t, y, window_days=cfg.flatten_window_days)
+        new_proc = dict(proc)
+        new_proc["flux"] = y
+        new_proc["flat"] = flat
+        new_proc["trend"] = trend
+        new_proc["resid"] = flat - 1.0
+        new_proc["flat_scatter"] = robust_sigma(flat - 1.0)
+        if injection == "blend":
+            c1 = np.array(proc["cent1"], dtype=float, copy=True)
+            c2 = np.array(proc["cent2"], dtype=float, copy=True)
+            phase = ((t - t0 + 0.5 * period) % period) - 0.5 * period
+            mask = np.abs(phase) <= 0.45 * duration
+            shift_px = depth * MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX
+            c1[mask] += 0.8 * shift_px
+            c2[mask] += 0.6 * shift_px
+            new_proc["cent1"] = c1
+            new_proc["cent2"] = c2
+        injected.append(new_proc)
+    return tess.stitch_sectors(injected)
+
+
+def _run_multi_year_case(
+    star: dict[str, Any],
+    procs: list[dict[str, Any]],
+    ephem: dict[str, Any],
+    injection: str,
+    depth_ppm: float,
+    subtype: str | None,
+    cfg: config.SurveyConfig,
+) -> dict[str, Any]:
+    period = float(ephem["period_days"])
+    t0 = float(ephem["t0"])
+    duration = float(ephem["duration_days"])
+    stitched = _inject_multi_year(procs, period, t0, duration, depth_ppm, injection, subtype, cfg)
+    y = stitched["flux"]
+    sigma = robust_sigma(stitched["resid"])
+    vet = transit.vet_transit_signal(
+        stitched["time"], y, period, t0, duration, float(depth_ppm) * 1e-6,
+        stellar=star["stellar"], sector=stitched["sector"],
+        cent1=stitched["cent1"], cent2=stitched["cent2"], sigma=sigma, do_secondary=True,
+    )
+    events = vet.get("events") or {}
+    secondary = vet.get("secondary") or {}
+    shape = vet.get("shape") or {}
+    centroid = vet.get("centroid") or {}
+    ev_snr = _finite_or_none(events.get("depth_snr")) or 0.0
+    peak = {
+        "period": period, "t0": t0, "duration": duration,
+        "depth": float(depth_ppm) * 1e-6, "depth_snr": ev_snr,
+    }
+    cl = classify.classify_candidate(
+        int(star["tic"]), star["stellar"], peak, vet, {}, None,
+        list(star["sectors"]), cfg, ls=None,
+    )
+    label = cl.get("label") or "weak_signal"
+    flags = cl.get("flags") or []
+    hard_flags = [f["code"] for f in flags if f.get("severity") == "hard"]
+    warning_codes = [f["code"] for f in flags if f.get("severity") == "warning"]
+    n_transits = int(events.get("n_transits") or 0)
+    n_detections = int(events.get("n_detections") or 0)
+    detected = bool(ev_snr >= cfg.detection_snr and n_detections >= 2)
+    if injection == "planet":
+        recovered = label == "planet_candidate"
+    elif injection == "binary":
+        recovered = label == "eclipsing_binary_candidate"
+    else:
+        recovered = label == "blend_candidate"
+    mean_depth = events.get("mean_depth")
+    sec_depth = secondary.get("depth_half")
+    ratio = None
+    if mean_depth is not None and sec_depth is not None and float(mean_depth) > 0:
+        ratio = float(sec_depth) / float(mean_depth)
+    centroid_mag = None
+    if centroid:
+        centroid_mag = math.hypot(float(centroid.get("dx") or 0.0), float(centroid.get("dy") or 0.0))
+    shape_depth = shape.get("depth")
+    return {
+        "star_id": star["id"], "tic": int(star["tic"]), "injection": injection,
+        "binary_subtype": subtype if injection == "binary" else None,
+        "injected_depth_ppm": float(depth_ppm),
+        "injected_period_days": period, "period_bin": ephem["period_bin"],
+        "injected_t0": t0, "injected_duration_hours": duration * 24.0,
+        "n_transits": n_transits, "n_transits_full": int(ephem["n_transits_full"]),
+        "n_transits_covered": int(ephem["n_transits_covered"]),
+        "baseline_years": float(star["baseline_years"]),
+        "n_sectors": len(star["sectors"]),
+        "label": label, "confidence": cl.get("confidence"),
+        "hard_flags": hard_flags, "warning_codes": warning_codes,
+        "recovered": bool(recovered), "detected": detected,
+        "rejected": bool(label != "planet_candidate"),
+        "event_depth_snr": _finite_or_none(ev_snr, 3),
+        "measured_depth_ppm": _finite_or_none(mean_depth * 1e6, 1) if mean_depth is not None else None,
+        "n_detections": n_detections,
+        "odd_even_sigma": _finite_or_none(events.get("odd_even_sigma"), 2),
+        "odd_even_fraction": _finite_or_none(events.get("odd_even_fraction"), 3),
+        "depth_chi2_red": _finite_or_none(events.get("depth_chi2_red"), 2),
+        "depth_rms_fraction": _finite_or_none(events.get("depth_rms_fraction"), 3),
+        "secondary_snr_half": _finite_or_none(secondary.get("snr_half"), 2),
+        "secondary_snr_best": _finite_or_none(secondary.get("snr"), 2),
+        "secondary_phase": _finite_or_none(secondary.get("phase"), 4),
+        "secondary_depth_ratio": _finite_or_none(ratio, 3),
+        "ingress_frac": _finite_or_none(shape.get("ingress_frac"), 3),
+        "shape_depth_ppm": _finite_or_none(shape_depth * 1e6, 1) if shape_depth is not None else None,
+        "centroid_significance": _finite_or_none(centroid.get("significance"), 2),
+        "centroid_offset_px": _finite_or_none(centroid_mag, 4),
+        "injected_centroid_shift_px": _finite_or_none(
+            float(depth_ppm) * 1e-6 * MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX, 5
+        ) if injection == "blend" else None,
+        "neighbor_offset_px": MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX if injection == "blend" else None,
+        "binary_secondary_ratio": MULTI_YEAR_SECONDARY_RATIO if subtype == "secondary_eclipse" else None,
+        "binary_odd_even_scale": MULTI_YEAR_ODD_EVEN_SCALE if subtype == "odd_even" else None,
+        "v_shape_flat_fraction": MULTI_YEAR_V_SHAPE_FLAT_FRACTION if subtype == "v_shape" else None,
+    }
+
+
+def _rate_row(cases: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    n = len(cases)
+    recovered = sum(1 for c in cases if c.get("recovered"))
+    detected = sum(1 for c in cases if c.get("detected"))
+    rejected = sum(1 for c in cases if c.get("rejected"))
+    labels = Counter(str(c.get("label") or "unknown") for c in cases)
+    return {
+        **extra,
+        "n": n,
+        "recovered": recovered,
+        "rate": (recovered / n) if n else None,
+        "detected": detected,
+        "detection_rate": (detected / n) if n else None,
+        "rejected": rejected,
+        "rejection_rate": (rejected / n) if n else None,
+        "label_counts": dict(sorted(labels.items())),
+    }
+
+
+def _transit_bin_key(n_transits: int) -> str | None:
+    for tb in MULTI_YEAR_TRANSIT_BINS:
+        if n_transits >= tb["min"] and (tb["max"] is None or n_transits <= tb["max"]):
+            return tb["key"]
+    return None
+
+
+def _summarize_multi_year_cases(
+    cases: list[dict[str, Any]],
+    depth_values: tuple[float, ...],
+    subtypes: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "overall": _rate_row(cases),
+        "by_depth": [
+            _rate_row([c for c in cases if abs(float(c.get("injected_depth_ppm") or 0.0) - d) < 1e-9],
+                      depth_ppm=d)
+            for d in depth_values
+        ],
+        "by_period": [
+            _rate_row([c for c in cases if c.get("period_bin") == pb["key"]],
+                      period_bin=pb["key"], period_min_days=pb["lo"], period_max_days=pb["hi"])
+            for pb in MULTI_YEAR_PERIOD_BINS
+        ],
+        "by_transits": [
+            _rate_row([c for c in cases if _transit_bin_key(int(c.get("n_transits") or 0)) == tb["key"]],
+                      transits_bin=tb["key"], min_transits=tb["min"], max_transits=tb["max"])
+            for tb in MULTI_YEAR_TRANSIT_BINS
+        ],
+    }
+    if subtypes:
+        summary["by_subtype"] = [
+            _rate_row([c for c in cases if c.get("binary_subtype") == s], subtype=s)
+            for s in subtypes
+        ]
+    return summary
+
+
+def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[str, Any]:
+    t_start = time.time()
+    records = json.loads(VETTED_RAW_PATH.read_text()) if VETTED_RAW_PATH.exists() else []
+    stars = _select_multi_year_stars(records, n_stars=n_stars)
+    method_base = (
+        "Real cached multi-year SPOC light curves are injected with periodic signals, re-flattened per "
+        "sector with the survey 0.75 d detrending filter, and vetted and classified at the injected "
+        "ephemeris with the extended-baseline code (transit.vet_transit_signal + classify_candidate). "
+        "Ephemerides are known here, so this tests multi-year vetting and classification sensitivity; "
+        "period discovery is tested separately by the single-sector blind BLS injection test."
+    )
+    planet_method = (
+        "Trapezoidal planets at 300, 600 and 1200 ppm with the survey duration law, periods 3.7-29.7 d "
+        "(period bins 3-5, 5-10, 10-20 and 20-40 d; 4, 7-8, 12-16 and 22-26 covered transits). "
+        "Recovered means labelled planet_candidate; detected means event depth SNR >= 7.5 with at least "
+        "two individually detected epochs."
+    )
+    binary_method = (
+        "Eclipsing-binary false positives at 3000, 6000 and 12000 ppm with three channels: secondary "
+        "eclipses at phase 0.5 with 30% of the primary depth, odd/even alternating depths (100%/55%), "
+        "and grazing V-shaped eclipses (flat-bottom fraction 0.02). Recovered means labelled "
+        "eclipsing_binary_candidate; rejected means not labelled planet_candidate."
+    )
+    blend_method = (
+        "Blend false positives at 3000, 6000, 12000 and 24000 ppm: diluted transit-like dips with an "
+        "in-transit photocenter shift equal to observed depth x 3.0 pixels (a neighbour 63 arcsec from "
+        "the target; light-curve centroid channel only, with no Gaia neighbour metadata). Recovered "
+        "means labelled blend_candidate; rejected means not labelled planet_candidate."
+    )
+    blocks = {
+        "planet": {"method": planet_method, "summary": _summarize_multi_year_cases([], MULTI_YEAR_PLANET_DEPTHS_PPM),
+                   "cases": [], "runtime_s": 0.0},
+        "binary": {"method": binary_method,
+                   "summary": _summarize_multi_year_cases([], MULTI_YEAR_BINARY_DEPTHS_PPM, MULTI_YEAR_BINARY_SUBTYPES),
+                   "cases": [], "runtime_s": 0.0},
+        "blend": {"method": blend_method, "summary": _summarize_multi_year_cases([], MULTI_YEAR_BLEND_DEPTHS_PPM),
+                  "cases": [], "runtime_s": 0.0},
+    }
+    if not stars:
+        log.warning("Multi-year injection skipped: no quiet extended stars with cached sectors.")
+        return {
+            "method": "skipped: " + method_base, "stars": [], "ephemerides": [],
+            "planet": blocks["planet"], "binary": blocks["binary"], "blend": blocks["blend"],
+            "runtime_s": time.time() - t_start,
+        }
+
+    star_infos: list[dict[str, Any]] = []
+    ephemerides: list[dict[str, Any]] = []
+    cases: dict[str, list[dict[str, Any]]] = {"planet": [], "binary": [], "blend": []}
+    elapsed = {"planet": 0.0, "binary": 0.0, "blend": 0.0}
+    for si, star in enumerate(stars):
+        procs, stitched = _load_multi_year_curve(star)
+        if not procs or stitched is None:
+            log.warning("Multi-year injection star %s skipped: cached sectors unavailable", star.get("id"))
+            continue
+        loaded_sectors = sorted(int(p["meta"].get("sector") or 0) for p in procs)
+        star = dict(star)
+        star["sectors"] = loaded_sectors
+        star["baseline_years"] = float(stitched["baseline_days"]) / 365.25
+        radius = (star.get("stellar") or {}).get("radius_rsun")
+        star_infos.append({
+            "id": star["id"], "tic": int(star["tic"]), "label": star.get("label"),
+            "sectors": loaded_sectors, "n_sectors": len(loaded_sectors),
+            "baseline_years": round(star["baseline_years"], 2),
+            "n_points": int(stitched["n_points"]),
+            "flat_scatter_ppm": round(float(star.get("flat_scatter_ppm") or 0.0), 1),
+            "radius_rsun": _finite_or_none(radius, 3),
+        })
+        for ephem in _plan_multi_year_ephemerides(star, stitched, si):
+            ephemerides.append({
+                "star_id": star["id"], "tic": int(star["tic"]),
+                "period_bin": ephem["period_bin"],
+                "period_days": round(ephem["period_days"], 4),
+                "duration_hours": round(ephem["duration_hours"], 2),
+                "n_transits_full": ephem["n_transits_full"],
+                "n_transits_covered": ephem["n_transits_covered"],
+            })
+            for depth_ppm in MULTI_YEAR_PLANET_DEPTHS_PPM:
+                t1 = time.time()
+                case = _run_multi_year_case(star, procs, ephem, "planet", depth_ppm, None, cfg)
+                elapsed["planet"] += time.time() - t1
+                cases["planet"].append(case)
+                log.info("  multi-year planet %s TIC %d P=%.2f d depth %.0f ppm -> %s (%s)",
+                         star["id"], star["tic"], case["injected_period_days"], depth_ppm,
+                         case["label"], ",".join(case["hard_flags"]) or "no hard flag")
+            for subtype in MULTI_YEAR_BINARY_SUBTYPES:
+                for depth_ppm in MULTI_YEAR_BINARY_DEPTHS_PPM:
+                    t1 = time.time()
+                    case = _run_multi_year_case(star, procs, ephem, "binary", depth_ppm, subtype, cfg)
+                    elapsed["binary"] += time.time() - t1
+                    cases["binary"].append(case)
+                    log.info("  multi-year binary %s TIC %d %s P=%.2f d depth %.0f ppm -> %s (%s)",
+                             star["id"], star["tic"], subtype, case["injected_period_days"], depth_ppm,
+                             case["label"], ",".join(case["hard_flags"]) or "no hard flag")
+            for depth_ppm in MULTI_YEAR_BLEND_DEPTHS_PPM:
+                t1 = time.time()
+                case = _run_multi_year_case(star, procs, ephem, "blend", depth_ppm, None, cfg)
+                elapsed["blend"] += time.time() - t1
+                cases["blend"].append(case)
+                log.info("  multi-year blend %s TIC %d P=%.2f d depth %.0f ppm -> %s (%s)",
+                         star["id"], star["tic"], case["injected_period_days"], depth_ppm,
+                         case["label"], ",".join(case["hard_flags"]) or "no hard flag")
+
+    blocks["planet"] = {
+        "method": planet_method,
+        "summary": _summarize_multi_year_cases(cases["planet"], MULTI_YEAR_PLANET_DEPTHS_PPM),
+        "cases": cases["planet"], "runtime_s": elapsed["planet"],
+    }
+    blocks["binary"] = {
+        "method": binary_method,
+        "summary": _summarize_multi_year_cases(
+            cases["binary"], MULTI_YEAR_BINARY_DEPTHS_PPM, MULTI_YEAR_BINARY_SUBTYPES),
+        "cases": cases["binary"], "runtime_s": elapsed["binary"],
+    }
+    blocks["blend"] = {
+        "method": blend_method,
+        "summary": _summarize_multi_year_cases(cases["blend"], MULTI_YEAR_BLEND_DEPTHS_PPM),
+        "cases": cases["blend"], "runtime_s": elapsed["blend"],
+    }
+    runtime = time.time() - t_start
+    log.info("Multi-year injection: planet %s; binary %s; blend %s (%.0f s)",
+             blocks["planet"]["summary"]["overall"],
+             blocks["binary"]["summary"]["overall"],
+             blocks["blend"]["summary"]["overall"], runtime)
+    return {
+        "method": method_base,
+        "stars": star_infos,
+        "ephemerides": ephemerides,
+        "planet": blocks["planet"],
+        "binary": blocks["binary"],
+        "blend": blocks["blend"],
+        "runtime_s": runtime,
+    }
+
+
 def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, Any]:
     config.ensure_dirs()
     if VALIDATION_PATH.exists() and not force:
         try:
             old = json.loads(VALIDATION_PATH.read_text())
-            if old.get("positive_control", {}).get("cases") and old.get("injection_recovery", {}).get("cases"):
+            my = old.get("multi_year_injection") or {}
+            if (
+                old.get("positive_control", {}).get("cases")
+                and old.get("injection_recovery", {}).get("cases")
+                and (my.get("planet") or {}).get("cases")
+                and (my.get("binary") or {}).get("cases")
+                and (my.get("blend") or {}).get("cases")
+            ):
                 log.info("Validation results already exist (use force=True to rerun).")
                 return old
         except Exception:
@@ -207,15 +774,19 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
     pc = _positive_control(cfg)
     log.info("Running injection-recovery tests ...")
     inj = _injection_recovery(cfg)
+    log.info("Running multi-year baseline and false-positive injections ...")
+    multi_year = _multi_year_injection(cfg)
     out = {
         "generated_at": utc_now_iso(),
         "pipeline": "OSO transit search (same functions as the survey)",
         "survey_name": cfg.name,
         "positive_control": pc,
         "injection_recovery": inj,
+        "multi_year_injection": multi_year,
         "notes": [
             "These tests check that the search and vetting code recover signals it should find; they do not validate individual new candidates.",
             "Single-sector injection tests use the same primary sector and BLS grid as the first-pass survey.",
+            "Multi-year injection tests inject known ephemerides into real multi-year light curves and measure extended-baseline vetting and classification; they do not rerun period discovery. Blend recovery tests the light-curve centroid channel only (Gaia-neighbour and pixel-level checks are separate).",
         ],
     }
     VALIDATION_PATH.write_text(json.dumps(json_clean(out), indent=1))

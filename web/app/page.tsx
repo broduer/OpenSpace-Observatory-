@@ -15,6 +15,7 @@ import { SkyMap } from "@/components/SkyMap";
 import { SignalCard } from "@/components/SignalCard";
 import { CandidateExplorer } from "@/components/CandidateExplorer";
 import { PixelCheckCard } from "@/components/PixelCheck";
+import { MultiYearValidation } from "@/components/MultiYearValidation";
 import {
   LABEL_ORDER,
   aliasRelationLabel,
@@ -97,6 +98,7 @@ export default function HomePage() {
   const pc = validation?.positive_control?.summary ?? null;
   const pcCases = validation?.positive_control?.cases ?? [];
   const inj = validation?.injection_recovery?.summary ?? null;
+  const multiYear = validation?.multi_year_injection ?? null;
 
   const recentPlanets = [...(recent?.planets ?? [])].sort((a, b) =>
     String(b.disc_pubdate ?? "").localeCompare(String(a.disc_pubdate ?? "")),
@@ -826,8 +828,9 @@ export default function HomePage() {
               <h2 className="font-display text-3xl text-mist-50 sm:text-4xl">Does the search work?</h2>
               <p className="mt-3 text-sm leading-relaxed text-mist-400">
                 Before trusting the list, we ran the same search code on known planets and on real light curves
-                with fake transits added. Recovery means finding the right period within 2% at the detection
-                threshold.
+                with fake transits added. Single-sector recovery means finding the right period within 2% at the
+                detection threshold. The multi-year test injects planets, binaries and blends into four real
+                multi-year light curves and publishes recovery rates by depth, period and transit count.
               </p>
               <Link href="/methods#validation" className="link-underline mt-4 inline-block text-sm font-semibold text-mist-100">
                 See the validation detail
@@ -899,6 +902,22 @@ export default function HomePage() {
                   <p className="mt-2 text-sm text-mist-400">Validation run pending.</p>
                 )}
               </div>
+            </div>
+
+            <div className="border-t hairline pt-6 lg:col-span-12">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-display text-2xl text-mist-50">Multi-year baseline and false positives</h3>
+                <Link href="/methods#validation" className="link-underline text-xs font-semibold text-mist-300">
+                  Full breakdowns and method
+                </Link>
+              </div>
+              <p className="mb-4 mt-1.5 max-w-3xl text-sm leading-relaxed text-mist-400">
+                Planets, eclipsing binaries and blends were injected into real four-sector light curves with
+                baselines of 5.8&ndash;8.0 years and vetted with the extended-baseline code. Rates below are
+                recovered / injected for planets and flagged as planets, binaries or blends; the detailed tables
+                also show the not-labelled-planet rate for false positives.
+              </p>
+              <MultiYearValidation data={multiYear ?? {}} compact />
             </div>
           </div>
         </div>
