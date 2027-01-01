@@ -1078,7 +1078,8 @@ export default function MethodsPage() {
               are labelled planet candidates). The pixel-level difference-image channel recovers 64/64 on
               its 64-case single-sector subset, a noisy repeat that adds shot noise to the injected component
               gives the same 64/64, and a real-neighbour repeat that adds a continuous source with its own
-              out-of-transit flux and shot noise (flux ratio 2, shifted target PSF) gives{" "}
+              out-of-transit flux and shot noise (flux ratio 2, shifted target PSF; the added source dims by
+              depth &times; (1 + ratio) / ratio so the total aperture dip matches the labeled depth) gives{" "}
               {realNeighborOverall ? `${realNeighborOverall.pixel_recovered}/${realNeighborOverall.n}` : "64/64"}{" "}
               off-target with {realNeighborControls ? `${realNeighborControls.off_target_flags}/${realNeighborControls.n}` : "0/48"}{" "}
               on-target controls flagged ({realNeighborControls ? `${realNeighborControls.detected}/${realNeighborControls.n}` : "48/48"}{" "}
@@ -1093,7 +1094,10 @@ export default function MethodsPage() {
               and 4 quiet multi-year curves; it is not the full 356-star survey, covers only{" "}
               {surveyNull ? `${surveyNull.grid?.pmin_days ?? 0.5}-${surveyNull.grid?.pmax_days ?? 13} d` : "0.5-13 d"}{" "}
               on the single-sector grid and 30-minute/factor-200 sampling on the 4-curve multi-year grid, and
-              cannot separate real weak astrophysical signals from algorithmic false alarms.
+              cannot separate real weak astrophysical signals from algorithmic false alarms. The survey subset
+              was cut to cached weak-signal sectors because a full 356-star run at ~4 s per curve would take
+              roughly 25 minutes, above the ~10-minute stage cap; the multi-year null grid uses only the 4 quiet
+              multi-year curves available to the multi-year block.
             </p>
           </li>
           <li className="panel min-w-0 rounded-2xl p-5">

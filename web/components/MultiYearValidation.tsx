@@ -368,15 +368,18 @@ function NullPeriodSearchBlock({ data }: { data?: ValidationNullPeriodSearch | n
         Survey grid: {survey.grid?.n_periods_min?.toLocaleString("en-US") ?? "—"}–
         {survey.grid?.n_periods_max?.toLocaleString("en-US") ?? "—"} trial periods per curve
         ({(survey.grid?.total_trial_periods ?? 0).toLocaleString("en-US")} total); top SNR median{" "}
-        {num(survey.top_snr_median, 1)}, max {num(survey.top_snr_max, 1)}; runtime {Math.round(survey.runtime_s ?? 0)} s.
+        {num(survey.top_snr_median, 2)}, max {num(survey.top_snr_max, 1)}; runtime {Math.round(survey.runtime_s ?? 0)} s.
         Coarse multi-year grid: {globalGrid?.grid?.n_periods_min?.toLocaleString("en-US") ?? "—"} trial periods per
-        curve; top SNR median {num(globalGrid?.top_snr_median, 1)}, max {num(globalGrid?.top_snr_max, 1)}; runtime{" "}
+        curve; top SNR median {num(globalGrid?.top_snr_median, 2)}, max {num(globalGrid?.top_snr_max, 2)}; runtime{" "}
         {Math.round(globalGrid?.runtime_s ?? 0)} s. Total runtime {Math.round(data.runtime_s ?? 0)} s.{" "}
         Limits: the survey grid covers only the {survey.n_stars} weak-signal stars' {survey.n_curves} cached
         single-sector curves (not the full 356-star survey) and 0.5-13 d; the multi-year grid uses only{" "}
         {globalGrid?.n_curves ?? "—"} unmodified curves on the coarse 30-minute, factor-200, one-duration grid.
-        Unmodified real curves may contain real weak astrophysical signals or variability that a period search
-        cannot separate from algorithmic false alarms; this calibration does not confirm any candidate.
+        The survey subset was cut to cached weak-signal sectors because a full 356-star run at the measured
+        ~4 s per curve would take roughly 25 minutes, above the ~10-minute stage cap; the multi-year grid uses
+        only the quiet multi-year curves available to this block. Unmodified real curves may contain real weak
+        astrophysical signals or variability that a period search cannot separate from algorithmic false
+        alarms; this calibration does not confirm any candidate.
         Percentages are truncated.
       </p>
     </section>
@@ -853,7 +856,7 @@ export function MultiYearValidation({ data, compact = false }: { data: MultiYear
                     </span>
                   ))}
                   coarse multi-year grid {globalNull?.n_curves ?? "—"} curves: top SNR max{" "}
-                  {num(globalNull?.top_snr_max, 1)}; runtime {Math.round(data.null_period_search?.runtime_s ?? 0)} s.
+                  {num(globalNull?.top_snr_max, 2)}; runtime {Math.round(data.null_period_search?.runtime_s ?? 0)} s.
                   Not the full 356-star survey; real weak signals cannot be separated from false alarms.
                 </p>
               ) : null}

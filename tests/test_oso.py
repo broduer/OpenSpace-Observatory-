@@ -2683,7 +2683,9 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertEqual(real["n_cases"], 1)
         self.assertEqual(real["cases"][0]["neighbor_flux_ratio"], 2.0)
         self.assertAlmostEqual(real["cases"][0]["neighbor_in_transit_dimming_fraction"],
-                               12000e-6 / 2.0, places=9)
+                               12000e-6 * 3.0 / 2.0, places=9)
+        self.assertAlmostEqual(real["cases"][0]["neighbor_aperture_depth_fraction"],
+                               12000e-6, places=12)
         self.assertTrue(real["cases"][0]["pixel_recovered"])
         self.assertEqual(real["controls"]["overall"]["n"], 1)
         self.assertEqual(real["controls"]["overall"]["off_target_flags"], 0)
@@ -2842,6 +2844,22 @@ class TestValidationMultiYear(unittest.TestCase):
         c1 = validate._pixel_neighbor_source_injection(
             base, np.zeros(4), 200000.0, psf, 1.0, 120.0, np.random.default_rng(3))
         self.assertGreater(c1[0, 1, 1] - base[0, 1, 1], 130000.0)
+        # Compensated dimming keeps the total aperture fractional dip at the label depth.
+        for ratio in (2.0, 1.0):
+            depth = 0.006
+            frac = validate._real_neighbor_dimming_fraction(depth, ratio)
+            self.assertAlmostEqual(frac, depth * (1.0 + ratio) / ratio, places=15)
+            target = np.zeros((2, 3, 3))
+            target[0] = 200000.0 * psf
+            target[1] = 200000.0 * psf
+            f_inj = validate._pixel_neighbor_source_injection(
+                target, np.array([-frac, 0.0]), 200000.0, psf, ratio, 1e30,
+                np.random.default_rng(5))
+            out_of_transit = float(f_inj[1].sum())
+            in_transit = float(f_inj[0].sum())
+            self.assertAlmostEqual((out_of_transit - in_transit) / out_of_transit, depth, places=9)
+        with self.assertRaises(ValueError):
+            validate._real_neighbor_dimming_fraction(0.006, 0.0)
 
     def test_bin_flux_curve_global_blind_case_and_summary(self):
         t = np.arange(0.0, 2.0, 1.0 / 1440.0)
@@ -2911,19 +2929,28 @@ class TestValidationMultiYear(unittest.TestCase):
 
         peak = types.SimpleNamespace(period=7.1, t0=1.0, duration=0.15, depth=1e-3,
                                      depth_snr=7.8, power=7.8)
-        fake_bls = lambda *a, **k: {"peaks": [peak], "n_periods": 1000, "runtime_s": 0.1}
+        bls_calls = []
+
+        def fake_bls(*a, **k):
+            bls_calls.append(k)
+            return {"peaks": [peak], "n_periods": 1000, "runtime_s": 0.1}
+
         proc = {"time": np.arange(100.0), "flat": np.ones(100), "baseline_days": 20.0,
                 "flat_scatter": 1e-4}
         record = {"id": "OSO-901", "tic": 901001, "label": "weak_signal", "sectors_used": [1, 2]}
         with mock.patch.object(validate.tess, "_load_proc_cache", return_value=proc), \
              mock.patch.object(validate.transit, "find_bls_peaks", fake_bls):
             survey = validate._run_null_survey_grid(config.DEFAULT_CONFIG, [record])
+        self.assertEqual(bls_calls[-1].get("refine_top"), 1)
         self.assertEqual(survey["status"], "ok")
         self.assertEqual((survey["n_curves"], survey["n_stars"], survey["n_sectors"]), (2, 1, 2))
         self.assertEqual(survey["grid"]["total_trial_periods"], 2000)
         self.assertEqual(survey["thresholds"][2]["n_above"], 2)
         self.assertAlmostEqual(survey["thresholds"][2]["rate"], 1.0)
+        self.assertIn("top peak locally refined", survey["method"])
         self.assertIn("not the full 356-star survey", survey["method"])
+        self.assertIn("roughly 25 minutes", survey["method"])
+        self.assertIn("~10-minute stage cap", survey["method"])
         self.assertIn("real weak astrophysical signals", survey["method"])
 
         star = {"id": "OSO-901", "tic": 901001, "label": "weak_signal", "sectors": [1, 2]}
@@ -2934,11 +2961,12 @@ class TestValidationMultiYear(unittest.TestCase):
         with mock.patch.object(validate.tess, "stitch_sectors", return_value=fake_stitched), \
              mock.patch.object(validate.transit, "find_bls_peaks", fake_bls):
             glob = validate._run_null_global_grid(config.DEFAULT_CONFIG, [star], {"OSO-901": (star, procs)})
+        self.assertEqual(bls_calls[-1].get("refine_top"), 0)
         self.assertEqual(glob["status"], "ok")
         self.assertEqual(glob["n_curves"], 1)
         self.assertEqual(glob["grid"]["total_trial_periods"], 1000)
         self.assertEqual(glob["thresholds"][2]["n_above"], 1)
-        self.assertIn("only 4 multi-year curves", glob["method"])
+        self.assertIn("only the 1 quiet multi-year curves from the multi-year star selection", glob["method"])
         with mock.patch.object(validate.tess, "_load_proc_cache", return_value=proc), \
              mock.patch.object(validate.tess, "stitch_sectors", return_value=fake_stitched), \
              mock.patch.object(validate.transit, "find_bls_peaks", fake_bls):
@@ -2948,6 +2976,8 @@ class TestValidationMultiYear(unittest.TestCase):
         self.assertEqual(combined["survey_grid"]["n_curves"], 2)
         self.assertEqual(combined["global_multi_year_grid"]["n_curves"], 1)
         self.assertIn("cannot separate real weak astrophysical", combined["method"])
+        self.assertIn("top-peak local refinement", combined["method"])
+        self.assertIn("roughly 25 minutes", combined["method"])
         empty = validate._empty_null_period_search(config.DEFAULT_CONFIG)
         self.assertEqual(empty["survey_grid"]["status"], "unavailable")
         self.assertEqual(empty["global_multi_year_grid"]["status"], "unavailable")
@@ -3304,7 +3334,9 @@ class TestValidationMultiYear(unittest.TestCase):
             self.assertEqual(real["summary"]["overall"]["n"], 1)
             self.assertTrue(real["cases"][0]["pixel_recovered"])
             self.assertAlmostEqual(real["cases"][0]["neighbor_in_transit_dimming_fraction"],
-                                   12000e-6 / 2.0, places=9)
+                                   12000e-6 * 3.0 / 2.0, places=9)
+            self.assertAlmostEqual(real["cases"][0]["neighbor_aperture_depth_fraction"],
+                                   12000e-6, places=12)
             self.assertEqual(real["controls"]["overall"]["n"], 1)
             self.assertEqual(real["controls"]["overall"]["off_target_flags"], 0)
             self.assertIn(real["controls"]["overall"]["detected"], (0, 1))
@@ -3722,7 +3754,9 @@ class TestValidationWebData(unittest.TestCase):
             self.assertEqual(case["centroid_rejected"], src["rejected"])
             self.assertEqual(case["neighbor_flux_ratio"], 2.0)
             self.assertAlmostEqual(case["neighbor_in_transit_dimming_fraction"],
-                                   float(case["injected_depth_ppm"]) * 1e-6 / 2.0, places=12)
+                                   float(case["injected_depth_ppm"]) * 1e-6 * 3.0 / 2.0, places=12)
+            self.assertAlmostEqual(case["neighbor_aperture_depth_fraction"],
+                                   float(case["injected_depth_ppm"]) * 1e-6, places=12)
             self.assertEqual(case["noise_seed"], 20261230 + 200000 + idx)
             self.assertAlmostEqual(case["timedel_s"], 120.0, places=3)
             self.assertEqual(case["pixel_recovered"], case["verdict"] == "off_target")
@@ -3733,15 +3767,22 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual((overall["n"], overall["pixel_recovered"], overall["centroid_recovered"]), (64, 64, 30))
         self.assertAlmostEqual(overall["pixel_rate"], 1.0)
         self.assertEqual([r["pixel_recovered"] for r in real["summary"]["by_depth"]], [16, 16, 16, 16])
+        for label in validate.MULTI_YEAR_BLEND_DEPTHS_PPM:
+            measured = [float(c["depth_ppm"]) for c in real["cases"]
+                        if abs(float(c["injected_depth_ppm"]) - label) < 1e-9 and c.get("depth_ppm") is not None]
+            self.assertEqual(len(measured), 16)
+            self.assertAlmostEqual(float(np.mean(measured)) / label, 1.0, delta=0.10)
         controls = real["controls"]["overall"]
         self.assertEqual((controls["n"], controls["off_target_flags"], controls["detected"]), (48, 0, 48))
         self.assertAlmostEqual(controls["off_target_rate"], 0.0)
         self.assertAlmostEqual(controls["detection_rate"], 1.0)
-        self.assertAlmostEqual(controls["offset_px_max"], 0.384, places=6)
-        self.assertAlmostEqual(controls["depth_snr_min"], 3.9, places=6)
+        self.assertAlmostEqual(controls["offset_px_max"], 0.256, places=6)
+        self.assertAlmostEqual(controls["depth_snr_min"], 9.2, places=6)
         self.assertEqual(real["cases"][0]["noise_seed"], 20261230 + 200000)
         self.assertIn("own out-of-transit flux", real["method"])
         self.assertIn("independent Gaussian shot noise", real["method"])
+        self.assertIn("injected depth times (1 + flux ratio) / flux ratio", real["method"])
+        self.assertIn("total aperture fractional dip equals the injected depth", real["method"])
         self.assertIn("shifted target PSF, not a measured neighbour PSF", real["method"])
         self.assertIn("flux ratio is assumed", real["method"])
         self.assertIn("formal errors still ignore pixel covariance", real["method"])
@@ -3856,9 +3897,9 @@ class TestValidationWebData(unittest.TestCase):
             self.assertEqual(row["n"], 4)
             self.assertEqual(row["n_above"], above)
             self.assertAlmostEqual(row["rate"], above / 4.0, places=12)
-        self.assertEqual([r["n_above"] for r in survey["thresholds"]], [19, 16, 11, 6, 5])
-        self.assertAlmostEqual(survey["top_snr_min"], 4.51, places=2)
-        self.assertAlmostEqual(survey["top_snr_median"], 5.965, places=2)
+        self.assertEqual([r["n_above"] for r in survey["thresholds"]], [20, 17, 11, 8, 5])
+        self.assertAlmostEqual(survey["top_snr_min"], 4.56, places=2)
+        self.assertAlmostEqual(survey["top_snr_median"], 6.125, places=2)
         self.assertAlmostEqual(survey["top_snr_max"], 13.8, places=2)
         self.assertEqual(survey["grid"]["total_trial_periods"], 1205720)
         self.assertEqual((survey["grid"]["n_periods_min"], survey["grid"]["n_periods_max"]), (15058, 105499))
@@ -3867,10 +3908,14 @@ class TestValidationWebData(unittest.TestCase):
         self.assertEqual([r["n_above"] for r in glob["thresholds"]], [2, 1, 1, 1, 0])
         self.assertAlmostEqual(glob["top_snr_median"], 6.3, places=2)
         self.assertAlmostEqual(glob["top_snr_max"], 8.52, places=2)
-        self.assertIn("4 multi-year curves", glob["method"])
+        self.assertIn("the 4 quiet multi-year curves from the multi-year star selection", glob["method"])
         self.assertIn("factor-200", glob["method"])
         self.assertIn("Full-grid null period-search false-alarm calibration", block["method"])
         self.assertIn("cannot separate real weak astrophysical", block["method"])
+        self.assertIn("top peak locally refined", survey["method"])
+        self.assertIn("roughly 25 minutes", survey["method"])
+        self.assertIn("top-peak local refinement", block["method"])
+        self.assertIn("roughly 25 minutes", block["method"])
         self.assertGreater(block["runtime_s"], 0.0)
 
     def test_noisy_pixel_repeat_and_offset_null_calibration(self):
