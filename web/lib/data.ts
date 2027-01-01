@@ -11,6 +11,7 @@ import type {
   PixelCandidate,
   PixelCheckPayload,
   RecentPlanetsPayload,
+  SingleEventPixelPayload,
   Summary,
   ValidationPayload,
 } from "./types";
@@ -59,6 +60,10 @@ export function getValidation(): ValidationPayload | null {
 
 export function getPixelCheck(): PixelCheckPayload | null {
   return cached("pixel_check", () => readJson<PixelCheckPayload>("pixel_check.json"));
+}
+
+export function getSingleEventPixel(): SingleEventPixelPayload | null {
+  return cached("single_event_pixel", () => readJson<SingleEventPixelPayload>("single_event_pixel.json"));
 }
 
 export function getLongSearch(): LongSearchPayload | null {

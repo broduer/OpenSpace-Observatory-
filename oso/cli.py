@@ -135,6 +135,22 @@ def cmd_pixel(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_pixel_event(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = pixel.run_single_event_pixel_checks(
+            ids=args.id, force=args.force,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    cache = payload.get("cache") or {}
+    log.info(
+        "Single-event pixel check finished in %.0f s: %s; TPF cache %s (%d from cache, %d downloaded, %d on disk)",
+        time.time() - t0, payload["counts"], cache.get("tpf_dir"),
+        cache.get("tpfs_from_cache", 0), cache.get("tpfs_downloaded", 0), cache.get("tpfs_cached_total", 0),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="oso", description="OpenSpace Observatory exoplanet search pipeline")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -211,6 +227,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=None, help="limit candidates (debugging)")
     p.add_argument("--force", action="store_true", help="replace the existing pixel-check file instead of merging")
     p.set_defaults(func=cmd_pixel)
+
+    p = sub.add_parser(
+        "pixel-event",
+        help="pixel-level TPF difference-image check for the single-transit candidate(s)",
+    )
+    p.add_argument("--id", default=None, help="only this OSO id (e.g. OSO-050); comma-separated ids allowed")
+    p.add_argument("--force", action="store_true", help="replace the existing single-event pixel file instead of merging")
+    p.set_defaults(func=cmd_pixel_event)
 
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")

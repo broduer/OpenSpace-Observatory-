@@ -1046,6 +1046,23 @@ export type PixelCheckPayload = {
   candidates: PixelCandidate[];
 };
 
+export type SingleEventPixelCandidate = PixelCandidate & {
+  star_label?: string | null;
+  sector: number;
+  tc_btjd: number;
+  t14_days: number | null;
+  duration_hours: number | null;
+  sectors_used: number[];
+  single_event: boolean;
+  status: string;
+  error?: string | null;
+  sector_errors?: Array<{ sector: number | null; error: string | null }>;
+};
+
+export type SingleEventPixelPayload = Omit<PixelCheckPayload, "candidates"> & {
+  candidates: SingleEventPixelCandidate[];
+};
+
 export type LongSearchEvent = {
   id: string;
   tic: number;

@@ -36,10 +36,12 @@ Survey thresholds live in `oso/config.py`; classification thresholds are in
   target pixel files (TPFs) for the 6 planet candidates (28 sector files), cached
   under `data/cache/pixel/raw/` with their original SPOC names. A cached TPF is
   read directly and never re-downloaded; the results record `tpf_source` per
-  sector and a top-level `cache` block. The multi-year blend pixel channel (§6)
-  uses the Sector 108 TPF of each of the four injection stars (4 additional files,
-  48–58 MB each, cached in the same ignored directory and recorded per star in
-  `results/validation.json`).
+  sector and a top-level `cache` block. The OSO-050 single-event check (§4d) adds
+  its Sector 5 TPF (1 file), and the multi-year blend pixel channel (§6) uses the
+  Sector 108 TPF of each of the four injection stars (4 additional files, 48–58 MB
+  each, cached in the same ignored directory and recorded per star in
+  `results/validation.json`). In this run the cache holds 33 TPF files in total
+  (28 + 1 + 4).
 
 ## 2. Cleaning and detrending
 
@@ -356,6 +358,25 @@ centroid offset is 0.0002 px (0.8σ), its window contains one other flagged star
 of 3, and no existing ephemeris predicts it. With
 R = 0.726 R☉ the implied radius is 0.21 R♃ (2.35 R⊕) if the dip is on the target. This is a
 candidate, not a planet.
+
+**Pixel-level check of OSO-050.** `python -m oso pixel-event` reuses the difference-image
+code and TPF cache of §4c at the single event epoch (period fixed to one epoch, BJD
+1444.062, duration 6.94 h, Sector 5; TIC 682491 TPF cached under
+`data/cache/pixel/raw/`). The same per-pixel linear time + POS_CORR1/2 detrending and
+PSF + gradients + background fit is used, with the 400 random control epochs (at least
+2.5 durations clear of the event) setting the uncertainty rather than transit-to-transit
+scatter. The fitted amplitude is 504 ± 397 ppm (SNR 1.3; formal out-of-transit error
+52 ppm) and the first-order centroid offset is 0.14 ± 0.20 px = 2.8″ ± 4.2″
+(0.67σ); the aperture difference-image depth is 55 ppm. The verdict is **inconclusive**
+with a `low_pixel_snr` warning: the single-epoch pixel amplitude is below the 3σ
+detection threshold, so the minuscule formal error is not a detection and the raw TPF
+noise at one 6.9-hour epoch cannot confirm or rule out whether the 881 ppm light-curve
+dip is on the target. The offset agrees with the target but is unconstrained. Of 187 expected
+in-transit cadences, 159 are used (85.0%), with 24 manual-exclude (quality bit 8) and 4
+other-quality cadences counted and not fitted; there are no data gaps in the transit
+window. The same check is exported to `results/single_event_pixel.json` (and the web
+copy) and shown on the dashboard and `/methods`. This is not evidence for an off-target
+source and does not confirm the candidate.
 
 **Long-period pairing.** Clean events are those with SNR ≥ 7, a passing residual check, no
 common-mode flag, no hard centroid rejection and no existing-ephemeris match. Events matched
@@ -991,6 +1012,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso report     # results/ and web/public/data/
 .venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (cached after first run)
 .venv/bin/python -m oso longsearch # single-transit and long-period search over all cached sectors (no network)
+.venv/bin/python -m oso pixel-event # single-event pixel-level check at the unmatched candidate epoch (uses the TPF cache)
 .venv/bin/python -m oso aliassearch # global period-alias and harmonic search for inconsistent signals (no network)
 .venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z # follow-up dossiers for planet candidates (no network)
 cd web && npm install && npm run build && npm run start
@@ -1004,7 +1026,13 @@ second `oso pixel` run reads them with no network access, and the results log
 Re-running `vet` without `--force` reuses successful cached targets; delete
 `data/cache/vet/` to recompute everything. `oso pixel` writes `results/pixel_check.json`
 and copies it to `web/public/data/`; without `--force` it merges new candidates into
-an existing file, and `--id OSO-001` restricts the run to one candidate. `oso longsearch`
+an existing file, and `--id OSO-001` restricts the run to one candidate. `oso pixel-event`
+reads the unmatched single-transit candidates from `results/longsearch.json`, runs the
+same TPF difference-image code at their event epochs (reading the cached Sector 5 TPF,
+downloading only if missing), and writes `results/single_event_pixel.json` plus the web
+copy; `--id OSO-050` restricts the run and `--force` replaces rather than merges the file.
+It has no debug-limit mode; all selected records are written to the canonical files.
+`oso longsearch`
 reads the cached sectors in `data/cache/proc/` (no network), writes
 `results/longsearch.json` and copies it to `web/public/data/`; `--force` recomputes,
 `--limit N` restricts the run to the first N vetted stars and writes only
@@ -1166,7 +1194,9 @@ are present.
 * Catalogue lookups can fail transiently. Missing catalogue data lowers the chance of
   flagging a known object, so each candidate page lists every check that was tried.
 * The pixel-level check (§4c) is a first-pass localisation screen based on SPOC
-  2-minute TPFs for the planet candidates only: it fits the target PSF plus
+  2-minute TPFs for the planet candidates only, plus the separate single-event check of
+  OSO-050 in §4d (`oso pixel-event`, exported to `results/single_event_pixel.json`): it
+  fits the target PSF plus
   gradients to a local difference image, uses first-order centroid offsets (which
   over-shoot for offsets near a pixel), calibrates errors from at most 400 control
   epochs or the scatter of a few transits, and depends on data coverage. It fits
@@ -1180,7 +1210,10 @@ are present.
   candidates also lose cadences to gaps or fall outside a sector's TPF window. It is not a full PRF or multi-source fit, and an
   `on_target` verdict does not confirm a signal. OSO-001 is inconclusive at pixel
   level; the other five candidates are either `on_target` at the same precision or
-  inconclusive.
+  inconclusive. For OSO-050 the single-event fit is also inconclusive (504 ± 397 ppm,
+  1.3σ; offset 0.14 ± 0.20 px, 0.7σ): one 6.9-hour epoch of raw 2-minute TPF data has
+  far larger control-epoch noise than the detrended light curve, so this check cannot
+  confirm an on-target source and is not an off-target detection.
 * The follow-up dossiers (§4f) are planning aids, not observations or confirmations.
   Transit dates assume a constant period and drift if the period is slightly off or if
   transit-timing variations exist; they should be refined with fresh observations.
@@ -1203,6 +1236,13 @@ are present.
 
 ## 9. Limits at a glance
 
+* **Single-event pixel check is noise-limited:** the OSO-050 Sector 5 difference image
+  gives 504 ± 397 ppm (1.3σ; 400 control epochs; formal error 52 ppm) and an offset of
+  0.14 ± 0.20 px (0.7σ), verdict inconclusive, using 159 of 187 expected in-transit
+  cadences (85.0%; 24 manual exclude, 4 other quality). The 881 ppm light-curve dip is
+  not detected in raw TPF pixels at 3σ, so the test neither confirms an on-target source
+  nor rules one out; the formal error is not used as the verdict and no candidate is
+  confirmed.
 * **Shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold:** the
   injected centroid shift is 0.009-0.018 px, so the light-curve centroid channel
   recovers 0/32 of these cases (all 32 are labelled `planet_candidate`). The

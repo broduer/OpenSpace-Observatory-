@@ -83,6 +83,11 @@ export function SiteFooter() {
                 Download pixel-check data (JSON)
               </a>
             </li>
+            <li>
+              <a href="/data/single_event_pixel.json" className="inline-block py-1 transition-colors hover:text-signal-300">
+                Download single-event pixel check (JSON)
+              </a>
+            </li>
           </ul>
         </div>
       </div>

@@ -1045,6 +1045,136 @@ class TestPixelCheck(unittest.TestCase):
             self.assertEqual(comb["verdict"], "off_target")
             self.assertTrue(any(f["code"] == "off_target_dimming" for f in comb["flags"]))
 
+    def test_single_epoch_measure_sector_uses_one_epoch(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "single.fits"
+            _write_synthetic_tpf(path, depth=0.003, t0=2.5, n_days=6.0, ny=13, nx=11)
+            tpf = pixel.read_tpf(path)
+            sec = pixel.measure_sector(
+                tpf, None, 2.5, 0.2, sector=1, n_controls=100,
+                rng=np.random.default_rng(5),
+            )
+            self.assertEqual(sec["status"], "ok")
+            self.assertEqual(sec["calibration"], "control_epochs")
+            self.assertEqual(sec["n_predicted_transits"], 1)
+            self.assertEqual(sec["n_transits"], 1)
+            self.assertEqual(sec["transits"][0]["epoch"], 0)
+            self.assertAlmostEqual(sec["transits"][0]["tc"], 2.5, places=9)
+            self.assertAlmostEqual(sec["amplitude_ppm"], 3000.0, delta=120.0)
+            self.assertGreater(sec["amplitude_snr"], 20.0)
+            self.assertLess(sec["offset_px"], 0.15)
+            comb = pixel.combine_sector_results([sec])
+            self.assertEqual(comb["verdict"], "on_target")
+            not_cov = pixel.measure_sector(
+                tpf, None, 50.0, 0.2, sector=2, n_controls=20,
+            )
+            self.assertEqual(not_cov["status"], "not_covered")
+            self.assertEqual(not_cov["n_predicted_transits"], 0)
+            self.assertIn("event epoch", not_cov["note"])
+
+    def test_check_single_event_uses_cached_tpf_without_network(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            _write_synthetic_tpf(raw / fname, depth=0.003, t0=2.5, n_days=6.0)
+            rec = {"id": "OSO-050", "tic": 42, "star_label": "inconsistent_signal",
+                   "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2}
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                out = pixel.check_single_event(rec, n_controls=60)
+            self.assertEqual(out["status"], "ok")
+            self.assertEqual(out["verdict"], "on_target")
+            self.assertTrue(out["single_event"])
+            self.assertEqual(out["sectors_used"], [1])
+            self.assertEqual(out["n_transits"], 1)
+            self.assertEqual(len(out["sectors"]), 1)
+            self.assertEqual(out["sectors"][0]["tpf_source"], "cache")
+            self.assertEqual(out["sectors"][0]["tpf_file"], fname)
+            self.assertAlmostEqual(out["amplitude_ppm"], 3000.0, delta=150.0)
+            bad = pixel.check_single_event({"id": "OSO-999", "tic": 42})
+            self.assertEqual(bad["status"], "error")
+            self.assertEqual(bad["verdict"], "no_data")
+            empty_raw = pathlib.Path(td) / "empty"
+            empty_raw.mkdir()
+            with mock.patch.object(pixel, "RAW_DIR", empty_raw), \
+                 mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                unavailable = pixel.check_single_event(rec, n_controls=20)
+            self.assertEqual(unavailable["status"], "error")
+            self.assertEqual(unavailable["verdict"], "no_data")
+            self.assertEqual(unavailable["sectors"][0]["tpf_source"], "error")
+            self.assertEqual(len(unavailable["sector_errors"]), 1)
+            self.assertIn("no SPOC 2-minute target pixel file", unavailable["sector_errors"][0]["error"])
+
+    def test_single_event_pixel_payload_and_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results, web, raw = root / "results", root / "web", root / "raw"
+            for d in (results, web, raw):
+                d.mkdir(parents=True)
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            _write_synthetic_tpf(raw / fname, depth=0.003, t0=2.5, n_days=6.0)
+            (results / "longsearch.json").write_text(json.dumps({
+                "survey_name": "test",
+                "single_transit_candidates": [
+                    {"id": "OSO-050", "tic": 42, "star_label": "inconsistent_signal",
+                     "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2},
+                ],
+            }))
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(config, "RESULTS_DIR", results), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web), \
+                 mock.patch.object(pixel, "http_get", side_effect=AssertionError("network used")), \
+                 mock.patch.object(cli.logging, "basicConfig"):
+                self.assertEqual(cli.main(["pixel-event", "--id", "OSO-050"]), 0)
+                with self.assertRaises(SystemExit) as ctx:
+                    cli.main(["pixel-event", "--id", "OSO-999"])
+                self.assertIn("no matching single-transit candidates", str(ctx.exception))
+            path = results / "single_event_pixel.json"
+            payload = json.loads(path.read_text())
+            self.assertEqual((web / "single_event_pixel.json").read_text(), path.read_text())
+            self.assertEqual(payload["method"], pixel.SINGLE_EVENT_METHOD)
+            self.assertEqual(payload["quality_policy"], pixel.QUALITY_POLICY)
+            self.assertEqual(payload["counts"], {
+                "checked": 1, "on_target": 1, "off_target": 0, "inconclusive": 0, "no_data": 0,
+            })
+            self.assertEqual(payload["cache"]["tpfs_from_cache"], 1)
+            self.assertEqual(payload["cache"]["tpfs_downloaded"], 0)
+            cand = payload["candidates"][0]
+            self.assertEqual((cand["id"], cand["sector"], cand["status"]), ("OSO-050", 1, "ok"))
+            self.assertEqual(cand["verdict"], "on_target")
+            self.assertTrue(cand["single_event"])
+            self.assertEqual(cand["sectors_used"], [1])
+            self.assertEqual(cand["sectors"][0]["tpf_source"], "cache")
+            self.assertEqual(cand["sectors"][0]["tpf_file"], fname)
+            self.assertEqual(cand["in_transit"]["used"], cand["sectors"][0]["in_transit_used"])
+            self.assertAlmostEqual(cand["amplitude_ppm"], 3000.0, delta=150.0)
+
+            # Merging keeps earlier candidates; --force replaces the file.
+            ls = json.loads((results / "longsearch.json").read_text())
+            ls["single_transit_candidates"].append({
+                "id": "OSO-051", "tic": 42, "star_label": "inconsistent_signal",
+                "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2,
+            })
+            (results / "longsearch.json").write_text(json.dumps(ls))
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(config, "RESULTS_DIR", results), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web), \
+                 mock.patch.object(pixel, "http_get", side_effect=AssertionError("network used")), \
+                 mock.patch.object(cli.logging, "basicConfig"):
+                self.assertEqual(cli.main(["pixel-event", "--id", "OSO-051"]), 0)
+                merged = json.loads(path.read_text())
+                self.assertEqual([c["id"] for c in merged["candidates"]], ["OSO-050", "OSO-051"])
+                self.assertEqual(cli.main(["pixel-event", "--id", "OSO-051", "--force"]), 0)
+                forced = json.loads(path.read_text())
+                self.assertEqual([c["id"] for c in forced["candidates"]], ["OSO-051"])
+                self.assertEqual((web / "single_event_pixel.json").read_text(), path.read_text())
+
+            with tempfile.TemporaryDirectory() as empty_td:
+                with mock.patch.object(config, "RESULTS_DIR", pathlib.Path(empty_td)):
+                    with self.assertRaises(FileNotFoundError):
+                        pixel.run_single_event_pixel_checks()
+
     def test_synthetic_null_is_inconclusive(self):
         with tempfile.TemporaryDirectory() as td:
             path = pathlib.Path(td) / "null.fits"
@@ -1462,6 +1592,81 @@ class TestPixelWebData(unittest.TestCase):
         self.assertEqual(cache["tpfs_from_cache"], cache["tpfs_cached_total"])
         self.assertEqual(cache["tpfs_unavailable"], 0)
         self.assertGreaterEqual(cache["tpfs_cached_total"], 28)
+
+
+class TestSingleEventPixelWebData(unittest.TestCase):
+    """Repo-level checks that the OSO-050 single-event pixel check is current."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.results = json.loads((config.RESULTS_DIR / "single_event_pixel.json").read_text())
+        cls.web = json.loads((config.WEB_DATA_DIR / "single_event_pixel.json").read_text())
+        cls.longsearch = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        cls.candidate = cls.web["candidates"][0]
+
+    def test_web_payload_matches_results_and_schema(self):
+        p = self.web
+        self.assertEqual(self.results, self.web)
+        self.assertEqual(p["method"], pixel.SINGLE_EVENT_METHOD)
+        self.assertEqual(p["quality_policy"], pixel.QUALITY_POLICY)
+        self.assertEqual(p["counts"], {
+            "checked": 1, "on_target": 0, "off_target": 0, "inconclusive": 1, "no_data": 0,
+        })
+        self.assertEqual(p["thresholds"]["detection_snr_min"], pixel.DETECTION_SNR_MIN)
+        self.assertEqual(p["cache"]["tpf_dir"], "data/cache/pixel/raw")
+        self.assertEqual(p["cache"]["tpfs_from_cache"], 1)
+        self.assertEqual(p["cache"]["tpfs_downloaded"], 0)
+        self.assertEqual([c["id"] for c in p["candidates"]], ["OSO-050"])
+        c = self.candidate
+        self.assertTrue(c["single_event"])
+        self.assertEqual((c["tic"], c["sector"], c["status"]), (682491, 5, "ok"))
+        self.assertEqual(c["star_label"], "inconsistent_signal")
+        self.assertEqual(c["sectors_used"], [5])
+        self.assertEqual(c["n_sectors"], 1)
+        self.assertEqual(c["n_sectors_used"], 1)
+        self.assertEqual(c["n_transits"], 1)
+        self.assertEqual(c["sector_errors"], [])
+        self.assertNotIn("planet_confirmed", c)
+        event = next(s for s in self.longsearch["single_transit_candidates"] if s["id"] == "OSO-050")
+        self.assertAlmostEqual(c["tc_btjd"], event["tc_btjd"], places=9)
+        self.assertAlmostEqual(c["duration_hours"], event["duration_hours"], places=9)
+        self.assertAlmostEqual(c["tc_btjd"], 1444.062, delta=0.01)
+        self.assertAlmostEqual(c["duration_hours"], 6.94, delta=0.3)
+
+    def test_oso050_sector5_pixel_result(self):
+        c = self.candidate
+        self.assertEqual(c["verdict"], "inconclusive")
+        self.assertAlmostEqual(c["amplitude_ppm"], 503.74, delta=2.0)
+        self.assertAlmostEqual(c["amplitude_err_ppm"], 397.08, delta=2.0)
+        self.assertAlmostEqual(c["amplitude_snr"], 1.269, delta=0.02)
+        self.assertLess(c["amplitude_snr"], pixel.DETECTION_SNR_MIN)
+        self.assertAlmostEqual(c["offset_px"], 0.1365, delta=0.003)
+        self.assertAlmostEqual(c["offset_err_px"], 0.2030, delta=0.003)
+        self.assertAlmostEqual(c["offset_snr"], 0.672, delta=0.02)
+        self.assertIn("low_pixel_snr", [f["code"] for f in c["flags"]])
+        self.assertEqual(len(c["sectors"]), 1)
+        sec = c["sectors"][0]
+        self.assertEqual((sec["sector"], sec["status"], sec["calibration"]), (5, "ok", "control_epochs"))
+        self.assertEqual((sec["n_transits"], sec["n_predicted_transits"], sec["n_controls"]), (1, 1, 400))
+        self.assertEqual(sec["tpf_file"],
+                         "tess2018319095959-s0005-0000000000682491-0125-s_tp.fits")
+        self.assertEqual(sec["tpf_source"], "cache")
+        self.assertAlmostEqual(sec["formal_amplitude_err_ppm"], 51.66, delta=0.5)
+        self.assertLess(sec["formal_amplitude_err_ppm"], c["amplitude_err_ppm"])
+        self.assertAlmostEqual(sec["aperture_depth_ppm"], 54.80, delta=1.0)
+        self.assertAlmostEqual(sec["pixel_scale_arcsec"], 20.566, delta=0.01)
+        it = c["in_transit"]
+        self.assertEqual(
+            (it["expected"], it["used"], it["missing_data_gap"], it["manual_exclude"], it["other_quality"]),
+            (187, 159, 0, 24, 4),
+        )
+        self.assertEqual((it["no_pointing"], it["invalid_flux"]), (0, 0))
+        self.assertAlmostEqual(it["coverage"], 159 / 187, places=9)
+        self.assertEqual(
+            it["used"] + it["missing_data_gap"] + it["manual_exclude"]
+            + it["other_quality"] + it["no_pointing"] + it["invalid_flux"],
+            it["expected"],
+        )
 
 
 class TestLongSearch(unittest.TestCase):

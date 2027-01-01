@@ -33,7 +33,7 @@ import urllib.parse
 import warnings
 from collections import Counter
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 from astropy.io import fits
@@ -86,6 +86,14 @@ METHOD = (
     "background fit for amplitude A and offset (-B/A, -C/A); uncertainty from "
     "random control epochs (few transits) or transit-to-transit scatter (>=4 "
     "transits); inverse-variance sector combination."
+)
+
+SINGLE_EVENT_METHOD = (
+    "SPOC 2-minute target pixel file; one local difference image at the single-event "
+    "epoch with per-pixel linear time + POS_CORR1/2 detrending; PSF + gradients + "
+    "background fit for amplitude A and offset (-B/A, -C/A); uncertainty from random "
+    "control epochs plus the formal out-of-transit covariance; the same detection, "
+    "off-target and coverage rules as the periodic pixel check."
 )
 
 
@@ -394,7 +402,7 @@ def _shift_and_errors(coef: np.ndarray, cov: np.ndarray) -> dict[str, float | No
 
 def measure_sector(
     tpf: dict[str, Any],
-    period: float,
+    period: float | None,
     t0: float,
     duration: float,
     sector: int | None = None,
@@ -402,7 +410,7 @@ def measure_sector(
     rng: np.random.Generator | None = None,
     region: np.ndarray | None = None,
 ) -> dict[str, Any]:
-    """Measure the PSF difference image for every predicted transit in one sector."""
+    """Measure predicted transits in one sector, or one epoch when period is None."""
     t = np.asarray(tpf["time"], dtype=float)
     f = np.asarray(tpf["flux"], dtype=float)
     aperture = np.asarray(tpf["aperture"], dtype=bool)
@@ -421,14 +429,18 @@ def measure_sector(
     raw_flux_ok = np.asarray(tpf.get("raw_flux_ok", []), dtype=bool)
     has_raw = len(raw_time) > 0 and len(raw_time) == len(raw_quality) == len(raw_flux_ok)
 
-    k_min = int(math.floor((t[0] - t0) / period)) - 1
-    k_max = int(math.ceil((t[-1] - t0) / period)) + 1
     epochs = []
-    for k in range(k_min, k_max + 1):
-        tc = t0 + k * period
-        if tc < t[0] - 0.5 * duration or tc > t[-1] + 0.5 * duration:
-            continue
-        epochs.append((k, tc))
+    if period is None:
+        if t[0] - 0.5 * duration <= t0 <= t[-1] + 0.5 * duration:
+            epochs.append((0, float(t0)))
+    else:
+        k_min = int(math.floor((t[0] - t0) / period)) - 1
+        k_max = int(math.ceil((t[-1] - t0) / period)) + 1
+        for k in range(k_min, k_max + 1):
+            tc = t0 + k * period
+            if tc < t[0] - 0.5 * duration or tc > t[-1] + 0.5 * duration:
+                continue
+            epochs.append((k, tc))
     real_tcs = [tc for _, tc in epochs]
     transits: list[dict[str, Any]] = []
     coef_rows: list[list[float]] = []
@@ -486,7 +498,11 @@ def measure_sector(
     if not transits:
         if not epochs:
             status = "not_covered"
-            note = "no predicted transit falls inside this sector's TPF coverage"
+            note = (
+                "the event epoch falls outside this sector's TPF coverage"
+                if period is None else
+                "no predicted transit falls inside this sector's TPF coverage"
+            )
         else:
             status = "no_data"
             note = "predicted transit(s) have too few clean in- or out-of-transit cadences (data gaps or quality flags)"
@@ -773,7 +789,7 @@ def combine_sector_results(sectors: Iterable[dict[str, Any]]) -> dict[str, Any]:
     if amp_snr is not None and amp_snr < DETECTION_SNR_MIN:
         flags.append({
             "code": "low_pixel_snr", "severity": "warning",
-            "detail": f"stacked pixel-level dimming SNR is {amp_snr:.1f} (< {DETECTION_SNR_MIN:.1f})",
+            "detail": f"pixel-level dimming SNR is {amp_snr:.1f} (< {DETECTION_SNR_MIN:.1f})",
         })
 
     if not ok or amp["value"] is None:
@@ -848,6 +864,91 @@ def combine_sector_results(sectors: Iterable[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _check_sector(
+    tic: int, sec: int, measure: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Fetch/read one sector TPF, run measure(tpf), and tag source or error info."""
+    tpf_source = "cache" if _local_tpf(tic, sec) is not None else "download"
+    tpf_path: Path | None = None
+    tpf_read = False
+    try:
+        tpf_path = fetch_tpf(tic, sec)
+        tpf = read_tpf(tpf_path)
+        tpf_read = True
+        sec_res = measure(tpf)
+        sec_res["tpf_file"] = tpf_path.name
+        sec_res["tpf_source"] = tpf_source
+    except Exception as exc:
+        # A missing, unreadable or failed TPF counts as unavailable, not as a
+        # cache hit, even if a corrupt local file existed.
+        sec_res = {
+            "sector": sec, "status": "error", "error": str(exc),
+            "n_transits": 0, "transits": [],
+            "tpf_file": tpf_path.name if tpf_path is not None else None,
+            "tpf_source": tpf_source if tpf_read else "error",
+        }
+    return sec_res
+
+
+def _combine_checked_sectors(out: dict[str, Any]) -> dict[str, Any]:
+    out.update(combine_sector_results(out["sectors"]))
+    errors = [s for s in out["sectors"] if s.get("status") == "error"]
+    out["sector_errors"] = [
+        {"sector": s.get("sector"), "error": s.get("error")} for s in errors
+    ]
+    if any(s.get("status") == "ok" for s in out["sectors"]):
+        out["status"] = "ok"
+    elif errors and len(errors) == len(out["sectors"]):
+        out["status"] = "error"
+    else:
+        out["status"] = "no_data"
+    return out
+
+
+def check_single_event(rec: dict[str, Any], n_controls: int = N_CONTROLS) -> dict[str, Any]:
+    """Run the pixel-level difference-image check for one single-transit event."""
+    tic_val = rec.get("tic")
+    try:
+        tic = int(tic_val) if tic_val is not None else None
+    except (TypeError, ValueError):
+        tic = None
+    tc = to_float(rec.get("tc_btjd"))
+    dur_h = to_float(rec.get("duration_hours"))
+    t14_days = to_float(rec.get("t14_days"))
+    if dur_h is None and t14_days is not None:
+        dur_h = t14_days * 24.0
+    if t14_days is None and dur_h is not None:
+        t14_days = dur_h / 24.0
+    sec_val = rec.get("sector")
+    try:
+        sector = int(sec_val) if sec_val is not None else None
+    except (TypeError, ValueError):
+        sector = None
+    out: dict[str, Any] = {
+        "id": rec.get("id"), "tic": tic, "star_label": rec.get("star_label"),
+        "sector": sector, "tc_btjd": tc,
+        "t14_days": t14_days, "duration_hours": dur_h,
+        "sectors_used": [sector] if sector is not None else [],
+        "single_event": True, "sectors": [],
+    }
+    if tic is None or tc is None or dur_h is None or dur_h <= 0 or sector is None:
+        out.update(combine_sector_results([]))
+        out["status"] = "error"
+        out["error"] = "single-event record is missing a valid tic, epoch, duration or sector"
+        out["sector_errors"] = []
+        return out
+    duration = dur_h / 24.0
+
+    def measure(tpf: dict[str, Any]) -> dict[str, Any]:
+        rng = np.random.default_rng(20261229 + 97 * tic + 13 * sector)
+        return measure_sector(
+            tpf, None, tc, duration, sector=sector, n_controls=n_controls, rng=rng,
+        )
+
+    out["sectors"].append(_check_sector(tic, sector, measure))
+    return _combine_checked_sectors(out)
+
+
 def check_candidate(rec: dict[str, Any], n_controls: int = N_CONTROLS) -> dict[str, Any]:
     """Run the pixel-level check for one candidate record."""
     tic = int(rec.get("tic"))
@@ -877,41 +978,14 @@ def check_candidate(rec: dict[str, Any], n_controls: int = N_CONTROLS) -> dict[s
         return out
     duration = dur_h / 24.0
     for sec in sectors_used:
-        tpf_source = "cache" if _local_tpf(tic, sec) is not None else "download"
-        tpf_path: Path | None = None
-        tpf_read = False
-        try:
-            tpf_path = fetch_tpf(tic, sec)
-            tpf = read_tpf(tpf_path)
-            tpf_read = True
+        def measure(tpf: dict[str, Any], sec: int = sec) -> dict[str, Any]:
             rng = np.random.default_rng(20261229 + 97 * tic + 13 * sec)
-            sec_res = measure_sector(
+            return measure_sector(
                 tpf, period, t0, duration, sector=sec, n_controls=n_controls, rng=rng,
             )
-            sec_res["tpf_file"] = tpf_path.name
-            sec_res["tpf_source"] = tpf_source
-        except Exception as exc:
-            # A missing, unreadable or failed TPF counts as unavailable, not as a
-            # cache hit, even if a corrupt local file existed.
-            sec_res = {
-                "sector": sec, "status": "error", "error": str(exc),
-                "n_transits": 0, "transits": [],
-                "tpf_file": tpf_path.name if tpf_path is not None else None,
-                "tpf_source": tpf_source if tpf_read else "error",
-            }
-        out["sectors"].append(sec_res)
-    out.update(combine_sector_results(out["sectors"]))
-    errors = [s for s in out["sectors"] if s.get("status") == "error"]
-    out["sector_errors"] = [
-        {"sector": s.get("sector"), "error": s.get("error")} for s in errors
-    ]
-    if any(s.get("status") == "ok" for s in out["sectors"]):
-        out["status"] = "ok"
-    elif errors and len(errors) == len(out["sectors"]):
-        out["status"] = "error"
-    else:
-        out["status"] = "no_data"
-    return out
+
+        out["sectors"].append(_check_sector(tic, sec, measure))
+    return _combine_checked_sectors(out)
 
 
 # ---------------------------------------------------------------------------
@@ -930,6 +1004,83 @@ def _count_cached_tpfs() -> int:
     if not RAW_DIR.exists():
         return 0
     return int(sum(1 for path in RAW_DIR.glob("*-s_tp.fits") if _TPF_RE.match(path.name)))
+
+
+def _filter_records(
+    records: list[dict[str, Any]], ids: str | Iterable[str] | None, limit: int | None,
+) -> list[dict[str, Any]]:
+    if isinstance(ids, str):
+        wanted = {x.strip() for x in ids.split(",") if x.strip()}
+    elif ids is not None:
+        wanted = {str(x) for x in ids}
+    else:
+        wanted = None
+    if wanted is not None:
+        records = [r for r in records if r.get("id") in wanted]
+    if limit is not None:
+        records = records[: max(0, int(limit))]
+    return records
+
+
+def _load_merged_pixel_results(out_path: Path, force: bool) -> dict[str, dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    if not force and out_path.exists():
+        try:
+            old = json.loads(out_path.read_text())
+            for c in old.get("candidates") or []:
+                if isinstance(c, dict) and c.get("id"):
+                    merged[str(c["id"])] = c
+        except Exception:
+            merged = {}
+    return merged
+
+
+def _build_pixel_payload(
+    survey_name: Any, method: str, cands: list[dict[str, Any]],
+) -> dict[str, Any]:
+    counts = Counter(c.get("verdict") or "no_data" for c in cands)
+    sectors_all = [
+        s for c in cands for s in (c.get("sectors") or []) if isinstance(s, dict)
+    ]
+    cache_info = {
+        "tpf_dir": _cache_dir_label(),
+        "tpfs_from_cache": int(sum(1 for s in sectors_all if s.get("tpf_source") == "cache")),
+        "tpfs_downloaded": int(sum(1 for s in sectors_all if s.get("tpf_source") == "download")),
+        "tpfs_unavailable": int(sum(1 for s in sectors_all if s.get("tpf_source") not in ("cache", "download"))),
+        "tpfs_cached_total": _count_cached_tpfs(),
+    }
+    return {
+        "generated_at": utc_now_iso(),
+        "survey_name": survey_name,
+        "method": method,
+        "nominal_pixel_scale_arcsec": DEFAULT_PIXEL_SCALE,
+        "quality_policy": QUALITY_POLICY,
+        "cache": cache_info,
+        "thresholds": {
+            "detection_snr_min": DETECTION_SNR_MIN,
+            "off_target_snr_min": OFF_TARGET_SNR_MIN,
+            "off_target_min_px": OFF_TARGET_MIN_PX,
+            "partial_coverage_fraction": PARTIAL_COVERAGE_FRAC,
+            "in_frac": IN_FRAC,
+            "out_in": OUT_IN,
+            "out_out": OUT_OUT,
+        },
+        "counts": {
+            "checked": len(cands),
+            "on_target": int(counts.get("on_target", 0)),
+            "off_target": int(counts.get("off_target", 0)),
+            "inconclusive": int(counts.get("inconclusive", 0)),
+            "no_data": int(counts.get("no_data", 0)),
+        },
+        "candidates": cands,
+    }
+
+
+def _write_pixel_payload(out_payload: dict[str, Any], filename: str) -> None:
+    text = json.dumps(json_clean(out_payload), indent=1)
+    for dest in (config.RESULTS_DIR / filename, config.WEB_DATA_DIR / filename):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text)
 
 
 def _read_candidates() -> dict[str, Any]:
@@ -955,28 +1106,11 @@ def run_pixel_checks(
         r for r in records
         if isinstance(r, dict) and r.get("label") == "planet_candidate" and r.get("status") == "ok"
     ]
-    if isinstance(ids, str):
-        wanted = {x.strip() for x in ids.split(",") if x.strip()}
-    elif ids is not None:
-        wanted = {str(x) for x in ids}
-    else:
-        wanted = None
-    if wanted is not None:
-        selected = [r for r in selected if r.get("id") in wanted]
-    if limit is not None:
-        selected = selected[: max(0, int(limit))]
+    selected = _filter_records(selected, ids, limit)
     if not selected:
         raise ValueError("no matching planet candidates to check")
     out_path = config.RESULTS_DIR / "pixel_check.json"
-    merged: dict[str, dict[str, Any]] = {}
-    if not force and out_path.exists():
-        try:
-            old = json.loads(out_path.read_text())
-            for c in old.get("candidates") or []:
-                if isinstance(c, dict) and c.get("id"):
-                    merged[str(c["id"])] = c
-        except Exception:
-            merged = {}
+    merged = _load_merged_pixel_results(out_path, force)
     for rec in selected:
         result = check_candidate(rec, n_controls=n_controls)
         merged[str(result.get("id"))] = result
@@ -990,44 +1124,54 @@ def run_pixel_checks(
             f"{off:.2f}" if off is not None else "n/a",
         )
     cands = sorted(merged.values(), key=lambda c: str(c.get("id") or ""))
-    counts = Counter(c.get("verdict") or "no_data" for c in cands)
-    sectors_all = [
-        s for c in cands for s in (c.get("sectors") or []) if isinstance(s, dict)
+    out_payload = _build_pixel_payload(payload.get("survey_name"), METHOD, cands)
+    _write_pixel_payload(out_payload, "pixel_check.json")
+    return out_payload
+
+
+def _read_longsearch() -> dict[str, Any]:
+    path = config.RESULTS_DIR / "longsearch.json"
+    if not path.exists():
+        raise FileNotFoundError(
+            "No long-search results found. Run `python -m oso longsearch` first."
+        )
+    payload = json.loads(path.read_text())
+    if isinstance(payload, dict):
+        return payload
+    return {"single_transit_candidates": payload}
+
+
+def run_single_event_pixel_checks(
+    ids: str | Iterable[str] | None = None,
+    limit: int | None = None,
+    force: bool = False,
+    n_controls: int = N_CONTROLS,
+) -> dict[str, Any]:
+    """Check single-transit candidates and write results/single_event_pixel.json."""
+    payload = _read_longsearch()
+    records = [
+        r for r in (payload.get("single_transit_candidates") or [])
+        if isinstance(r, dict) and r.get("id")
     ]
-    cache_info = {
-        "tpf_dir": _cache_dir_label(),
-        "tpfs_from_cache": int(sum(1 for s in sectors_all if s.get("tpf_source") == "cache")),
-        "tpfs_downloaded": int(sum(1 for s in sectors_all if s.get("tpf_source") == "download")),
-        "tpfs_unavailable": int(sum(1 for s in sectors_all if s.get("tpf_source") not in ("cache", "download"))),
-        "tpfs_cached_total": _count_cached_tpfs(),
-    }
-    out_payload = {
-        "generated_at": utc_now_iso(),
-        "survey_name": payload.get("survey_name"),
-        "method": METHOD,
-        "nominal_pixel_scale_arcsec": DEFAULT_PIXEL_SCALE,
-        "quality_policy": QUALITY_POLICY,
-        "cache": cache_info,
-        "thresholds": {
-            "detection_snr_min": DETECTION_SNR_MIN,
-            "off_target_snr_min": OFF_TARGET_SNR_MIN,
-            "off_target_min_px": OFF_TARGET_MIN_PX,
-            "partial_coverage_fraction": PARTIAL_COVERAGE_FRAC,
-            "in_frac": IN_FRAC,
-            "out_in": OUT_IN,
-            "out_out": OUT_OUT,
-        },
-        "counts": {
-            "checked": len(cands),
-            "on_target": int(counts.get("on_target", 0)),
-            "off_target": int(counts.get("off_target", 0)),
-            "inconclusive": int(counts.get("inconclusive", 0)),
-            "no_data": int(counts.get("no_data", 0)),
-        },
-        "candidates": cands,
-    }
-    text = json.dumps(json_clean(out_payload), indent=1)
-    for dest in (config.RESULTS_DIR / "pixel_check.json", config.WEB_DATA_DIR / "pixel_check.json"):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text)
+    records = _filter_records(records, ids, limit)
+    if not records:
+        raise ValueError("no matching single-transit candidates to check")
+    out_path = config.RESULTS_DIR / "single_event_pixel.json"
+    merged = _load_merged_pixel_results(out_path, force)
+    for rec in records:
+        result = check_single_event(rec, n_controls=n_controls)
+        merged[str(result.get("id"))] = result
+        amp = result.get("amplitude_ppm")
+        err = result.get("amplitude_err_ppm")
+        off = result.get("offset_px")
+        log.info(
+            "Single-event pixel check %s (TIC %s, Sector %s): %s; amplitude %s ppm, offset %s px",
+            result.get("id"), result.get("tic"), result.get("sector"),
+            result.get("verdict"),
+            f"{amp:.0f} +/- {err:.0f}" if amp is not None and err is not None else "n/a",
+            f"{off:.2f}" if off is not None else "n/a",
+        )
+    cands = sorted(merged.values(), key=lambda c: str(c.get("id") or ""))
+    out_payload = _build_pixel_payload(payload.get("survey_name"), SINGLE_EVENT_METHOD, cands)
+    _write_pixel_payload(out_payload, "single_event_pixel.json")
     return out_payload

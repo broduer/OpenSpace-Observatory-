@@ -6,6 +6,7 @@ import {
   getLongSearch,
   getPixelCheck,
   getRecentPlanets,
+  getSingleEventPixel,
   getSummary,
   getTargets,
   getValidation,
@@ -14,7 +15,7 @@ import {
 import { SkyMap } from "@/components/SkyMap";
 import { SignalCard } from "@/components/SignalCard";
 import { CandidateExplorer } from "@/components/CandidateExplorer";
-import { PixelCheckCard } from "@/components/PixelCheck";
+import { PixelCheckCard, PixelVerdictBadge } from "@/components/PixelCheck";
 import { MultiYearValidation } from "@/components/MultiYearValidation";
 import {
   LABEL_ORDER,
@@ -47,6 +48,7 @@ export default function HomePage() {
   const validation = getValidation();
   const recent = getRecentPlanets();
   const pixelCheck = getPixelCheck();
+  const singleEventPixel = getSingleEventPixel();
   const longSearch = getLongSearch();
   const aliasSearch = getAliasSearch();
   const followupDossiers = getDossiers();
@@ -528,7 +530,8 @@ export default function HomePage() {
               {fmtNum(Number(longSearch.settings.detection_snr), 1)}. Each event was compared with the main signal,
               the refined extension ephemeris, every extension candidate and every BLS peak at primary and secondary
               phase, and tested for common-mode coincidence, trends in the standard flattened residual, and an
-              off-target centroid shift.
+              off-target light-curve centroid shift. The sole unmatched candidate, OSO-050, was then checked at its
+              Sector 5 epoch with the same TPF difference-image code used for the planet candidates.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-mist-400">
               {fmtNum(longSearch.counts.n_events_snr_ge_7)} events passed the SNR cut.{" "}
@@ -548,7 +551,9 @@ export default function HomePage() {
               .
             </p>
           </div>
-          {longSearch.single_transit_candidates.map((cand) => (
+          {longSearch.single_transit_candidates.map((cand) => {
+            const px = singleEventPixel?.candidates.find((c) => c.id === cand.id) ?? null;
+            return (
             <article key={`${cand.id}-${cand.sector}-${cand.tc_btjd}`} className="panel mt-6 rounded-2xl p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -612,11 +617,83 @@ export default function HomePage() {
                   ? `it shares its window with ${cand.n_coincident - 1} other flagged star${cand.n_coincident - 1 === 1 ? "" : "s"}, below the common-mode threshold of ${Number(longSearch.settings.coincidence_min_stars)}.`
                   : `no other flagged star dims in the same window (common-mode threshold ${Number(longSearch.settings.coincidence_min_stars)}).`}{" "}
                 {cand.flags.length > 0 ? `Flags: ${cand.flags.join(", ")}. ` : "No warning flags. "}
-                An unmatched single dip is not a planet: radial-velocity or pixel-level follow-up is needed to tell
-                a transit from a blend or a stellar event.
+                An unmatched single dip is not a planet: radial-velocity monitoring is still needed to tell a
+                transit from a blend or a stellar event.
               </p>
+              {px && (
+                <div className="mt-4 rounded-xl border hairline bg-night-950/50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+                      Pixel-level difference image · Sector {px.sector}
+                    </p>
+                    <PixelVerdictBadge verdict={px.verdict} />
+                  </div>
+                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                    <div>
+                      <dt className="text-[11px] text-mist-500">Pixel amplitude</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                        {px.amplitude_ppm != null
+                          ? `${fmtNum(px.amplitude_ppm, 0)} ± ${fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm`
+                          : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-mist-500">Pixel SNR</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                        {px.amplitude_snr != null ? `${fmtNum(px.amplitude_snr, 1)}σ` : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-mist-500">Centroid offset</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                        {px.offset_px != null
+                          ? `${fmtNum(px.offset_px, 2)} ± ${fmtNum(px.offset_err_px ?? 0, 2)} px`
+                          : "—"}
+                      </dd>
+                      {px.offset_arcsec != null && (
+                        <p className="tnum mt-0.5 text-[11px] text-mist-500">
+                          {fmtNum(px.offset_arcsec, 1)}″ ± {fmtNum(px.offset_err_arcsec ?? 0, 1)}″ ({
+                            fmtNum(px.offset_snr ?? 0, 1)
+                          }σ)
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-mist-500">In-transit cadences</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-mist-50">
+                        {px.in_transit ? `${px.in_transit.used} / ${px.in_transit.expected}` : "—"}
+                      </dd>
+                      {px.in_transit?.coverage != null && (
+                        <p className="tnum mt-0.5 text-[11px] text-mist-500">
+                          {fmtNum(px.in_transit.coverage * 100, 1)}% used
+                        </p>
+                      )}
+                    </div>
+                  </dl>
+                  <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                    {px.verdict === "inconclusive"
+                      ? "The single-epoch difference image does not detect the dip at 3σ, so this test cannot confirm whether the dip is on the target star; it is not evidence for an off-target source."
+                      : px.verdict === "off_target"
+                        ? "The difference image places the dimming source off the target star."
+                        : "The difference image places the dimming source on the target star within this test's precision; that does not confirm a transit or planet."}{" "}
+                    The {px.sectors[0]?.n_controls ?? 0}-control-epoch calibration gives a {" "}
+                    {fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm amplitude error, far above the {" "}
+                    {fmtNum(px.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm formal out-of-transit error, so the raw TPF
+                    noise at one epoch is the limit. The centroid offset of {fmtNum(px.offset_px ?? 0, 2)} ±{" "}
+                    {fmtNum(px.offset_err_px ?? 0, 2)} px is consistent with the target but unconstrained while the
+                    amplitude is below 3σ. The light-curve depth of {fmtNum(cand.depth_ppm, 0)} ±{" "}
+                    {fmtNum(cand.depth_err_ppm, 0)} ppm is measured on the detrended light curve, not on raw pixels.{" "}
+                    {(px.in_transit?.manual_exclude ?? 0) + (px.in_transit?.other_quality ?? 0) > 0
+                      ? `${px.in_transit?.manual_exclude ?? 0} manual-exclude and ${px.in_transit?.other_quality ?? 0} other quality cadences were not fitted. `
+                      : ""}
+                    Sector {px.sector} TPF <code>{px.sectors[0]?.tpf_file ?? "—"}</code> ({" "}
+                    <code>{px.sectors[0]?.tpf_source ?? "—"}</code>).
+                  </p>
+                </div>
+              )}
             </article>
-          ))}
+            );
+          })}
           {longSearch.validation && (
             <div className="mt-6 rounded-2xl border hairline bg-night-950/40 p-5 sm:p-6">
               <div className="grid gap-5 lg:grid-cols-12">

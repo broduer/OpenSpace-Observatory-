@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSummary, getValidation } from "@/lib/data";
-import { PixelCheckCard } from "@/components/PixelCheck";
+import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSingleEventPixel, getSummary, getValidation } from "@/lib/data";
+import { PixelCheckCard, PixelVerdictBadge } from "@/components/PixelCheck";
 import { MultiYearValidation } from "@/components/MultiYearValidation";
 import {
   LABEL_ORDER,
@@ -68,7 +68,7 @@ const STEPS: Array<{ title: string; text: string }> = [
   },
   {
     title: "Search for single transits and long periods",
-    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This stage covers the 163 flagged stars (799 sectors); the other 193 survey stars were not scanned. This run found one unmatched single-transit candidate (OSO-050 in Sector 5) and no new long-period candidate.",
+    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This stage covers the 163 flagged stars (799 sectors); the other 193 survey stars were not scanned. This run found one unmatched single-transit candidate (OSO-050 in Sector 5) and no new long-period candidate. That candidate's Sector 5 epoch was then checked with the same TPF difference-image code (`oso pixel-event`); the single-epoch pixel result is shown on its card and exported to `single_event_pixel.json`.",
   },
   {
     title: "Check the pixels for planet candidates",
@@ -116,6 +116,7 @@ export default function MethodsPage() {
   const summary = getSummary();
   const validation = getValidation();
   const pixelCheck = getPixelCheck();
+  const singleEventPixel = getSingleEventPixel();
   const pixelCandidates = pixelCheck?.candidates ?? [];
   const longSearch = getLongSearch();
   const aliasSearch = getAliasSearch();
@@ -127,6 +128,8 @@ export default function MethodsPage() {
   const dossierList = dossiers?.dossiers ?? [];
   const lsInj = longSearch?.validation?.injection_recovery ?? null;
   const lsHardCentroid = longSearch?.events.filter((e) => e.flags.includes("centroid_off_target")).length ?? 0;
+  const oso050Pixel = singleEventPixel?.candidates.find((c) => c.id === "OSO-050") ?? null;
+  const oso050Event = longSearch?.single_transit_candidates.find((c) => c.id === "OSO-050") ?? null;
   const pc = validation?.positive_control;
   const pcSummary = pc?.summary ?? null;
   const inj = validation?.injection_recovery;
@@ -415,7 +418,9 @@ export default function MethodsPage() {
                   <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
                     Only unmatched candidate (not confirmed)
                   </p>
-                  {longSearch.single_transit_candidates.map((cand) => (
+                  {longSearch.single_transit_candidates.map((cand) => {
+                    const px = singleEventPixel?.candidates.find((c) => c.id === cand.id) ?? null;
+                    return (
                     <div key={`${cand.id}-${cand.sector}-${cand.tc_btjd}`} className="mt-2">
                       <h3 className="font-display text-2xl text-mist-50">
                         {cand.id} · Sector {cand.sector}
@@ -436,8 +441,83 @@ export default function MethodsPage() {
                         mild V-shape is a warning, not a rejection at this depth. Follow-up is needed; this is not a
                         planet.
                       </p>
+                      {px && (
+                        <div className="mt-3 rounded-xl border hairline bg-night-950/40 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+                              Pixel-level difference image · one Sector {px.sector} epoch
+                            </p>
+                            <PixelVerdictBadge verdict={px.verdict} />
+                          </div>
+                          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+                            <div>
+                              <dt className="text-[11px] text-mist-500">Pixel amplitude</dt>
+                              <dd className="tnum mt-0.5 text-xs font-semibold text-mist-50">
+                                {px.amplitude_ppm != null
+                                  ? `${fmtNum(px.amplitude_ppm, 0)} ± ${fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm`
+                                  : "—"}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[11px] text-mist-500">Pixel SNR</dt>
+                              <dd className="tnum mt-0.5 text-xs font-semibold text-mist-50">
+                                {px.amplitude_snr != null ? `${fmtNum(px.amplitude_snr, 1)}σ` : "—"}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[11px] text-mist-500">Centroid offset</dt>
+                              <dd className="tnum mt-0.5 text-xs font-semibold text-mist-50">
+                                {px.offset_px != null
+                                  ? `${fmtNum(px.offset_px, 2)} ± ${fmtNum(px.offset_err_px ?? 0, 2)} px`
+                                  : "—"}
+                              </dd>
+                              {px.offset_arcsec != null && (
+                                <p className="tnum mt-0.5 text-[11px] text-mist-500">
+                                  {fmtNum(px.offset_arcsec, 1)}″ ± {fmtNum(px.offset_err_arcsec ?? 0, 1)}″ ({
+                                    fmtNum(px.offset_snr ?? 0, 1)
+                                  }σ)
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <dt className="text-[11px] text-mist-500">Cadences · controls</dt>
+                              <dd className="tnum mt-0.5 text-xs font-semibold text-mist-50">
+                                {px.in_transit ? `${px.in_transit.used} / ${px.in_transit.expected}` : "—"} ·{" "}
+                                {px.sectors[0]?.n_controls ?? "—"}
+                              </dd>
+                              {px.in_transit?.coverage != null && (
+                                <p className="tnum mt-0.5 text-[11px] text-mist-500">
+                                  {fmtNum(px.in_transit.coverage * 100, 1)}% in-transit used
+                                </p>
+                              )}
+                            </div>
+                          </dl>
+                          <p className="mt-2 text-xs leading-relaxed text-mist-300">
+                            The same per-pixel linear time + POS_CORR1/2 detrending and PSF + gradients + background
+                            fit used for the periodic candidates was run at the single event epoch (period fixed to one
+                            epoch). {px.verdict === "inconclusive"
+                              ? "The fitted amplitude is below the 3σ detection threshold, so this screen cannot confirm that the dip is on the target star; it is not evidence for an off-target source."
+                              : px.verdict === "off_target"
+                                ? "The fitted dimming source is offset from the target star."
+                                : "The fitted dimming source agrees with the target star within this test's precision, which does not confirm a planet."}{" "}
+                            The {px.sectors[0]?.n_controls ?? 0} random control epochs give a{" "}
+                            {fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm amplitude error, compared with the{" "}
+                            {fmtNum(px.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm formal out-of-transit error; the
+                            control-epoch calibration is the larger, more conservative error and sets the verdict. Raw 2-minute
+                            TPF noise at a single 6.94-hour epoch is therefore too high to detect an 881 ppm dip at 3σ, in
+                            contrast to the detrended light curve's 23.6σ event. The offset error of{" "}
+                            {fmtNum(px.offset_err_px ?? 0, 2)} px leaves the centroid unconstrained. Only `QUALITY == 0`
+                            cadences with finite flux and pointing are used; {px.in_transit?.manual_exclude ?? 0} manual-exclude
+                            (quality bit 8) and {px.in_transit?.other_quality ?? 0} other-quality cadences are counted but not
+                            fitted. Sector {px.sector} TPF <code>{px.sectors[0]?.tpf_file ?? "—"}</code> ({" "}
+                            <code>{px.sectors[0]?.tpf_source ?? "—"}</code>); data are in{" "}
+                            <a href="/data/single_event_pixel.json" className="link-underline">single_event_pixel.json</a>.
+                          </p>
+                        </div>
+                      )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1134,6 +1214,25 @@ export default function MethodsPage() {
             </p>
           </li>
         </ul>
+        <p className="mt-4 max-w-3xl text-xs leading-relaxed text-mist-400">
+          {oso050Pixel && oso050Event ? (
+            <>
+              Single-event pixel limit: the same TPF difference-image code run at the OSO-050 Sector 5 epoch gives{" "}
+              {fmtNum(oso050Pixel.amplitude_ppm ?? 0, 0)} ± {fmtNum(oso050Pixel.amplitude_err_ppm ?? 0, 0)} ppm ({
+                fmtNum(oso050Pixel.amplitude_snr ?? 0, 1)
+              }σ) with {oso050Pixel.sectors[0]?.n_controls ?? 0} random control epochs
+              and an offset of {fmtNum(oso050Pixel.offset_px ?? 0, 2)} ± {fmtNum(oso050Pixel.offset_err_px ?? 0, 2)} px ({
+                fmtNum(oso050Pixel.offset_snr ?? 0, 1)
+              }σ), so the verdict is {oso050Pixel.verdict}. The formal out-of-transit error
+              ({fmtNum(oso050Pixel.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm) is far smaller than the control-epoch
+              error, which is why the conservative control calibration sets the verdict. Raw 2-minute TPF noise at one{" "}
+              {fmtNum(oso050Event.duration_hours, 1)}-hour epoch cannot confirm or rule out an {fmtNum(oso050Event.depth_ppm, 0)} ppm
+              dip at 3σ; this does not show that the dip is off-target, and no signal in this repository is confirmed.
+            </>
+          ) : (
+            "Single-event pixel check unavailable."
+          )}
+        </p>
       </section>
 
       {/* Classification */}
@@ -1325,6 +1424,8 @@ python3 -m venv .venv
 .venv/bin/python -m oso pixel
 #    single-transit and long-period search over all cached 2-minute sectors:
 .venv/bin/python -m oso longsearch
+#    single-event pixel-level check at the unmatched candidate epoch (uses the TPF cache):
+.venv/bin/python -m oso pixel-event
 #    global period-alias and harmonic search for inconsistent signals:
 .venv/bin/python -m oso aliassearch
 #    follow-up dossiers for the planet candidates (--start gives a reproducible window):
