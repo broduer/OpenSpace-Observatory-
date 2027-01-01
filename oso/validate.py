@@ -903,7 +903,8 @@ def _global_blind_method(
         f"the injected period at depth SNR >= {cfg.detection_snr:g}. Limits: the factor-"
         f"{MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR:g} grid is about 100x coarser in frequency than the "
         "survey factor-2 autoperiod grid, the search uses 30-minute bins and a single 0.15-day duration "
-        "rather than the eight survey durations, only 600 ppm injections are run, only the top BLS peak is "
+        f"rather than the eight survey durations, only {_ppm_list_text(MULTI_YEAR_BLIND_PLANET_DEPTHS_PPM)} ppm "
+        "injections are run, only the top BLS peak is "
         "refined, labels are not rerun, and a full-resolution factor-2 multi-year grid is not run because "
         "its 0.5-40 d trial count is about 104 million periods per case. The 3-20 d subset is compared "
         "against the earlier 12-case 54-day blind result; the 20-40 d bin is new here."
@@ -945,7 +946,7 @@ def _run_null_survey_grid(
                 bls = transit.find_bls_peaks(
                     proc["time"], proc["flat"], cfg.pmin, cfg.pmax, cfg.durations,
                     frequency_factor=cfg.frequency_factor, oversample=cfg.oversample,
-                    min_power=-1e9, max_peaks=1, refine_top=0,
+                    min_power=-1e9, max_peaks=1, refine_top=1,
                 )
                 peaks = list(bls.get("peaks") or [])
                 top = peaks[0] if peaks else None
@@ -975,13 +976,16 @@ def _run_null_survey_grid(
         f"Full-grid null period search on unmodified single-sector curves: all {expected} cached sectors "
         f"of the {len(weak)} {MULTI_YEAR_NULL_LABEL} stars are searched with the same survey BLS grid as the "
         f"first-pass search ({cfg.pmin:g}-{cfg.pmax:g} d, {len(cfg.durations)} durations, frequency factor "
-        f"{cfg.frequency_factor:g}, oversampling {cfg.oversample}, no injection). The top BLS peak is kept "
+        f"{cfg.frequency_factor:g}, oversampling {cfg.oversample}, top peak locally refined on a fine "
+        "period grid at fixed duration, no injection). The top BLS peak is kept "
         "regardless of threshold; the false-alarm rate at a threshold is the fraction of curves whose top "
         f"peak depth SNR is at least that threshold ({len(cases)} curves, {n_with_peak} with a numeric peak, "
         f"{total_trials:,} trial periods). Limits: single-sector baselines only, period range confined to "
-        f"{cfg.pmin:g}-{cfg.pmax:g} d, only the {MULTI_YEAR_NULL_LABEL} subset of cached stars (not the full "
-        "356-star survey), and unmodified real curves may contain real weak astrophysical signals or "
-        "variability that a period search cannot separate from algorithmic false alarms."
+        f"{cfg.pmin:g}-{cfg.pmax:g} d; only the {len(weak)} {MULTI_YEAR_NULL_LABEL} stars with cached sectors "
+        "are used, not the full 356-star survey, because at the measured ~4 s per curve a full 356-curve "
+        "survey run would take roughly 25 minutes, above the ~10-minute stage cap; and unmodified real "
+        "curves may contain real weak astrophysical signals or variability that a period search cannot "
+        "separate from algorithmic false alarms."
     )
     return {
         "method": method,
@@ -1060,9 +1064,10 @@ def _run_null_global_grid(
         f"{MULTI_YEAR_GLOBAL_BLIND_FREQUENCY_FACTOR:g}, oversampling {cfg.oversample}, no injection) and "
         "the top peak is kept without local refinement. False-alarm rate at a threshold is the fraction "
         f"of curves whose top peak depth SNR is at least that threshold ({len(cases)} curves). Limits: only "
-        "4 multi-year curves, coarse factor-200 grid, 30-minute bins, single duration, and unmodified real "
-        "curves may contain real weak signals or variability; this does not replace the full-resolution "
-        "factor-2 multi-year search and gives only a coarse rate."
+        f"the {len(cases)} quiet multi-year curves from the multi-year star selection (the only stitched "
+        "multi-year curves available to this block), coarse factor-200 grid, 30-minute bins, single duration, "
+        "and unmodified real curves may contain real weak signals or variability; this does not replace the "
+        "full-resolution factor-2 multi-year search and gives only a coarse rate."
     )
     return {
         "method": method,
@@ -1086,6 +1091,29 @@ def _run_null_global_grid(
     }
 
 
+def _null_period_search_method(
+    cfg: config.SurveyConfig, survey: dict[str, Any], global_grid: dict[str, Any],
+) -> str:
+    n_survey = int(survey.get("n_curves") or 0)
+    n_survey_stars = int(survey.get("n_stars") or 0)
+    n_global = int(global_grid.get("n_curves") or 0)
+    return (
+        "Full-grid null period-search false-alarm calibration runs the real BLS search on unmodified "
+        f"cached curves with no injection: a single-sector survey grid over {cfg.pmin:g}-{cfg.pmax:g} d for "
+        f"the {n_survey_stars} weak_signal stars ({n_survey} cached curves), including top-peak local "
+        f"refinement, plus the coarse 0.5-40 d multi-year global grid for {n_global} quiet multi-year curves "
+        "(30-minute bins, one duration, factor 200, top peak kept without local refinement). Each grid "
+        "reports the fraction of curves whose top peak depth SNR reaches each threshold. Limits and "
+        "reasons for the subset sizes: the survey grid uses the cached weak_signal sectors, not all 356 "
+        "survey stars, because a full survey run at the measured ~4 s per curve would take roughly 25 "
+        "minutes, above the ~10-minute stage cap; the multi-year grid uses only the quiet multi-year "
+        "stars available to the multi-year block (the only stitched multi-year curves loaded), and a "
+        "full-resolution factor-2 multi-year grid is far costlier and is not run. This calibration does "
+        "not confirm any candidate, does not cover the full 356-star survey, and cannot separate real "
+        "weak astrophysical signals or variability in unmodified curves from algorithmic false alarms."
+    )
+
+
 def _run_null_period_search(
     cfg: config.SurveyConfig, records: list[dict[str, Any]], stars: list[dict[str, Any]],
     loaded_curves: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]],
@@ -1094,16 +1122,7 @@ def _run_null_period_search(
     survey = _run_null_survey_grid(cfg, records)
     global_grid = _run_null_global_grid(cfg, stars, loaded_curves)
     return {
-        "method": (
-            "Full-grid null period-search false-alarm calibration runs the real BLS search on unmodified "
-            "cached curves with no injection: a single-sector survey grid over 0.5-13 d for the weak_signal "
-            "star subset, plus the coarse 0.5-40 d multi-year global grid for the quiet multi-year stars. "
-            "The survey grid covers 8 durations and factor-2 frequency sampling; the multi-year grid uses "
-            "30-minute bins, one duration, factor 200 and only 4 curves. Each grid reports the fraction of "
-            "curves whose top peak depth SNR reaches each threshold. This calibration does not confirm any "
-            "candidate, does not cover the full 356-star survey, and cannot separate real weak astrophysical "
-            "signals or variability in unmodified curves from algorithmic false alarms."
-        ),
+        "method": _null_period_search_method(cfg, survey, global_grid),
         "thresholds": list(MULTI_YEAR_NULL_THRESHOLDS),
         "survey_grid": survey,
         "global_multi_year_grid": global_grid,
@@ -1499,8 +1518,9 @@ def _blend_pixel_method(sector: int, n_blend: int, n_controls: int) -> str:
         f"{int(n_controls)} on-target controls inject the unshifted target PSF at "
         f"{_ppm_list_text(MULTI_YEAR_PLANET_DEPTHS_PPM)} ppm for the same stars and ephemerides. This "
         "single-sector subset is separate from the candidate pixel screen. The noisy_check block repeats "
-        "these cases and controls with injected-component shot noise, and calibration reports offset-SNR "
-        "and null checks."
+        "these cases and controls with injected-component shot noise, real_neighbor_check repeats them with "
+        "a continuous neighbour source that has its own out-of-transit flux and shot noise, and calibration "
+        "reports offset-SNR and null checks."
     )
 
 
@@ -1615,6 +1635,14 @@ def _pixel_neighbor_source_injection(
     return np.asarray(base, dtype=float) + component + noise
 
 
+def _real_neighbor_dimming_fraction(depth: float, flux_ratio: float) -> float:
+    """Neighbour dimming fraction so the total aperture dip equals the injected depth."""
+    ratio = float(flux_ratio)
+    if not np.isfinite(ratio) or ratio <= 0.0:
+        raise ValueError("flux_ratio must be positive")
+    return float(depth) * (1.0 + ratio) / ratio
+
+
 def _pixel_offset_calibration(cases: list[dict[str, Any]], nominal_px: float) -> dict[str, Any]:
     n = len(cases)
     offsets = [float(c["offset_px"]) for c in cases if c.get("offset_px") is not None]
@@ -1726,7 +1754,12 @@ def _run_blend_pixel_check(
         empty_real_check = {
             "method": "Real-neighbour pixel check was not run because no TPF was loaded.",
             "status": "unavailable", "seed": MULTI_YEAR_PIXEL_NOISE_SEED,
-            "flux_ratio": MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO, "sector": int(sector),
+            "flux_ratio": MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO,
+            "seed_offsets": {
+                "blend": MULTI_YEAR_REAL_NEIGHBOR_SEED_OFFSET,
+                "controls": MULTI_YEAR_REAL_NEIGHBOR_CONTROL_SEED_OFFSET,
+            },
+            "sector": int(sector),
             "n_cases": 0, "cases": [], "summary": empty_real,
             "controls": empty_real_controls, "runtime_s": 0.0, "errors": [],
         }
@@ -1923,8 +1956,9 @@ def _run_blend_pixel_check(
             duration = float(case["injected_duration_hours"]) / 24.0
             depth = float(case["injected_depth_ppm"]) * 1e-6
             flux_ratio = float(MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO)
+            dimming_fraction = _real_neighbor_dimming_fraction(depth, flux_ratio)
             signal_frac = _periodic_injection(
-                time_arr, period, t0, depth / flux_ratio, duration, flat_frac=0.75,
+                time_arr, period, t0, dimming_fraction, duration, flat_frac=0.75,
             )
             base = np.asarray(tpf["flux"], dtype=float)
             seed = MULTI_YEAR_PIXEL_NOISE_SEED + MULTI_YEAR_REAL_NEIGHBOR_SEED_OFFSET + idx
@@ -1946,7 +1980,8 @@ def _run_blend_pixel_check(
                 "neighbor_offset_px": MULTI_YEAR_BLEND_NEIGHBOR_OFFSET_PX,
                 "neighbor_direction": list(MULTI_YEAR_BLEND_PIXEL_OFFSET_FRACTION),
                 "neighbor_flux_ratio": flux_ratio,
-                "neighbor_in_transit_dimming_fraction": depth / flux_ratio,
+                "neighbor_in_transit_dimming_fraction": dimming_fraction,
+                "neighbor_aperture_depth_fraction": depth,
                 "sector": int(sector), "noise_seed": int(seed), "timedel_s": timedel_s,
                 **meas,
                 "pixel_recovered": bool(meas.get("verdict") == "off_target"),
@@ -1966,8 +2001,9 @@ def _run_blend_pixel_check(
             duration = float(case["injected_duration_hours"]) / 24.0
             depth = float(case["injected_depth_ppm"]) * 1e-6
             flux_ratio = 1.0
+            dimming_fraction = _real_neighbor_dimming_fraction(depth, flux_ratio)
             signal_frac = _periodic_injection(
-                time_arr, period, t0, depth / flux_ratio, duration, flat_frac=0.75,
+                time_arr, period, t0, dimming_fraction, duration, flat_frac=0.75,
             )
             base = np.asarray(tpf["flux"], dtype=float)
             seed = MULTI_YEAR_PIXEL_NOISE_SEED + MULTI_YEAR_REAL_NEIGHBOR_CONTROL_SEED_OFFSET + idx
@@ -1987,7 +2023,8 @@ def _run_blend_pixel_check(
                 "injected_duration_hours": float(case["injected_duration_hours"]),
                 "injected_depth_ppm": float(case["injected_depth_ppm"]),
                 "neighbor_flux_ratio": flux_ratio,
-                "neighbor_in_transit_dimming_fraction": depth / flux_ratio,
+                "neighbor_in_transit_dimming_fraction": dimming_fraction,
+                "neighbor_aperture_depth_fraction": depth,
                 "sector": int(sector), "noise_seed": int(seed), "timedel_s": timedel_s,
                 **meas,
                 "off_target_flag": bool(meas.get("verdict") == "off_target"),
@@ -2115,8 +2152,9 @@ def _run_blend_pixel_check(
     real_controls_summary["method"] = (
         f"Real-neighbour on-target controls: the unshifted target PSF is added at flux ratio 1 "
         f"(its own out-of-transit flux and shot noise) at {_ppm_list_text(MULTI_YEAR_PLANET_DEPTHS_PPM)} ppm "
-        "into the same TPFs at the same ephemerides; off_target_flag uses the same thresholds as the blend "
-        "pixel channel."
+        "aperture depth into the same TPFs at the same ephemerides; the added source dims by 2 x depth so "
+        "the total aperture fractional dip equals the injected depth. off_target_flag uses the same thresholds "
+        "as the blend pixel channel."
     )
     real_check = {
         "method": (
@@ -2124,12 +2162,13 @@ def _run_blend_pixel_check(
             "the idealized and synthetic-noisy channels, but each cadence and pixel adds a continuous "
             f"neighbouring source PSF at {MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO:g} x the target aperture flux "
             "with its own out-of-transit flux and independent Gaussian shot noise (variance per pixel = "
-            "|component| / timedel_s). The neighbour dims by the injected depth divided by the flux ratio so "
-            "the aperture dip equals the injected depth. Controls add the unshifted target PSF with its own "
-            "flux and shot noise at flux ratio 1. Base TPF pixels keep their own target and background "
-            "noise. The neighbour PSF is still a shifted target PSF, not a measured neighbour PSF; the flux "
-            "ratio is assumed, all cases use one Sector " f"{int(sector)} TPF per star, and formal errors "
-            "still ignore pixel covariance."
+            "|component| / timedel_s). Because the added source also raises the out-of-transit aperture flux, "
+            "the neighbour dims by the injected depth times (1 + flux ratio) / flux ratio so that the total "
+            "aperture fractional dip equals the injected depth (for controls at flux ratio 1 the added source "
+            "dims by 2 x depth). Controls add the unshifted target PSF with its own flux and shot noise at "
+            "flux ratio 1. Base TPF pixels keep their own target and background noise. The neighbour PSF is "
+            "still a shifted target PSF, not a measured neighbour PSF; the flux ratio is assumed, all cases "
+            "use one Sector " f"{int(sector)} TPF per star, and formal errors still ignore pixel covariance."
         ),
         "status": real_status, "seed": MULTI_YEAR_PIXEL_NOISE_SEED,
         "flux_ratio": MULTI_YEAR_REAL_NEIGHBOR_FLUX_RATIO,

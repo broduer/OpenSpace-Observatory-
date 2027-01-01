@@ -325,7 +325,9 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
     if real_overall.get("n"):
         real_text = (
             f" A real-neighbour repeat adds a continuous source PSF at {real.get('flux_ratio', 2):g} x the target "
-            "aperture flux with its own out-of-transit flux and shot noise on the same cases: "
+            "aperture flux with its own out-of-transit flux and shot noise on the same cases, with the added "
+            "source dimming by depth x (1 + ratio) / ratio so the total aperture fractional dip equals the "
+            "injected depth: "
             f"{real_overall.get('pixel_recovered')}/{real_overall.get('n')} "
             f"({_floor_pct(real_overall.get('pixel_rate'))} truncated) off-target, with real-neighbour on-target "
             f"controls flagged off-target {real_controls.get('off_target_flags')}/{real_controls.get('n')} and "
@@ -429,16 +431,18 @@ def _validation_method_text(validation: dict[str, Any]) -> str:
         if global_null.get("n_curves"):
             global_null_bits = (
                 f" On the coarse 0.5-40 d multi-year global grid ({global_null.get('n_curves')} unmodified curves; "
-                f"top SNR max {_fmt(global_null.get('top_snr_max'), 1)}): {thresh_text(global_null)}."
+                f"top SNR max {_fmt(global_null.get('top_snr_max'), 2)}): {thresh_text(global_null)}."
             )
         null_text = (
             f" A separate full-grid null period-search calibration runs the real BLS search on unmodified curves "
             f"with no injection: the survey single-sector grid (0.5-13 d, 8 durations, factor 2) on "
             f"{survey_null.get('n_curves')} cached weak-signal curves from {survey_null.get('n_stars')} stars "
             f"({survey_null.get('grid', {}).get('total_trial_periods', 0):,} trials) gives top-peak false-alarm "
-            f"rates {thresh_text(survey_null)}.{global_null_bits} It uses only the weak-signal cached subset, "
-            "not the full 356-star survey, and unmodified weak-signal curves may contain real astrophysical "
-            "signals or variability; it does not confirm any candidate."
+            f"rates {thresh_text(survey_null)}.{global_null_bits} The survey grid uses only the cached "
+            "weak-signal subset, not the full 356-star survey, because a full run at the measured ~4 s per "
+            "curve would take roughly 25 minutes, above the ~10-minute stage cap; the multi-year grid uses "
+            "only the quiet multi-year curves available to that block. Unmodified weak-signal curves may "
+            "contain real astrophysical signals or variability; it does not confirm any candidate."
         )
     diagnostics = my.get("binary_diagnostics") or {}
     oe = diagnostics.get("odd_even") or {}
@@ -509,7 +513,9 @@ def _validation_caveat(validation: dict[str, Any] | None) -> str:
     if real_overall.get("n"):
         text += (
             f" A real-neighbour repeat adds a continuous source PSF at {real.get('flux_ratio', 2):g} x the target "
-            "aperture flux with its own out-of-transit flux and shot noise on the same cases: "
+            "aperture flux with its own out-of-transit flux and shot noise on the same cases, with the added "
+            "source dimming by depth x (1 + ratio) / ratio so the total aperture fractional dip equals the "
+            "injected depth: "
             f"{real_overall.get('pixel_recovered')}/{real_overall.get('n')} "
             f"({_floor_pct(real_overall.get('pixel_rate'))} truncated) off-target, with controls "
             f"{real_controls.get('off_target_flags')}/{real_controls.get('n')} flagged off-target and "
@@ -602,7 +608,10 @@ def _validation_caveat(validation: dict[str, Any] | None) -> str:
             f"unmodified weak-signal curves ({survey_null.get('n_stars')} stars, {survey_null.get('n_curves')} "
             f"cached sectors); this is not "
             "the full 356-star survey, and real weak astrophysical signals or variability in those curves cannot "
-            f"be separated from algorithmic false alarms.{null_bits} It does not confirm any candidate."
+            f"be separated from algorithmic false alarms.{null_bits} The survey subset was cut to cached "
+            "weak-signal sectors because a full 356-star run would take roughly 25 minutes, above the "
+            "~10-minute stage cap; the multi-year grid uses only the quiet multi-year curves available to that "
+            "block. It does not confirm any candidate."
         )
     diag = my.get("binary_diagnostics") or {}
     oe = diag.get("odd_even") or {}
