@@ -1,0 +1,564 @@
+"""Tests for the cached TPF candidate path, guarded triage, CI integrity and manifest."""
+
+from __future__ import annotations
+
+import contextlib
+import csv
+import hashlib
+import io
+import json
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+from astropy.io import fits
+
+from oso import (
+    cli, config, integrity, manifest, payloads, pixel, reviewqueue, secondlook, triage,
+)
+
+
+def _write_synthetic_tpf(
+    path, *, depth=0.003, n_days=6.0, t0=2.5, period=100.0, duration=0.2,
+    noise_ppm=400.0, drift=0.05, seed=1, ny=13, nx=11,
+):
+    """Write a small SPOC-like TPF FITS file with a drifting PSF and one transit."""
+    rng = np.random.default_rng(seed)
+    dt = 2.0 / 1440.0
+    t = np.arange(dt, n_days, dt)
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    cy, cx = ny / 2.0 - 0.5, nx / 2.0 - 0.5
+    sig = 1.1
+    px = drift * (t - n_days / 2.0) / (n_days / 2.0)
+    py = -0.5 * drift * (t - n_days / 2.0) / (n_days / 2.0)
+    f0 = 1.0e5
+
+    def gauss(x0, y0):
+        return np.exp(-((xx - x0) ** 2 + (yy - y0) ** 2) / (2.0 * sig ** 2))
+
+    flux = np.empty((len(t), ny, nx), dtype=np.float64)
+    phase = ((t - t0 + 0.5 * period) % period) - 0.5 * period
+    in_tr = (np.abs(phase) <= 0.5 * duration).astype(float)
+    for i in range(len(t)):
+        img = f0 * gauss(cx + px[i], cy + py[i]) + 50.0
+        img = img - depth * f0 * in_tr[i] * gauss(cx + px[i], cy + py[i])
+        flux[i] = img
+    flux += rng.normal(0.0, noise_ppm * 1e-6 * f0 / 2.0, flux.shape)
+    quality = np.zeros(len(t), dtype=np.int32)
+    aperture = np.zeros((ny, nx), dtype=np.int32)
+    iy, ix = ny // 2, nx // 2
+    aperture[iy - 2:iy + 3, ix - 2:ix + 3] = 2
+    cols = [
+        fits.Column(name="TIME", format="D", array=t),
+        fits.Column(name="FLUX", format=f"{ny * nx}E", dim=f"({nx},{ny})", array=flux.astype(np.float32)),
+        fits.Column(name="QUALITY", format="J", array=quality),
+        fits.Column(name="POS_CORR1", format="E", array=px.astype(np.float32)),
+        fits.Column(name="POS_CORR2", format="E", array=py.astype(np.float32)),
+    ]
+    hdu1 = fits.BinTableHDU.from_columns(cols, name="PIXELS")
+    hdu1.header["TIMEDEL"] = 2.0 / 1440.0
+    hdu2 = fits.ImageHDU(aperture, name="APERTURE")
+    hdu2.header["CDELT1"] = -0.00586
+    hdu2.header["CDELT2"] = 0.00586
+    fits.HDUList([fits.PrimaryHDU(), hdu1, hdu2]).writeto(path, overwrite=True)
+
+
+def _queue_fixture():
+    event = {
+        "id": "OSO-050", "tic": 42, "star_label": "inconsistent_signal",
+        "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2,
+        "depth_ppm": 3000.0, "snr": 12.0, "classification": "single_transit_candidate",
+        "flags": ["new_event"], "diagnostic_only": False,
+        "pixel_check": {
+            "verdict": "on_target", "status": "ok", "amplitude_ppm": 3000.0,
+            "amplitude_err_ppm": 60.0, "amplitude_snr": 50.0,
+            "offset_px": 0.05, "offset_err_px": 0.02, "offset_snr": 2.0,
+            "tpf_source": "cache",
+        },
+    }
+    payload = {
+        "generated_at": "2027-01-02T12:00:00Z",
+        "unflagged_search": {
+            "new_events": [event],
+            "new_long_period_candidates": [],
+        },
+        "common_mode_maps": [],
+    }
+    return reviewqueue.build_queue(payload, generated_at="2027-01-02T12:00:00Z")
+
+
+class TestCachedTpfSingleTransitPath(unittest.TestCase):
+    def test_cached_tpf_candidate_end_to_end_through_guard_and_exports(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            _write_synthetic_tpf(raw / fname, depth=0.003, t0=2.5, n_days=6.0, ny=13, nx=11)
+            self.assertTrue((raw / fname).is_file())
+            event = {
+                "id": "OSO-050", "tic": 42, "star_label": "inconsistent_signal",
+                "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2,
+                "depth_ppm": 3000.0, "snr": 12.0,
+                "classification": "single_transit_candidate", "flags": ["new_event"],
+                "promoted": True, "planet_confirmation": True,
+            }
+            unflagged = {
+                "new_events": [event],
+                "new_long_period_candidates": [],
+            }
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                self.assertEqual(pixel._local_tpf(42, 1), raw / fname)
+                checked = secondlook._attach_new_event_pixel_checks(
+                    unflagged, validated=True,
+                    checker=lambda rec: pixel.check_single_event(rec, n_controls=80),
+                )
+            row = checked["new_events"][0]
+            pc = row["pixel_check"]
+            self.assertEqual(pc["verdict"], "on_target")
+            self.assertEqual(pc["tpf_source"], "cache")
+            self.assertEqual(pc["tpf_file"], fname)
+            self.assertAlmostEqual(pc["amplitude_ppm"], 3000.0, delta=250.0)
+            self.assertGreater(pc["amplitude_snr"], 10.0)
+            self.assertIs(row["planet_confirmation"], False)
+            self.assertIs(row["promoted"], False)
+            self.assertEqual(row["confirmation_status"], "not_a_planet_confirmation")
+            self.assertIn("not a planet confirmation", pc["note"].lower())
+            self.assertIs(pc["planet_confirmation"], False)
+
+            secondlook_payload = {
+                "generated_at": "2027-01-02T12:00:00Z",
+                "unflagged_search": checked,
+                "common_mode_maps": [],
+            }
+            source = json.dumps(secondlook_payload).encode("utf-8")
+            queue = reviewqueue.build_queue(
+                secondlook_payload, generated_at="2027-01-02T12:00:00Z",
+                source_sha256=hashlib.sha256(source).hexdigest(),
+            )
+            entry = queue["entries"][0]
+            self.assertEqual(entry["pixel_check"]["verdict"], "on_target")
+            self.assertEqual(entry["pixel_check"]["tpf_source"], "cache")
+            self.assertEqual(entry["pixel_check"]["tpf_file"], fname)
+            self.assertIs(entry["planet_confirmation"], False)
+            self.assertIs(entry["promoted"], False)
+            self.assertIs(entry["pixel_check"]["planet_confirmation"], False)
+            self.assertEqual(entry["confirmation_status"], "not_a_planet_confirmation")
+            self.assertEqual(queue["counts"]["n_single_transit_candidates_pixel_checked"], 1)
+            self.assertEqual(queue["counts"]["n_planet_confirmations"], 0)
+            results_dir, web_dir = root / "results", root / "web"
+            reviewqueue.write_queue(
+                secondlook_payload, results_dir=results_dir, web_data_dir=web_dir,
+                generated_at="2027-01-02T12:00:00Z",
+                source_sha256=hashlib.sha256(source).hexdigest(),
+            )
+            self.assertEqual(
+                (results_dir / "review_queue.json").read_bytes(),
+                (web_dir / "review_queue.json").read_bytes(),
+            )
+            disk = json.loads((results_dir / "review_queue.json").read_text())
+            self.assertEqual(disk["entries"][0]["pixel_check"]["tpf_source"], "cache")
+            csv_text = reviewqueue.entries_csv_text(disk)
+            csv_row = next(csv.DictReader(io.StringIO(csv_text)))
+            self.assertEqual(csv_row["pixel_verdict"], "on_target")
+            self.assertEqual(csv_row["planet_confirmation"], "False")
+            self.assertEqual(csv_row["promoted"], "False")
+            self.assertIn(fname, csv_row["pixel_check_json"])
+            self.assertEqual(integrity.scan_export_claims(results_dir, web_dir), [])
+            self.assertEqual(integrity._scan_csv_text(csv_text, "review_queue.csv"), [])
+
+
+class TestGuardedTriage(unittest.TestCase):
+    def test_each_status_never_changes_pixel_verdict_or_confirmation(self):
+        queue = _queue_fixture()
+        key = queue["entries"][0]["key"]
+        for status in triage.ALLOWED_STATUSES:
+            state = triage.set_status(triage.default_state(), key, status)
+            exported = triage.build_export(queue, state, generated_at="2027-01-02T12:00:00Z")
+            row = exported["entries"][0]
+            self.assertEqual(row["status"], status)
+            self.assertEqual(row["pixel_verdict"], "on_target")
+            self.assertIs(row["promoted"], False)
+            self.assertIs(row["planet_confirmation"], False)
+            self.assertIs(row["pixel_planet_confirmation"], False)
+            self.assertEqual(row["confirmation_status"], "not_a_planet_confirmation")
+            self.assertEqual(exported["counts"]["n_planet_confirmations"], 0)
+            self.assertEqual(exported["counts"][f"n_{status}"], 1)
+            self.assertEqual(integrity.find_confirmation_claims(exported), [])
+        with self.assertRaises(ValueError):
+            triage.set_status(triage.default_state(), key, "confirmed")
+
+    def test_cleared_note_and_claim_note_and_injected_verdict_ignored(self):
+        queue = _queue_fixture()
+        key = queue["entries"][0]["key"]
+        state = triage.set_note(triage.default_state(), key, "Follow up with imaging", now="t1")
+        exported = triage.build_export(queue, state, generated_at="2027-01-02T12:00:00Z")
+        self.assertEqual(exported["entries"][0]["note"], "Follow up with imaging")
+        state = triage.set_note(state, key, "   ", now="t2")
+        exported = triage.build_export(queue, state, generated_at="2027-01-02T12:00:00Z")
+        self.assertEqual(exported["entries"][0]["note"], "")
+        self.assertEqual(exported["entries"][0]["pixel_verdict"], "on_target")
+        for claim in (
+            "This is a confirmed planet", "We confirm a planet",
+            "This is confirmation of a planet", "No doubt: this is a planet confirmation",
+            "No reason to doubt that this is a planet confirmation",
+        ):
+            claim_state = triage.set_note(triage.default_state(), key, claim)
+            self.assertEqual(claim_state["entries"][key]["note"], "", claim)
+        self.assertFalse(integrity.text_has_confirmation_claim("not a planet confirmation"))
+        self.assertFalse(integrity.text_has_confirmation_claim("Triage never confirms a planet."))
+        # Hostile state fields cannot change the pixel verdict or add confirmation flags.
+        hostile = {
+            "schema_version": 1,
+            "entries": {
+                key: {
+                    "status": "follow_up",
+                    "note": "Follow up",
+                    "updated_at": "Planet confirmed",
+                    "pixel_verdict": "off_target",
+                    "pixel_check": {"verdict": "off_target", "planet_confirmation": True},
+                    "promoted": True,
+                    "planet_confirmation": True,
+                },
+                "Planet confirmed-key": {"status": "follow_up", "note": "Planet confirmed"},
+            },
+        }
+        clean = triage.sanitize_state(hostile)
+        self.assertNotIn("Planet confirmed-key", clean["entries"])
+        self.assertIsNone(clean["entries"][key]["updated_at"])
+        exported = triage.build_export(queue, hostile, generated_at="2027-01-02T12:00:00Z")
+        row = exported["entries"][0]
+        self.assertEqual(row["pixel_verdict"], "on_target")
+        self.assertIs(row["promoted"], False)
+        self.assertIs(row["planet_confirmation"], False)
+        self.assertEqual(integrity.find_confirmation_claims(exported), [])
+        hostile_queue = {
+            "generated_at": "Planet confirmed",
+            "entries": [{
+                "key": key, "id": "Planet confirmed", "sector": "Planet confirmed",
+                "pixel_check": {
+                    "verdict": "on_target",
+                    "status": "No doubt: this is a planet confirmation",
+                },
+            }],
+        }
+        hostile_export = triage.build_export(
+            hostile_queue, triage.default_state(), generated_at="2027-01-02T12:00:00Z",
+        )
+        hostile_row = hostile_export["entries"][0]
+        self.assertEqual(hostile_row["id"], "review-target")
+        self.assertEqual(hostile_row["pixel_status"], "guarded")
+        self.assertIsNone(hostile_row["sector"])
+        self.assertIsNone(hostile_export["source_queue_generated_at"])
+        self.assertEqual(hostile_row["pixel_verdict"], "on_target")
+        self.assertEqual(integrity.find_confirmation_claims(hostile_export), [])
+
+    def test_triage_csv_formula_safe_and_cli_exports_guarded_json_csv(self):
+        queue = _queue_fixture()
+        key = queue["entries"][0]["key"]
+        formula = '=HYPERLINK("http://example.invalid","x")'
+        state = triage.set_note(triage.default_state(), key, formula, now="t1")
+        exported = triage.build_export(queue, state, generated_at="2027-01-02T12:00:00Z")
+        csv_text = triage.csv_text(exported)
+        rows = list(csv.DictReader(io.StringIO(csv_text)))
+        self.assertEqual(rows[0]["note"], "'" + formula)
+        for row in rows:
+            for value in row.values():
+                self.assertFalse(value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"),
+                                 f"formula-leading cell {value!r}")
+        self.assertEqual(integrity._scan_csv_text(csv_text, "review_triage.csv"), [])
+        self.assertEqual(triage.csv_safe("-1"), "'-1")
+        self.assertEqual(triage.csv_safe(" =2+2"), "' =2+2")
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            queue_path = root / "review_queue.json"
+            queue_path.write_text(json.dumps(queue), encoding="utf-8")
+            state_path = root / "review_triage.json"
+            out_json, out_csv = root / "triage.json", root / "triage.csv"
+            with contextlib.redirect_stderr(io.StringIO()), \
+                 mock.patch.object(cli.logging, "basicConfig"):
+                code = cli.main([
+                    "triage", "--queue", str(queue_path), "--state", str(state_path),
+                    "--key", key, "--status", "needs_data", "--note", "Check neighbours",
+                    "--export-json", str(out_json), "--export-csv", str(out_csv),
+                ])
+            self.assertEqual(code, 0)
+            exported = json.loads(out_json.read_text())
+            self.assertEqual(exported["entries"][0]["status"], "needs_data")
+            self.assertEqual(exported["entries"][0]["note"], "Check neighbours")
+            self.assertEqual(exported["entries"][0]["pixel_verdict"], "on_target")
+            self.assertEqual(exported["counts"]["n_planet_confirmations"], 0)
+            self.assertEqual(integrity.find_confirmation_claims(exported), [])
+            with mock.patch.object(cli.logging, "basicConfig"):
+                code = cli.main([
+                    "triage", "--queue", str(queue_path), "--state", str(state_path),
+                    "--key", key, "--clear-note", "--export-json", str(out_json),
+                    "--export-csv", str(out_csv),
+                ])
+            self.assertEqual(code, 0)
+            exported = json.loads(out_json.read_text())
+            self.assertEqual(exported["entries"][0]["note"], "")
+            self.assertEqual(exported["entries"][0]["status"], "needs_data")
+            csv_rows = list(csv.DictReader(io.StringIO(out_csv.read_text())))
+            self.assertEqual(csv_rows[0]["note"], "")
+            self.assertEqual(csv_rows[0]["pixel_verdict"], "on_target")
+            # Status/note updates require --key instead of silently exiting 0.
+            with mock.patch.object(cli.logging, "basicConfig"), \
+                 self.assertRaises(SystemExit) as missing_key:
+                cli.main([
+                    "triage", "--queue", str(queue_path), "--state", str(state_path),
+                    "--status", "follow_up",
+                ])
+            self.assertIn("--key is required", str(missing_key.exception))
+
+
+class TestIntegrityAndManifest(unittest.TestCase):
+    def test_canonical_integrity_and_manifest_checks_pass(self):
+        report = integrity.run_checks()
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(set(report["checks"]), {
+            "random_sector_draw", "pointers_and_history", "provenance_manifest", "export_claims",
+        })
+        ok, issues, info = manifest.verify_manifest()
+        self.assertTrue(ok, issues)
+        self.assertEqual(info["n_files"], len(info["files"]))
+        self.assertIn("review_queue.json", [row["name"] for row in info["files"]])
+        self.assertIn("run_history.json", [row["name"] for row in info["files"]])
+
+    def test_manifest_hash_changes_when_payload_changes_and_missing_file_is_clear(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results, web = root / "results", root / "web"
+            results.mkdir()
+            web.mkdir()
+            (results / "summary.json").write_text('{"v": 1}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "longsearch.json"):
+                manifest.build_manifest(results, names=["summary.json", "longsearch.json"])
+            (results / "longsearch.json").write_text('{"counts": {}}', encoding="utf-8")
+            names = ["summary.json", "longsearch.json"]
+            first = manifest.write_manifest(results, web, generated_at="2027-01-02T00:00:00Z", names=names)
+            self.assertTrue((results / "manifest.json").is_file())
+            self.assertTrue((web / "manifest.json").is_file())
+            # Default verification enforces the full shared-payload set; a subset alone fails.
+            subset_ok, subset_issues, _ = manifest.verify_manifest(results, web)
+            self.assertFalse(subset_ok)
+            self.assertTrue(any("missing shared payload" in issue for issue in subset_issues))
+            ok, issues, _ = manifest.verify_manifest(results, web, names=names)
+            self.assertTrue(ok, issues)
+            (results / "summary.json").write_text('{"v": 2}', encoding="utf-8")
+            second = manifest.build_manifest(results, names=["summary.json", "longsearch.json"])
+            self.assertNotEqual(first["bundle_sha256"], second["bundle_sha256"])
+            stale, issues, _ = manifest.verify_manifest(results, web, names=names)
+            self.assertFalse(stale)
+            self.assertTrue(any("summary.json" in issue for issue in issues))
+            manifest.write_manifest(results, web, generated_at="2027-01-02T00:01:00Z", names=names)
+            ok, issues, _ = manifest.verify_manifest(results, web, names=names)
+            self.assertTrue(ok, issues)
+            # A malformed or duplicate manifest row fails clearly instead of crashing.
+            raw_manifest = json.loads((results / "manifest.json").read_text())
+            raw_manifest["files"][0]["bytes"] = "not-a-number"
+            bad_text = json.dumps(raw_manifest, indent=1) + "\n"
+            (results / "manifest.json").write_text(bad_text, encoding="utf-8")
+            (web / "manifest.json").write_text(bad_text, encoding="utf-8")
+            bad_ok, bad_issues, _ = manifest.verify_manifest(results, web, names=names)
+            self.assertFalse(bad_ok)
+            self.assertTrue(any("malformed" in issue for issue in bad_issues), bad_issues)
+            raw_manifest = json.loads((results / "manifest.json").read_text())
+            raw_manifest["files"][0]["bytes"] = 7
+            raw_manifest["files"][1] = dict(raw_manifest["files"][0])
+            dup_text = json.dumps(raw_manifest, indent=1) + "\n"
+            (results / "manifest.json").write_text(dup_text, encoding="utf-8")
+            (web / "manifest.json").write_text(dup_text, encoding="utf-8")
+            dup_ok, dup_issues, _ = manifest.verify_manifest(results, web, names=names)
+            self.assertFalse(dup_ok)
+            self.assertTrue(any("duplicate" in issue for issue in dup_issues), dup_issues)
+            manifest.write_manifest(results, web, generated_at="2027-01-02T00:01:00Z", names=names)
+            (results / "longsearch.json").unlink()
+            missing_ok, missing_issues, _ = manifest.verify_manifest(results, web, names=names)
+            self.assertFalse(missing_ok)
+            self.assertTrue(any("longsearch.json" in issue for issue in missing_issues))
+            with self.assertRaisesRegex(ValueError, "longsearch.json"):
+                manifest.build_manifest(results, names=["summary.json", "longsearch.json"])
+
+    def test_pointer_history_both_copies_and_tamper_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results, web = root / "results", root / "web"
+            names = ["summary.json", "run_history.json"]
+            payloads.write_pair_atomic(
+                results / "summary.json", web / "summary.json", '{"v": 1}',
+            )
+            raw = (results / "summary.json").read_bytes()
+            history = {
+                "schema_version": 1,
+                "generated_at": "2027-01-02T00:00:00Z",
+                "runs": [{
+                    "schema_version": 1,
+                    "recorded_at": "2027-01-02T00:00:00Z",
+                    "ranking": [],
+                    "counts": {},
+                    "payload_hashes": {
+                        "summary.json": {
+                            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+                        },
+                    },
+                }],
+            }
+            payloads.write_pair_atomic(
+                results / "run_history.json", web / "run_history.json", json.dumps(history),
+            )
+            self.assertEqual(integrity.check_pointers_and_history(results, web, names), [])
+            # Web-only tamper is caught.
+            saved = (web / "summary.json").read_bytes()
+            (web / "summary.json").write_bytes(saved + b" ")
+            bad_web = integrity.check_pointers_and_history(results, web, names)
+            self.assertTrue(bad_web)
+            self.assertTrue(any("differs" in issue or "differ" in issue for issue in bad_web), bad_web)
+            (web / "summary.json").write_bytes(saved)
+            self.assertEqual(integrity.check_pointers_and_history(results, web, names), [])
+            # A payload change without a new history snapshot is caught.
+            payloads.write_pair_atomic(
+                results / "summary.json", web / "summary.json", '{"v": 2}',
+            )
+            stale = integrity.check_pointers_and_history(results, web, names)
+            self.assertTrue(any("newest history snapshot" in issue for issue in stale), stale)
+
+    def test_draw_reproduces_and_tampered_draw_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            source = json.loads((config.RESULTS_DIR / "secondlook.json").read_text())
+            draw = json.loads(json.dumps(source["extended_validation"]["grid"]["sector_draw"]))
+            second = {"generated_at": "2027-01-02T00:00:00Z", "extended_validation": {"grid": {
+                "sector_draw": draw,
+            }}}
+            (root / "secondlook.json").write_text(json.dumps(second), encoding="utf-8")
+            history = {"runs": [{"extended_sector_draw": {
+                "seed": draw["seed"], "drawn_keys": draw["drawn_keys"],
+                "population_sha256": draw["population_sha256"],
+                "requested_random_sectors": draw["requested_random_sectors"],
+            }}]}
+            (root / "run_history.json").write_text(json.dumps(history), encoding="utf-8")
+            self.assertEqual(integrity.check_sector_draw(root), [])
+            bad = json.loads(json.dumps(second))
+            bad["extended_validation"]["grid"]["sector_draw"]["drawn_keys"] = list(reversed(draw["drawn_keys"]))
+            (root / "secondlook.json").write_text(json.dumps(bad), encoding="utf-8")
+            issues = integrity.check_sector_draw(root)
+            self.assertTrue(any("does not reproduce" in issue for issue in issues), issues)
+            # History draw mismatch is caught even with a valid secondlook draw.
+            (root / "secondlook.json").write_text(json.dumps(second), encoding="utf-8")
+            history["runs"][0]["extended_sector_draw"]["seed"] = int(draw["seed"]) + 1
+            (root / "run_history.json").write_text(json.dumps(history), encoding="utf-8")
+            issues = integrity.check_sector_draw(root)
+            self.assertTrue(any("run-history" in issue for issue in issues), issues)
+
+    def test_export_claim_scan_and_node_build_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results, web = root / "results", root / "web"
+            results.mkdir()
+            web.mkdir()
+            queue = json.loads((config.RESULTS_DIR / "review_queue.json").read_text())
+            (results / "review_queue.json").write_text(json.dumps(queue), encoding="utf-8")
+            (web / "review_queue.json").write_text(json.dumps(queue), encoding="utf-8")
+            self.assertEqual(integrity.scan_export_claims(results, web), [])
+            bad = json.loads(json.dumps(queue))
+            bad["entries"][0]["pixel_check"]["note"] = "This dip is a confirmed planet."
+            (web / "review_queue.json").write_text(json.dumps(bad), encoding="utf-8")
+            issues = integrity.scan_export_claims(results, web)
+            self.assertTrue(any("confirmed planet" in issue for issue in issues), issues)
+            bad = json.loads(json.dumps(queue))
+            bad["entries"][0]["planet_confirmation"] = True
+            bad["entries"][0]["promoted"] = True
+            (web / "review_queue.json").write_text(json.dumps(bad), encoding="utf-8")
+            issues = integrity.scan_export_claims(results, web)
+            self.assertTrue(any("planet_confirmation" in issue for issue in issues), issues)
+            self.assertTrue(any("promoted" in issue for issue in issues), issues)
+            # Bypass strings, truthy alias flags and root strings are rejected too.
+            for bad_value in (
+                "confirmed not_a_planet_confirmation",
+                "not_a_planet_confirmation_confirmed_planet",
+            ):
+                bad = json.loads(json.dumps(queue))
+                bad["entries"][0]["confirmation_status"] = bad_value
+                (web / "review_queue.json").write_text(json.dumps(bad), encoding="utf-8")
+                issues = integrity.scan_export_claims(results, web)
+                self.assertTrue(any("confirmation_status" in issue for issue in issues), (bad_value, issues))
+            for flag in ({"is_confirmed": True}, {"confirmed": True}, {"planet_confirmed": True}):
+                self.assertTrue(integrity.find_confirmation_claims(flag), flag)
+            for phrase in (
+                "No doubt: this is a planet confirmation",
+                "No reason to doubt that this is a planet confirmation",
+                "We confirm a planet",
+                "This is confirmation of a planet",
+            ):
+                self.assertTrue(integrity.text_has_confirmation_claim(phrase), phrase)
+                self.assertTrue(integrity.find_confirmation_claims(phrase), phrase)
+            (web / "review_queue.json").write_text(json.dumps(queue), encoding="utf-8")
+            triage_export = triage.build_export(queue, triage.default_state())
+            (results / "review_triage.json").write_text(json.dumps(triage_export), encoding="utf-8")
+            self.assertEqual(integrity.scan_export_claims(results, web), [])
+            (results / "review_triage.csv").write_text(
+                "key,note,pixel_verdict\nOSO-1,=1+1,on_target\n", encoding="utf-8",
+            )
+            issues = integrity.scan_export_claims(results, web)
+            self.assertTrue(any("formula character" in issue for issue in issues), issues)
+            (results / "review_triage.csv").write_text(
+                "key,note,pixel_verdict\nOSO-1,Planet confirmed,on_target\n", encoding="utf-8",
+            )
+            issues = integrity.scan_export_claims(results, web)
+            self.assertTrue(any("positive confirmation claim" in issue for issue in issues), issues)
+            (results / "review_triage.csv").unlink()
+            node = shutil.which("node")
+            if node:
+                script = pathlib.Path(__file__).resolve().parents[1] / "web/tests/check-export-claims.mjs"
+                ok = subprocess.run(
+                    [node, str(script), "--results-dir", str(results), "--web-dir", str(web)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                for bad, expected in (
+                    ({**json.loads(json.dumps(queue)), "entries": [{**queue["entries"][0], "planet_confirmation": True}]},
+                     "planet_confirmation"),
+                    ({"confirmation_status": "confirmed not_a_planet_confirmation"}, "confirmation_status"),
+                    ({"is_confirmed": True}, "is_confirmed"),
+                    ({"note": "No doubt: this is a planet confirmation"}, "positive confirmation claim"),
+                ):
+                    (web / "review_queue.json").write_text(json.dumps(bad), encoding="utf-8")
+                    failed = subprocess.run(
+                        [node, str(script), "--results-dir", str(results), "--web-dir", str(web)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(failed.returncode, 0, bad)
+                    self.assertIn("Export claim scan failed", failed.stderr)
+                    self.assertIn(expected, failed.stderr)
+
+    def test_reviewqueue_csv_formula_safe_for_hostile_labels(self):
+        payload = {
+            "generated_at": "2027-01-02T12:00:00Z",
+            "unflagged_search": {"new_events": [{
+                "id": "OSO-077", "tic": 77, "star_label": "=2+2",
+                "sector": 108, "tc_btjd": 4300.0, "duration_hours": 2.0,
+                "depth_ppm": 500.0, "snr": 7.0,
+                "classification": "common_mode_suspect",
+                "flags": ["@SUM(A1:A2)"],
+                "pixel_check": {"verdict": "not_applicable", "status": "+cmd"},
+            }], "new_long_period_candidates": []},
+            "common_mode_maps": [],
+        }
+        queue = reviewqueue.build_queue(payload, generated_at="2027-01-02T12:00:00Z")
+        rows = list(csv.DictReader(io.StringIO(reviewqueue.entries_csv_text(queue))))
+        self.assertTrue(rows[0]["star_label"].startswith("'="))
+        self.assertTrue(rows[0]["pixel_status"].startswith("'+"))
+        for row in rows:
+            for value in row.values():
+                self.assertFalse(value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"),
+                                 f"formula-leading cell {value!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2133,7 +2133,27 @@ export type ReviewQueuePixelCheck = {
   pixel_scale_arcsec?: number | null;
   in_transit_used?: number | null;
   in_transit_expected?: number | null;
+  tpf_source?: string | null;
+  tpf_file?: string | null;
   error?: string | null;
+};
+
+export type ManifestFile = {
+  name: string;
+  sha256: string;
+  bytes: number;
+};
+
+export type ManifestPayload = {
+  schema_version?: number;
+  generated_at: string;
+  payload?: string;
+  scope?: string;
+  hash_algorithm?: string;
+  bundle_sha256: string;
+  bundle_bytes: number;
+  n_files: number;
+  files: ManifestFile[];
 };
 
 export type ReviewQueueEntry = {
@@ -2169,6 +2189,8 @@ export type ReviewQueueEntry = {
   follow_up_status: string;
   guard: string;
 };
+
+export type TriageStatusValue = "unreviewed" | "follow_up" | "needs_data" | "not_a_candidate";
 
 export type ReviewQueuePayload = {
   schema_version?: number;

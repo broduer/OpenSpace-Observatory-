@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { HISTORY_HASHED_PAYLOADS, PAYLOAD_RULES, checkPayload } from "./payloadVersion";
+import { HISTORY_HASHED_PAYLOADS, MANIFEST_BUNDLE_PAYLOADS, PAYLOAD_RULES, checkPayload } from "./payloadVersion";
 import { comparePayloadHashes } from "./historyAlert";
 import type {
   AliasSearchPayload,
@@ -10,6 +10,8 @@ import type {
   CandidateSlim,
   DossierPayload,
   LongSearchPayload,
+  ManifestFile,
+  ManifestPayload,
   MapTarget,
   PixelCandidate,
   PixelCheckPayload,
@@ -159,6 +161,24 @@ export function getReviewQueue(): ReviewQueuePayload | null {
   return readJson<ReviewQueuePayload>("review_queue.json");
 }
 
+export function getManifest(): ManifestPayload | null {
+  return readJson<ManifestPayload>("manifest.json");
+}
+
+export type ManifestCheck = {
+  manifest: ManifestPayload | null;
+  actual_bundle_sha256: string | null;
+  matches: boolean;
+  issues: string[];
+};
+
+function bundleHash(entries: ManifestFile[]): string {
+  // Codepoint sort matches Python's sorted() so both sides produce one hash.
+  const rows = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const text = rows.map((row) => `${row.name}\0${row.sha256}\0${row.bytes}\n`).join("");
+  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
 export type HistoryAlert = {
   in_sync: boolean;
   issues: string[];
@@ -197,6 +217,93 @@ function visiblePayloadHashes(): Record<string, { sha256: string; bytes: number 
 // snapshot. Re-read run_history.json and stat each payload on every call so a
 // payload changed on disk without a new snapshot raises the dashboard alert
 // without a server restart. Hashes are cached by mtime and size.
+export function getManifestCheck(): ManifestCheck {
+  const manifest = getManifest();
+  if (!manifest) {
+    return {
+      manifest: null,
+      actual_bundle_sha256: null,
+      matches: false,
+      issues: ["manifest.json is missing or failed the payload check"],
+    };
+  }
+  const issues: string[] = [];
+  const actualEntries: ManifestFile[] = [];
+  for (const name of [...MANIFEST_BUNDLE_PAYLOADS].sort()) {
+    const full = dataPath(name);
+    try {
+      const stat = fs.statSync(full);
+      if (!stat.isFile()) {
+        issues.push(`${name}: missing from public/data`);
+        continue;
+      }
+      let cached = hashCache.get(full);
+      if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
+        const raw = fs.readFileSync(full);
+        cached = {
+          mtimeMs: stat.mtimeMs,
+          size: raw.length,
+          sha256: crypto.createHash("sha256").update(raw).digest("hex"),
+        };
+        hashCache.set(full, cached);
+      }
+      actualEntries.push({ name, sha256: cached.sha256, bytes: cached.size });
+    } catch {
+      issues.push(`${name}: missing from public/data`);
+    }
+  }
+  const actualHash = actualEntries.length ? bundleHash(actualEntries) : null;
+  const listed = new Map<string, ManifestFile>();
+  const rawFiles: unknown[] = Array.isArray(manifest.files) ? manifest.files : [];
+  for (const rawRow of rawFiles) {
+    if (
+      !rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)
+      || typeof (rawRow as ManifestFile).name !== "string"
+      || typeof (rawRow as ManifestFile).sha256 !== "string"
+      || typeof (rawRow as ManifestFile).bytes !== "number"
+      || !Number.isFinite((rawRow as ManifestFile).bytes)
+    ) {
+      issues.push("manifest.json has a malformed files entry");
+      continue;
+    }
+    const row = rawRow as ManifestFile;
+    if (listed.has(row.name)) {
+      issues.push(`${row.name}: duplicate entry in manifest.json`);
+      continue;
+    }
+    listed.set(row.name, row);
+  }
+  for (const row of actualEntries) {
+    const old = listed.get(row.name);
+    if (!old) {
+      issues.push(`${row.name}: not listed in manifest.json`);
+    } else if (old.sha256 !== row.sha256 || old.bytes !== row.bytes) {
+      issues.push(`${row.name}: on-disk hash differs from manifest.json`);
+    }
+  }
+  for (const name of listed.keys()) {
+    if (!MANIFEST_BUNDLE_PAYLOADS.includes(name)) {
+      issues.push(`${name}: unexpected extra file in manifest.json`);
+    }
+  }
+  if (manifest.bundle_sha256 !== actualHash) {
+    issues.push("bundle sha256 in manifest.json differs from the visible payloads");
+  }
+  if (manifest.n_files !== actualEntries.length) {
+    issues.push(`manifest.json lists ${manifest.n_files} files but ${actualEntries.length} are visible`);
+  }
+  const actualBytes = actualEntries.reduce((sum, row) => sum + row.bytes, 0);
+  if (manifest.bundle_bytes !== actualBytes) {
+    issues.push(`manifest.json records ${manifest.bundle_bytes} bytes but visible payloads total ${actualBytes}`);
+  }
+  return {
+    manifest,
+    actual_bundle_sha256: actualHash,
+    matches: issues.length === 0,
+    issues,
+  };
+}
+
 export function getHistoryAlert(): HistoryAlert {
   let history: RunHistoryPayload | null = null;
   try {

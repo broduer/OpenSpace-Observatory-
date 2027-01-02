@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import aliassearch, changes, config, dossiers, eventviewer, extension, longsearch, payloads, pixel, pipeline, report, reviewqueue, secondlook, validate
+from . import aliassearch, changes, config, dossiers, eventviewer, extension, integrity, longsearch, manifest, payloads, pixel, pipeline, report, reviewqueue, secondlook, triage, validate
 
 log = logging.getLogger("oso")
 
@@ -210,6 +210,91 @@ def cmd_reviewqueue(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_manifest(args: argparse.Namespace) -> None:
+    if args.write:
+        info = manifest.write_manifest()
+        log.info(
+            "Provenance manifest written: %d files, %d bytes, bundle sha256 %s",
+            info["n_files"], info["bundle_bytes"], info["bundle_sha256"],
+        )
+        if args.json:
+            print(json.dumps(info, indent=2, sort_keys=True))
+        return
+    ok, issues, info = manifest.verify_manifest()
+    if args.json:
+        payload = info or {}
+        print(json.dumps({"ok": ok, "issues": issues, "manifest": payload}, indent=2, sort_keys=True))
+    else:
+        if ok and info:
+            print(
+                f"Provenance manifest OK: bundle sha256={info.get('bundle_sha256')} "
+                f"files={info.get('n_files')} bytes={info.get('bundle_bytes')}"
+            )
+        else:
+            print("Provenance manifest FAILED:")
+            for issue in issues:
+                print(f"  - {issue}")
+    if not ok:
+        raise SystemExit(1)
+
+
+def cmd_integrity(args: argparse.Namespace) -> None:
+    report = integrity.run_checks()
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        for name, problems in report["checks"].items():
+            status = "OK" if not problems else f"FAILED ({len(problems)})"
+            print(f"{name}: {status}")
+            for problem in problems:
+                print(f"  - {problem}")
+        print("Integrity checks passed" if report["ok"] else "Integrity checks failed")
+    if not report["ok"]:
+        raise SystemExit(1)
+
+
+def cmd_triage(args: argparse.Namespace) -> None:
+    queue_path = Path(args.queue) if args.queue else (config.RESULTS_DIR / reviewqueue.PAYLOAD_NAME)
+    try:
+        queue = json.loads(queue_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Cannot read review queue {queue_path}: {exc}") from exc
+    state_path = Path(args.state) if args.state else (config.RESULTS_DIR / triage.PAYLOAD_NAME)
+    state = triage.load_state(state_path)
+    changed = False
+    if not args.key and (args.status is not None or args.note is not None or args.clear_note):
+        raise SystemExit("--key is required with --status, --note or --clear-note")
+    if args.key:
+        known = {str(entry.get("key")) for entry in queue.get("entries") or [] if isinstance(entry, dict)}
+        if args.key not in known:
+            raise SystemExit(f"Unknown review queue key: {args.key}")
+        try:
+            if args.status is not None:
+                triage.set_status(state, args.key, args.status)
+                changed = True
+            if args.clear_note:
+                triage.set_note(state, args.key, "")
+                changed = True
+            if args.note is not None:
+                triage.set_note(state, args.key, args.note)
+                changed = True
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+    export = triage.build_export(queue, state)
+    if changed:
+        triage.save_state(state, state_path)
+    if args.export_json:
+        payloads.write_text_atomic(Path(args.export_json), json.dumps(export, indent=1) + "\n")
+    if args.export_csv:
+        payloads.write_text_atomic(Path(args.export_csv), triage.csv_text(export))
+    log.info(
+        "Review triage: %d entries (%s); state %s",
+        export["counts"]["n_entries"],
+        ", ".join(f"{k}={v}" for k, v in export["counts"].items() if k.startswith("n_")),
+        state_path if changed else "unchanged",
+    )
+
+
 def cmd_pixel_event(args: argparse.Namespace) -> None:
     t0 = time.time()
     try:
@@ -357,6 +442,35 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--csv", default=None, help="also write a CSV export to this path")
     p.set_defaults(func=cmd_reviewqueue)
 
+    p = sub.add_parser(
+        "manifest",
+        help="build or verify the provenance manifest with one hash for the results bundle",
+    )
+    p.add_argument("--write", action="store_true", help="write results/manifest.json and its dashboard copy")
+    p.add_argument("--json", action="store_true", help="print JSON instead of text")
+    p.set_defaults(func=cmd_manifest)
+
+    p = sub.add_parser(
+        "integrity",
+        help="run CI integrity checks: random draw, pointer/history sync, manifest and export claims",
+    )
+    p.add_argument("--json", action="store_true", help="print JSON instead of text")
+    p.set_defaults(func=cmd_integrity)
+
+    p = sub.add_parser(
+        "triage",
+        help="guarded review triage state, notes and JSON/CSV export (never changes a pixel verdict)",
+    )
+    p.add_argument("--queue", default=None, help="review_queue.json path (default: results/review_queue.json)")
+    p.add_argument("--state", default=None, help="triage state path (default: results/review_triage.json)")
+    p.add_argument("--key", default=None, help="review queue entry key to update")
+    p.add_argument("--status", default=None, choices=triage.ALLOWED_STATUSES, help="triage status")
+    p.add_argument("--note", default=None, help="follow-up note; empty clears it; confirmation claims are cleared")
+    p.add_argument("--clear-note", action="store_true", help="clear the note for --key")
+    p.add_argument("--export-json", default=None, help="write guarded triage export JSON to this path")
+    p.add_argument("--export-csv", default=None, help="write guarded triage export CSV to this path")
+    p.set_defaults(func=cmd_triage)
+
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
@@ -393,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0
-    if args.command in ("changes", "rollback"):
+    if args.command in ("changes", "rollback", "integrity", "triage", "manifest"):
         args.func(args)
         return 0
     args.func(args)

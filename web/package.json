@@ -4,10 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0 --port 3000",
+    "prebuild": "node tests/check-export-claims.mjs",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0 --port 3000",
     "typecheck": "tsc --noEmit",
     "test:payloads": "node tests/payload-version.mjs",
+    "test:integrity": "node tests/check-export-claims.mjs",
     "test:phone": "node tests/ranking-phone.mjs",
     "test:viewer": "node tests/viewer.mjs"
   },

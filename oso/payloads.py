@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import time
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Iterable
 
 from . import config
+
+log = logging.getLogger("oso")
 
 SHARED_PAYLOAD_NAMES = (
     "aliassearch.json",
@@ -242,6 +245,7 @@ def write_pair_atomic(results_path: Path, web_path: Path, text: str) -> None:
         _install_link(web_path, w_target)
         if canonical_bytes == text.encode("utf-8"):
             _prune_versions(pair_root, {legacy})
+            _refresh_manifest_sidecar(results_path, web_path)
             return
     version = _new_version_id()
     version_dir = pair_root / version
@@ -259,10 +263,23 @@ def write_pair_atomic(results_path: Path, web_path: Path, text: str) -> None:
         if old_version:
             keep.add(old_version)
         _prune_versions(pair_root, keep)
+        _refresh_manifest_sidecar(results_path, web_path)
     except Exception:
         if not installed_new:
             shutil.rmtree(version_dir, ignore_errors=True)
         raise
+
+
+def _refresh_manifest_sidecar(results_path: Path, web_path: Path) -> None:
+    """Rebuild the provenance sidecar when one already exists for this payload directory."""
+    results_dir, web_dir = Path(results_path).parent, Path(web_path).parent
+    if not (results_dir / "manifest.json").exists() and not (web_dir / "manifest.json").exists():
+        return
+    try:
+        from . import manifest
+        manifest.refresh_if_present(results_dir, web_dir)
+    except Exception as exc:
+        log.warning("Provenance manifest sidecar refresh failed: %s", exc)
 
 
 def activate_pair_version(results_path: Path, web_path: Path | None, version: str) -> None:

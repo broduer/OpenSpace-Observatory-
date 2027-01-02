@@ -509,6 +509,8 @@ def _attach_new_event_pixel_checks(
                 res = {"verdict": "no_data", "status": "error", "error": str(exc)}
             verdict = str(res.get("verdict") or "no_data")
             n_checked += 1
+            sectors = res.get("sectors") if isinstance(res.get("sectors"), list) else []
+            first_sector = sectors[0] if sectors and isinstance(sectors[0], dict) else {}
             row["pixel_check"] = {
                 "verdict": verdict,
                 "status": res.get("status"),
@@ -521,6 +523,8 @@ def _attach_new_event_pixel_checks(
                 "pixel_scale_arcsec": res.get("pixel_scale_arcsec"),
                 "in_transit_used": res.get("in_transit_used"),
                 "in_transit_expected": res.get("in_transit_expected"),
+                "tpf_source": first_sector.get("tpf_source"),
+                "tpf_file": first_sector.get("tpf_file"),
                 "error": res.get("error"),
                 "note": "Single-event pixel check; this candidate is not a planet confirmation.",
             }

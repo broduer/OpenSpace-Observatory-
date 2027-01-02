@@ -7,6 +7,21 @@ import type { ReviewQueueEntry, ReviewQueuePayload } from "@/lib/types";
 import { fmtNum } from "@/lib/format";
 import { CommonModeMapCard } from "@/components/CommonModeMap";
 import { ALLOWED_PIXEL_VERDICTS, FALLBACK_GUARD, sanitizeQueue } from "@/lib/reviewQueue";
+import {
+  TRIAGE_GUARD_TEXT,
+  TRIAGE_STATUSES,
+  TRIAGE_STATUS_LABELS,
+  buildTriageExport,
+  defaultTriageState,
+  loadTriageState,
+  sanitizeTriageNote,
+  saveTriageState,
+  setTriageNote,
+  setTriageStatus,
+  triageCsvText,
+  type TriageState,
+  type TriageStatus,
+} from "@/lib/triage";
 
 function pixelVerdictText(entry: ReviewQueueEntry): string {
   const px = entry.pixel_check;
@@ -54,7 +69,7 @@ function PixelVerdictBadge({ entry, testId }: { entry: ReviewQueueEntry; testId:
   );
 }
 
-function ReviewEntryCard({ entry }: { entry: ReviewQueueEntry }) {
+function ReviewEntryCard({ entry, triageStatus }: { entry: ReviewQueueEntry; triageStatus?: TriageStatus }) {
   const map = entry.common_mode_map;
   return (
     <article
@@ -90,6 +105,12 @@ function ReviewEntryCard({ entry }: { entry: ReviewQueueEntry }) {
         <span className="rounded-full border border-hairline px-2 py-0.5 text-mist-400">
           planet_confirmation: no
         </span>
+        <span
+          data-testid={`review-triage-status-${entry.key}`}
+          className="rounded-full border border-hairline px-2 py-0.5 text-mist-300"
+        >
+          Triage: {TRIAGE_STATUS_LABELS[triageStatus ?? "unreviewed"]}
+        </span>
         {map ? (
           <span
             className={`rounded-full border px-2 py-0.5 font-semibold ${
@@ -123,7 +144,143 @@ function ReviewEntryCard({ entry }: { entry: ReviewQueueEntry }) {
   );
 }
 
-function ReviewDetail({ entry, payload }: { entry: ReviewQueueEntry; payload: ReviewQueuePayload }) {
+function ReviewTriagePanel({
+  entry,
+  state,
+  onStatus,
+  onNote,
+  onExportJson,
+  onExportCsv,
+}: {
+  entry: ReviewQueueEntry;
+  state: TriageState;
+  onStatus: (status: TriageStatus) => void;
+  onNote: (note: string) => void;
+  onExportJson: () => void;
+  onExportCsv: () => void;
+}) {
+  const current = state.entries[entry.key] ?? {
+    status: "unreviewed" as TriageStatus,
+    note: "",
+    updated_at: null,
+  };
+  const [draft, setDraft] = useState(current.note);
+  useEffect(() => {
+    setDraft(current.note);
+  }, [current.note]);
+  function saveNote() {
+    // Show exactly what was accepted: a rejected claim note clears the draft.
+    const clean = sanitizeTriageNote(draft);
+    setDraft(clean);
+    onNote(draft);
+  }
+  return (
+    <section className="panel min-w-0 rounded-2xl p-5 sm:p-6" data-testid="review-triage-panel">
+      <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">Follow-up triage</p>
+      <h2 className="mt-1 font-display text-2xl text-mist-50">Guarded triage state</h2>
+      <p className="mt-2 text-[12px] leading-relaxed text-mist-300">{TRIAGE_GUARD_TEXT}</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className="block text-[11px] text-mist-400">
+          Status
+          <select
+            data-testid="triage-status-select"
+            value={current.status}
+            onChange={(event) => onStatus(event.target.value as TriageStatus)}
+            className="mt-1 w-full rounded-lg border border-hairline bg-night-950/70 px-2.5 py-2 text-sm text-mist-100"
+          >
+            {TRIAGE_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {TRIAGE_STATUS_LABELS[status]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="rounded-lg border hairline bg-night-950/40 px-3 py-2 text-[11.5px] text-mist-300">
+          <p>
+            Current status:{" "}
+            <span className="font-semibold text-mist-100" data-testid="triage-status-value">
+              {current.status}
+            </span>
+          </p>
+          <p className="mt-1 break-words text-[10.5px] text-mist-500" data-testid="triage-updated-at">
+            Updated: {current.updated_at ?? "not yet"}
+          </p>
+        </div>
+      </div>
+      <label className="mt-4 block text-[11px] text-mist-400">
+        Follow-up note (no confirmation claims; max 1000 characters)
+        <textarea
+          data-testid="triage-note-input"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          rows={3}
+          className="mt-1 w-full rounded-lg border border-hairline bg-night-950/70 px-2.5 py-2 text-sm text-mist-100"
+        />
+      </label>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-testid="triage-note-save"
+          onClick={saveNote}
+          className="rounded-lg border border-signal-400/50 bg-signal-400/10 px-3 py-1.5 text-xs font-semibold text-signal-100"
+        >
+          Save note
+        </button>
+        <button
+          type="button"
+          data-testid="triage-note-clear"
+          onClick={() => {
+            setDraft("");
+            onNote("");
+          }}
+          className="rounded-lg border border-hairline px-3 py-1.5 text-xs font-semibold text-mist-200"
+        >
+          Clear note
+        </button>
+        <button
+          type="button"
+          data-testid="triage-export-json"
+          onClick={onExportJson}
+          className="rounded-lg border border-signal-400/50 bg-signal-400/10 px-3 py-1.5 text-xs font-semibold text-signal-100"
+        >
+          Export triage JSON
+        </button>
+        <button
+          type="button"
+          data-testid="triage-export-csv"
+          onClick={onExportCsv}
+          className="rounded-lg border border-signal-400/50 bg-signal-400/10 px-3 py-1.5 text-xs font-semibold text-signal-100"
+        >
+          Export triage CSV
+        </button>
+      </div>
+      <p className="mt-3 break-words text-[11.5px] text-mist-300" data-testid="triage-note-saved">
+        Saved note: {current.note ? current.note : "(empty)"}
+      </p>
+      <p className="mt-2 text-[11px] font-semibold text-amber-100" data-testid="triage-guard">
+        Not a planet confirmation. Triage cannot change the pixel verdict.
+      </p>
+    </section>
+  );
+}
+
+function ReviewDetail({
+  entry,
+  payload,
+  triage,
+  onStatus,
+  onNote,
+  onExportJson,
+  onExportCsv,
+}: {
+  entry: ReviewQueueEntry;
+  payload: ReviewQueuePayload;
+  triage: TriageState;
+  onStatus: (status: TriageStatus) => void;
+  onNote: (note: string) => void;
+  onExportJson: () => void;
+  onExportCsv: () => void;
+}) {
   const px = entry.pixel_check ?? { verdict: "not_checked" };
   const map = entry.common_mode_map;
   return (
@@ -217,6 +374,18 @@ function ReviewDetail({ entry, payload }: { entry: ReviewQueueEntry; payload: Re
               <dt className="text-mist-500">Planet confirmation</dt>
               <dd className="text-mist-100">No</dd>
             </div>
+            <div>
+              <dt className="text-mist-500">TPF source</dt>
+              <dd className="break-words text-mist-100" data-testid="review-tpf-source">
+                {px.tpf_source ?? "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-mist-500">TPF file</dt>
+              <dd className="break-all text-mist-100" data-testid="review-tpf-file">
+                {px.tpf_file ?? "—"}
+              </dd>
+            </div>
           </dl>
           {px.error ? (
             <p className="mt-3 rounded-lg border border-coral-400/40 bg-coral-400/10 px-3 py-2 text-[11px] text-coral-200">
@@ -268,6 +437,15 @@ function ReviewDetail({ entry, payload }: { entry: ReviewQueueEntry; payload: Re
           <p className="mt-3 text-[11px] leading-relaxed text-mist-400">{payload.guard_text}</p>
         </section>
       </div>
+
+      <ReviewTriagePanel
+        entry={entry}
+        state={triage}
+        onStatus={onStatus}
+        onNote={onNote}
+        onExportJson={onExportJson}
+        onExportCsv={onExportCsv}
+      />
 
       <section className="panel min-w-0 rounded-2xl p-5 sm:p-6" data-testid="review-event-facts">
         <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">Dip measurements</p>
@@ -342,6 +520,16 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
   const [payload, setPayload] = useState<ReviewQueuePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [triage, setTriage] = useState<TriageState>(() => defaultTriageState());
+  const [triageLoaded, setTriageLoaded] = useState(false);
+
+  useEffect(() => {
+    setTriage(loadTriageState());
+    setTriageLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (triageLoaded) saveTriageState(triage);
+  }, [triage, triageLoaded]);
 
   useEffect(() => {
     let active = true;
@@ -421,11 +609,38 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
         </div>
       );
     }
+    const downloadText = (filename: string, text: string, contentType: string) => {
+      const blob = new Blob([text], { type: contentType });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
     return (
       <div className="mx-auto max-w-6xl px-5 pb-12 pt-6 sm:px-8" data-testid="review-detail">
         <div className="space-y-5">
           <GuardBanner text={guardText} />
-          <ReviewDetail entry={entry} payload={payload} />
+          <ReviewDetail
+            entry={entry}
+            payload={payload}
+            triage={triage}
+            onStatus={(status) => setTriage((prev) => setTriageStatus(prev, entry.key, status))}
+            onNote={(note) => setTriage((prev) => setTriageNote(prev, entry.key, note))}
+            onExportJson={() => downloadText(
+              "review_triage.json",
+              JSON.stringify(buildTriageExport(payload, triage), null, 1) + "\n",
+              "application/json",
+            )}
+            onExportCsv={() => downloadText(
+              "review_triage.csv",
+              triageCsvText(buildTriageExport(payload, triage)),
+              "text/csv",
+            )}
+          />
         </div>
       </div>
     );
@@ -517,7 +732,11 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
             ) : (
               <div className="space-y-4" data-testid="review-entries">
                 {payload.entries.map((entry) => (
-                  <ReviewEntryCard key={entry.key} entry={entry} />
+                  <ReviewEntryCard
+                    key={entry.key}
+                    entry={entry}
+                    triageStatus={triage.entries[entry.key]?.status}
+                  />
                 ))}
               </div>
             )}

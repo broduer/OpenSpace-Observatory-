@@ -35,6 +35,11 @@ export const PAYLOAD_RULES: Record<string, PayloadRule> = {
     requiredKeys: ["counts"],
     requiredArrayKeys: ["candidate_ranking", "single_transit_candidates"],
   },
+  "manifest.json": {
+    minVersion: 1, currentVersion: 1, root: "object",
+    requiredKeys: ["generated_at", "bundle_sha256", "bundle_bytes", "n_files"],
+    requiredArrayKeys: ["files"],
+  },
   "pixel_check.json": {
     minVersion: 1, currentVersion: 1, root: "object",
     requiredKeys: ["thresholds"], requiredArrayKeys: ["candidates"],
@@ -166,6 +171,44 @@ export function checkPayload(name: string, parsed: unknown): PayloadCheck {
           `Re-run the pipeline to regenerate ${name}.`,
       };
     }
+    if (name === "manifest.json") {
+      const files = obj.files as unknown[];
+      const names: string[] = [];
+      let malformed = false;
+      for (const rawRow of files) {
+        if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+          malformed = true;
+          break;
+        }
+        const row = rawRow as Record<string, unknown>;
+        if (
+          typeof row.name !== "string" || !row.name.trim()
+          || typeof row.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(row.sha256)
+          || typeof row.bytes !== "number" || !Number.isInteger(row.bytes) || row.bytes < 0
+        ) {
+          malformed = true;
+          break;
+        }
+        names.push(row.name);
+      }
+      const expected = [...MANIFEST_BUNDLE_PAYLOADS].sort();
+      const sorted = [...names].sort();
+      const setOk = names.length === new Set(names).size
+        && sorted.length === expected.length
+        && sorted.every((item, index) => item === expected[index]);
+      const hashOk = typeof obj.bundle_sha256 === "string" && /^[0-9a-f]{64}$/.test(obj.bundle_sha256);
+      const numbersOk = typeof obj.bundle_bytes === "number" && Number.isInteger(obj.bundle_bytes)
+        && obj.bundle_bytes >= 0 && typeof obj.n_files === "number" && obj.n_files === files.length;
+      if (malformed || !setOk || !hashOk || !numbersOk) {
+        return {
+          ok: false, version, missing: ["files[]"],
+          error:
+            `${name} (schema v${version}) has a malformed file list or bundle fields. ` +
+            `It must list each shared payload once with a 64-character lowercase SHA-256 and ` +
+            `integer byte size. Rebuild it with oso manifest --write.`,
+        };
+      }
+    }
   }
   return { ok: true, data: parsed, version, legacy: info.legacy, note: null };
 }
@@ -180,6 +223,26 @@ export const HISTORY_HASHED_PAYLOADS = [
   "pixel_check.json",
   "recent_planets.json",
   "review_queue.json",
+  "secondlook.json",
+  "single_event_pixel.json",
+  "single_event_viewer.json",
+  "summary.json",
+  "survey_targets_results.csv",
+  "targets.json",
+  "validation.json",
+];
+
+// All shared dashboard payloads hashed into manifest.json (includes run_history.json).
+export const MANIFEST_BUNDLE_PAYLOADS = [
+  "aliassearch.json",
+  "candidates.csv",
+  "candidates.json",
+  "dossiers.json",
+  "longsearch.json",
+  "pixel_check.json",
+  "recent_planets.json",
+  "review_queue.json",
+  "run_history.json",
   "secondlook.json",
   "single_event_pixel.json",
   "single_event_viewer.json",

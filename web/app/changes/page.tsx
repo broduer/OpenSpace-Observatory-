@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getRunHistory } from "@/lib/data";
+import { getManifestCheck, getRunHistory } from "@/lib/data";
 import type { RunHistoryRankingRow } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -52,6 +52,9 @@ function shortHash(hash: string | null): string {
 
 export default function ChangesPage() {
   const history = getRunHistory();
+  const manifestCheck = getManifestCheck();
+  const manifest = manifestCheck.manifest;
+  const bundleHash = manifestCheck.actual_bundle_sha256 ?? manifest?.bundle_sha256 ?? null;
   const runs = history?.runs ?? [];
   const latest = runs.length ? runs[runs.length - 1] : null;
   const previous = runs.length > 1 ? runs[runs.length - 2] : null;
@@ -150,6 +153,71 @@ export default function ChangesPage() {
         snapshots. A changed hash means the bytes of a payload changed, even when a displayed count
         stayed the same. No entry is a planet confirmation.
       </p>
+
+      <section
+        id="provenance-manifest"
+        className="card mt-8 scroll-mt-24 p-5"
+        data-testid="provenance-manifest"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="eyebrow text-signal-300">Provenance manifest</p>
+            <h2 className="mt-1 font-display text-2xl text-mist-50">One hash for the results bundle</h2>
+          </div>
+          <span
+            data-testid="manifest-status"
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              manifestCheck.matches
+                ? "border-mint-300/40 bg-mint-300/10 text-mint-200"
+                : "border-coral-400/40 bg-coral-400/10 text-coral-200"
+            }`}
+          >
+            {manifestCheck.matches ? "Manifest matches visible payloads" : "Manifest check failed"}
+          </span>
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-mist-300">
+          The bundle hash covers every shared results payload, including the run history. Any payload
+          change changes this one hash. A missing payload or a changed byte is shown as a mismatch,
+          not hidden.
+        </p>
+        {bundleHash ? (
+          <p className="mt-3 break-all rounded-lg border hairline bg-night-950/50 px-3 py-2 font-mono text-xs text-mist-100">
+            Bundle SHA-256:{" "}
+            <span data-testid="manifest-bundle-hash">{bundleHash}</span>
+          </p>
+        ) : (
+          <p className="mt-3 text-sm text-coral-200" data-testid="manifest-missing">
+            manifest.json is missing or failed the payload check. Run <code>oso manifest --write</code>.
+          </p>
+        )}
+        {manifest ? (
+          <p className="mt-2 text-xs text-mist-400" data-testid="manifest-meta">
+            Generated {manifest.generated_at} · {manifest.n_files} files · {" "}
+            {fmt(manifest.bundle_bytes)} bytes · sorted name + SHA-256 + byte size
+          </p>
+        ) : null}
+        {manifestCheck.issues.length > 0 ? (
+          <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-coral-200" data-testid="manifest-issues">
+            {manifestCheck.issues.map((issue, idx) => (
+              <li key={idx} className="break-words">{issue}</li>
+            ))}
+          </ul>
+        ) : null}
+        {manifest ? (
+          <details className="mt-4 rounded-lg border hairline bg-night-950/40 p-3" data-testid="manifest-files">
+            <summary className="cursor-pointer text-sm font-semibold text-mist-100">
+              Manifest files ({manifest.files.length})
+            </summary>
+            <ul className="mt-2 space-y-1 text-xs text-mist-200">
+              {[...manifest.files].sort((a, b) => a.name.localeCompare(b.name)).map((row) => (
+                <li key={row.name} className="break-all font-mono">
+                  {row.name}: {row.sha256} · {fmt(row.bytes)} bytes
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </section>
 
       {!history || !latest ? (
         <section className="card mt-8 p-5" data-testid="changes-empty">

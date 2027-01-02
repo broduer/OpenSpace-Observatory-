@@ -5,16 +5,13 @@ import type {
   SecondLookCommonModeMap,
   SecondLookCommonModeStar,
 } from "./types";
+import { ALLOWED_PIXEL_VERDICTS, hasConfirmationClaim } from "./triage";
+
+export { ALLOWED_PIXEL_VERDICTS };
 
 export const FALLBACK_GUARD =
   "Not a planet confirmation. Every entry is a follow-up target only; promoted is false and planet_confirmation is false.";
 
-export const ALLOWED_PIXEL_VERDICTS = new Set([
-  "on_target", "off_target", "inconclusive", "no_data", "not_checked", "not_applicable",
-]);
-
-const CONFIRMATION_CLAIM =
-  /\bconfirmed\b|planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet/i;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,64}$/;
 
 function obj(value: unknown): Record<string, unknown> {
@@ -24,7 +21,7 @@ function obj(value: unknown): Record<string, unknown> {
 }
 
 function hasClaim(value: unknown): boolean {
-  return CONFIRMATION_CLAIM.test(String(value ?? ""));
+  return hasConfirmationClaim(value);
 }
 
 function safeText(value: unknown, fallback: string): string {
@@ -89,6 +86,14 @@ function sanitizePixelCheck(rawValue: unknown): ReviewQueuePixelCheck {
       const value = maybeNum(raw[key]);
       px[key] = value == null ? null : Math.trunc(value);
     }
+  }
+  if ("tpf_source" in raw) {
+    const source = safeText(raw.tpf_source, "guarded");
+    px.tpf_source = ["cache", "download", "error"].includes(source) ? source : "guarded";
+  }
+  if ("tpf_file" in raw) {
+    const tpfFile = String(raw.tpf_file ?? "").trim();
+    px.tpf_file = SAFE_ID.test(tpfFile) && !hasClaim(tpfFile) ? tpfFile : null;
   }
   if ("error" in raw) {
     const error = String(raw.error ?? "").trim();

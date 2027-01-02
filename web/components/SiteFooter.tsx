@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getManifestCheck } from "@/lib/data";
 
 const SOURCES = [
   { label: "MAST — TESS light curves", href: "https://archive.stsci.edu/missions-and-data/tess" },
@@ -9,6 +10,8 @@ const SOURCES = [
 ];
 
 export function SiteFooter() {
+  const manifestCheck = getManifestCheck();
+  const bundleHash = manifestCheck.actual_bundle_sha256 ?? manifestCheck.manifest?.bundle_sha256 ?? null;
   return (
     <footer className="mt-auto border-t border-mist-200/10 bg-night-950">
       <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr]">
@@ -94,7 +97,14 @@ export function SiteFooter() {
       <div className="border-t border-mist-200/10">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-5 py-4 text-xs text-mist-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <span>OpenSpace Observatory · TESS Sectors 108 + 109 · extended baseline</span>
-          <span>Public data only · Snapshot: December 2026</span>
+          <span className="break-all font-mono text-[10.5px]" data-testid="footer-manifest-hash">
+            Results bundle SHA-256:{" "}
+            {bundleHash ? (
+              <Link href="/changes#provenance-manifest" className="underline decoration-mist-500/40 underline-offset-2">
+                {bundleHash}
+              </Link>
+            ) : "unavailable"}
+          </span>
         </div>
       </div>
     </footer>

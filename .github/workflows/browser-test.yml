@@ -26,7 +26,12 @@ jobs:
         run: npm run typecheck
       - name: Payload version checks
         run: npm run test:payloads
-      - name: Build
+      - name: Export claim guard
+        run: npm run test:integrity
+      - name: CI integrity checks (stdlib Python)
+        working-directory: .
+        run: python3 -m oso.integrity
+      - name: Build (prebuild also scans exports)
         run: npm run build
       - name: Start server and run phone-width ranking and viewer tests
         env:

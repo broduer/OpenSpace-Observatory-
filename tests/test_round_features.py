@@ -651,7 +651,11 @@ class TestRunHistoryAndAssets(unittest.TestCase):
             "schema_version", "payload-error-banner", "run history", "what changed",
             "failure screenshot", "could not be tested", "review_queue.json", "oso rollback",
             "oso changes", "history alert", "random-sector draw", "noisy-tier stress",
-            "rejected variant", "not a planet confirmation",
+            "rejected variant", "not a planet confirmation", "cached tpf", "triage",
+            "oso triage", "oso integrity", "oso manifest --write", "provenance manifest",
+            "bundle_sha256", "formula", "csv_safe", "missing file", "manifest.json",
+            "python3 -m oso.integrity", "check-export-claims.mjs", "localstorage",
+            "unsigned",
         ):
             self.assertIn(phrase.lower(), docs.lower(), f"docs/METHODS.md missing: {phrase}")
         for phrase in (
@@ -659,6 +663,10 @@ class TestRunHistoryAndAssets(unittest.TestCase):
             "run history", "failure screenshot", "what changed", "schema",
             "What could not be tested", "review queue", "oso rollback", "oso changes",
             "history alert", "random-sector draw", "not a planet confirmation",
+            "cached tpf", "triage", "oso triage", "oso integrity", "oso manifest --write",
+            "provenance manifest", "bundle_sha256", "formula", "csv_safe", "missing file",
+            "manifest.json", "python3 -m oso.integrity", "check-export-claims.mjs",
+            "localstorage", "unsigned",
         ):
             self.assertIn(phrase.lower(), readme.lower(), f"README.md missing: {phrase}")
         for phrase in (
@@ -669,6 +677,14 @@ class TestRunHistoryAndAssets(unittest.TestCase):
             self.assertIn(phrase.lower(), methods_page.lower(), f"methods page missing: {phrase}")
         package = json.loads((root / "web/package.json").read_text())
         self.assertEqual(package["scripts"]["test:payloads"], "node tests/payload-version.mjs")
+        self.assertEqual(package["scripts"]["test:integrity"], "node tests/check-export-claims.mjs")
+        self.assertIn("tests/check-export-claims.mjs", package["scripts"]["prebuild"])
+        for new_file in (
+            "oso/manifest.py", "oso/triage.py", "oso/integrity.py", "web/lib/triage.ts",
+            "web/tests/check-export-claims.mjs", "tests/test_final_round.py",
+            "results/manifest.json", "web/public/data/manifest.json",
+        ):
+            self.assertTrue((root / new_file).exists(), f"missing {new_file}")
         self.assertTrue((root / "web/tests/helpers.mjs").exists())
         self.assertTrue((root / "web/lib/payloadVersion.ts").exists())
         self.assertTrue((root / "web/app/changes/page.tsx").exists())
@@ -686,7 +702,9 @@ class TestRunHistoryAndAssets(unittest.TestCase):
             self.assertIn("./helpers.mjs", text)
         self.assertIn("/changes", (root / "web/tests/ranking-phone.mjs").read_text())
         workflow = (root / ".github/workflows/browser-test.yml").read_text()
-        for phrase in ("npm run test:payloads", "actions/upload-artifact@v4", "if: failure()",
+        for phrase in ("npm run test:payloads", "npm run test:integrity",
+                       "python3 -m oso.integrity", "working-directory: .",
+                       "actions/upload-artifact@v4", "if: failure()",
                        "web/test-results/", "SCREENSHOT_DIR: test-results",
                        "Show Next.js server log on failure", "node-version: 24"):
             self.assertIn(phrase, workflow)
@@ -701,9 +719,13 @@ class TestRunHistoryAndAssets(unittest.TestCase):
         self.assertIn("getPayloadHealth", data_ts)
         self.assertIn("getHistoryAlert", data_ts)
         self.assertIn("getReviewQueue", data_ts)
+        self.assertIn("getManifest", data_ts)
+        self.assertIn("getManifestCheck", data_ts)
         self.assertIn("comparePayloadHashes", data_ts)
         payload_ts = (root / "web/lib/payloadVersion.ts").read_text()
         self.assertIn("review_queue.json", payload_ts)
+        self.assertIn("manifest.json", payload_ts)
+        self.assertIn("MANIFEST_BUNDLE_PAYLOADS", payload_ts)
         self.assertIn("HISTORY_HASHED_PAYLOADS", payload_ts)
         self.assertIn("minVersion: 3", payload_ts)
         self.assertTrue((root / "web/lib/reviewQueue.ts").exists())
@@ -711,8 +733,28 @@ class TestRunHistoryAndAssets(unittest.TestCase):
             + (root / "web/lib/reviewQueue.ts").read_text()
         for phrase in ("review-guard", "review-pixel-verdict", "review-pixel-panel",
                        "review-promoted", "review-planet-confirmation", "review-common-mode-map",
-                       "not a planet confirmation", "planet_confirmation: false"):
+                       "not a planet confirmation", "planet_confirmation: false",
+                       "review-triage-panel", "triage-status-select", "triage-note-save",
+                       "triage-note-clear", "triage-export-json", "triage-export-csv",
+                       "triage-guard", "saveTriageState"):
             self.assertIn(phrase, review_tsx)
+        triage_ts = (root / "web/lib/triage.ts").read_text()
+        for phrase in ("unreviewed", "follow_up", "needs_data", "not_a_candidate",
+                       "promoted: false", "planet_confirmation: false",
+                       "not_a_planet_confirmation", "localStorage"):
+            self.assertIn(phrase, triage_ts)
+        manifest_py = (root / "oso/manifest.py").read_text()
+        for phrase in ("bundle_sha256", "manifest.json", "missing shared payload",
+                       "verify_manifest", "write_manifest"):
+            self.assertIn(phrase, manifest_py)
+        integrity_py = (root / "oso/integrity.py").read_text()
+        for phrase in ("check_sector_draw", "check_pointers_and_history",
+                       "check_manifest", "scan_export_claims", "formula character"):
+            self.assertIn(phrase, integrity_py)
+        triage_py = (root / "oso/triage.py").read_text()
+        for phrase in ("ALLOWED_STATUSES", "sanitize_state", "build_export",
+                       "csv_safe", "not_a_planet_confirmation", "planet_confirmation"):
+            self.assertIn(phrase, triage_py)
         header_tsx = (root / "web/components/SiteHeader.tsx").read_text()
         self.assertIn('href: "/review"', header_tsx)
         second_tsx = (root / "web/components/SecondLook.tsx").read_text()
@@ -721,15 +763,23 @@ class TestRunHistoryAndAssets(unittest.TestCase):
                        "secondlook-rejected-passing", "secondlook-sector-draw", "secondlook-noisy-stress"):
             self.assertIn(phrase, second_tsx)
         changes_tsx = (root / "web/app/changes/page.tsx").read_text()
-        for phrase in ("changes-ranking", "changes-counts", "changes-hashes", "payload_hashes"):
+        for phrase in ("changes-ranking", "changes-counts", "changes-hashes", "payload_hashes",
+                       "provenance-manifest", "manifest-status", "manifest-bundle-hash",
+                       "manifest-files"):
             self.assertIn(phrase, changes_tsx)
+        footer_tsx = (root / "web/components/SiteFooter.tsx").read_text()
+        self.assertIn("footer-manifest-hash", footer_tsx)
+        self.assertIn("getManifest", footer_tsx)
         next_config = (root / "web/next.config.ts").read_text()
         self.assertIn("turbopack", next_config)
         self.assertIn("root", next_config)
         phone_test_text = (root / "web/tests/ranking-phone.mjs").read_text()
         for phrase in ("common-mode-map-", "secondlook-extended-validation", "secondlook-pixel-",
                        "review-guard", "review-pixel-verdict", "review-promoted",
-                       "review-planet-confirmation", "review-common-mode-map"):
+                       "review-planet-confirmation", "review-common-mode-map",
+                       "review-triage-panel", "triage-status-select", "triage-note-save",
+                       "triage-note-clear", "triage-export-json", "triage-export-csv",
+                       "manifest-bundle-hash", "provenance-manifest", "footer-manifest-hash"):
             self.assertIn(phrase, phone_test_text)
 
 

@@ -3,8 +3,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HISTORY_HASHED_PAYLOADS, PAYLOAD_RULES, checkPayload, checkPayloadText } from "../lib/payloadVersion.ts";
+import { HISTORY_HASHED_PAYLOADS, MANIFEST_BUNDLE_PAYLOADS, PAYLOAD_RULES, checkPayload, checkPayloadText } from "../lib/payloadVersion.ts";
 import { comparePayloadHashes } from "../lib/historyAlert.ts";
+import {
+  TRIAGE_STATUSES, buildTriageExport, csvSafe, defaultTriageState, hasConfirmationClaim,
+  inspectConfirmationClaims, sanitizeTriageNote, sanitizeTriageState,
+  setTriageNote, setTriageStatus, triageCsvText,
+} from "../lib/triage.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = path.join(root, "public", "data");
@@ -157,6 +162,139 @@ check("canonical dashboard payloads match latest run-history snapshot", canonica
   canonicalCompare.issues.join("; "));
 check("canonical latest snapshot includes review_queue.json",
   Boolean(latestSnapshot?.payload_hashes?.["review_queue.json"]?.sha256));
+
+// Provenance manifest: canonical bundle hash recomputes from visible payloads.
+const canonicalManifest = JSON.parse(fs.readFileSync(path.join(dataDir, "manifest.json"), "utf8"));
+const manifestEntries = [];
+for (const name of [...MANIFEST_BUNDLE_PAYLOADS].sort()) {
+  const raw = fs.readFileSync(path.join(dataDir, name));
+  manifestEntries.push({
+    name,
+    sha256: crypto.createHash("sha256").update(raw).digest("hex"),
+    bytes: raw.length,
+  });
+}
+const computedBundle = crypto.createHash("sha256").update(
+  manifestEntries.map((row) => `${row.name}\0${row.sha256}\0${row.bytes}\n`).join(""), "utf8",
+).digest("hex");
+check("canonical manifest bundle hash matches visible payloads",
+  canonicalManifest.bundle_sha256 === computedBundle,
+  `${canonicalManifest.bundle_sha256} vs ${computedBundle}`);
+check("canonical manifest lists every shared payload with matching hash",
+  canonicalManifest.files.length === manifestEntries.length && manifestEntries.every((row) => {
+    const listed = canonicalManifest.files.find((item) => item.name === row.name);
+    return listed && listed.sha256 === row.sha256 && listed.bytes === row.bytes;
+  }));
+const badManifest = { ...canonicalManifest, bundle_sha256: "not-a-hash" };
+delete badManifest.files;
+const badManifestRes = checkPayload("manifest.json", badManifest);
+check("manifest missing files fails clearly",
+  !badManifestRes.ok && badManifestRes.missing.includes("files[]"));
+const shortManifest = { ...canonicalManifest, files: canonicalManifest.files.slice(0, 2) };
+check("manifest subset fails the full-bundle schema check", !checkPayload("manifest.json", shortManifest).ok);
+const malformedManifest = {
+  ...canonicalManifest,
+  files: [{ ...canonicalManifest.files[0], bytes: "not-a-number" }, ...canonicalManifest.files.slice(1)],
+};
+check("manifest malformed file row fails clearly", !checkPayload("manifest.json", malformedManifest).ok);
+const duplicateManifest = {
+  ...canonicalManifest,
+  files: [canonicalManifest.files[0], ...canonicalManifest.files.slice(0, -1)],
+};
+check("manifest duplicate file row fails clearly", !checkPayload("manifest.json", duplicateManifest).ok);
+
+// Guarded triage state and export: every status, cleared note, immutable pixel verdict.
+const triageQueue = {
+  schema_version: 1, generated_at: "2027-01-02T12:00:00Z", planet_confirmation: false,
+  not_confirmed_note: "not a planet confirmation", guard_text: "not a planet confirmation",
+  method: "test",
+  counts: {
+    n_entries: 1, n_single_transit_candidates: 1, n_single_transit_candidates_pixel_checked: 1,
+    n_pixel_checked: 1, n_pixel_not_applicable: 0, n_pixel_not_checked: 0,
+    n_entries_with_common_mode_map: 0, n_common_mode_map_mismatches: 0, n_maps_not_attached: 1,
+    n_entries_truncated_in_source: 0, n_planet_confirmations: 0,
+  },
+  entries: [{
+    key: "OSO-900-1-2.500", id: "OSO-900", tic: 900, star_label: "inconsistent_signal",
+    sector: 1, tc_btjd: 2.5, duration_hours: 2.0, depth_ppm: 500, snr: 8,
+    flags: [], classification: "single_transit_candidate", diagnostic_only: false,
+    promoted: false, planet_confirmation: false, confirmation_status: "not_a_planet_confirmation",
+    pixel_check: { verdict: "on_target", status: "ok", planet_confirmation: false },
+    common_mode_map: null, common_mode_map_key: null, common_mode_map_attached: false,
+    common_mode_star_count: 0, common_mode_matches_n_coincident: null,
+    follow_up_status: "review_queue_only_not_promoted", guard: "not a planet confirmation",
+  }],
+  unmatched_maps: [],
+};
+const triageKey = triageQueue.entries[0].key;
+for (const status of TRIAGE_STATUSES) {
+  const state = setTriageStatus(defaultTriageState(), triageKey, status, "t1");
+  const exp = buildTriageExport(triageQueue, state, "2027-01-02T12:00:00Z");
+  check(`triage status ${status} exports with unchanged on_target pixel verdict`,
+    exp.entries[0].status === status && exp.entries[0].pixel_verdict === "on_target"
+    && exp.entries[0].promoted === false && exp.entries[0].planet_confirmation === false
+    && exp.counts.n_planet_confirmations === 0);
+}
+const noted = setTriageNote(defaultTriageState(), triageKey, "Call imaging team", "t1");
+const cleared = setTriageNote(noted, triageKey, "   ", "t2");
+check("triage note clears to empty",
+  buildTriageExport(triageQueue, cleared).entries[0].note === "");
+const claimed = setTriageNote(defaultTriageState(), triageKey, "Planet confirmed");
+check("triage claim note is cleared",
+  buildTriageExport(triageQueue, claimed).entries[0].note === "");
+for (const phrase of [
+  "This is a confirmed planet", "We confirm a planet", "This is confirmation of a planet",
+  "No doubt: this is a planet confirmation", "No reason to doubt that this is a planet confirmation",
+]) {
+  check(`triage clears claim note: ${phrase}`, sanitizeTriageNote(phrase) === "");
+  check(`claim matcher flags: ${phrase}`, hasConfirmationClaim(phrase));
+}
+check("claim matcher allows negative guards",
+  !hasConfirmationClaim("not a planet confirmation")
+  && !hasConfirmationClaim("Triage never confirms a planet."));
+for (const flag of [{ is_confirmed: true }, { confirmed: true }, { planet_confirmed: true }]) {
+  check(`claim inspector flags truthy key ${Object.keys(flag)[0]}`,
+    inspectConfirmationClaims(flag).length === 1);
+}
+check("claim inspector rejects bypass confirmation_status",
+  inspectConfirmationClaims({ confirmation_status: "confirmed not_a_planet_confirmation" }).length === 1
+  && inspectConfirmationClaims({ confirmation_status: "not_a_planet_confirmation_confirmed_planet" }).length === 1);
+const hostileTriage = {
+  entries: {
+    [triageKey]: {
+      status: "follow_up", note: "ok", updated_at: "Planet confirmed", pixel_verdict: "off_target",
+      pixel_check: { verdict: "off_target", planet_confirmation: true }, promoted: true,
+      planet_confirmation: true,
+    },
+  },
+};
+const hostileClean = sanitizeTriageState(hostileTriage);
+const hostileExport = buildTriageExport(triageQueue, hostileTriage);
+check("hostile triage state drops pixel verdict, claim timestamp and flags",
+  !("pixel_check" in hostileClean.entries[triageKey]) && !("pixel_verdict" in hostileClean.entries[triageKey])
+  && hostileClean.entries[triageKey].updated_at === null
+  && hostileExport.entries[0].pixel_verdict === "on_target"
+  && hostileExport.entries[0].promoted === false && hostileExport.entries[0].planet_confirmation === false);
+const hostileQueue = {
+  generated_at: "Planet confirmed",
+  entries: [{
+    ...triageQueue.entries[0], id: "Planet confirmed", sector: "Planet confirmed",
+    pixel_check: { verdict: "on_target", status: "No doubt: this is a planet confirmation" },
+  }],
+};
+const hostileQueueExport = buildTriageExport(hostileQueue, defaultTriageState(), "2027-01-02T12:00:00Z");
+const hostileRow = hostileQueueExport.entries[0];
+check("hostile queue id/status/timestamp are sanitized in triage export",
+  hostileRow.id === "review-target" && hostileRow.pixel_status === "guarded"
+  && hostileRow.sector === null && hostileQueueExport.source_queue_generated_at === null
+  && hostileRow.pixel_verdict === "on_target"
+  && inspectConfirmationClaims(hostileQueueExport).length === 0);
+const formulaState = setTriageNote(defaultTriageState(), triageKey, '=HYPERLINK("http://x")');
+const triageCsv = triageCsvText(buildTriageExport(triageQueue, formulaState));
+check("triage CSV prefixes formula-leading note", triageCsv.includes("'=HYPERLINK")
+  && csvSafe("-1") === "'-1" && csvSafe(" =2+2") === "' =2+2");
+check("triage export guard text has no positive claim",
+  !/\bconfirmed\b|planet confirmed|confirmed planet/i.test(buildTriageExport(triageQueue, cleared).guard_text));
 
 // Malformed JSON returns a clear parse message.
 const badJson = checkPayloadText("secondlook.json", "{not json");

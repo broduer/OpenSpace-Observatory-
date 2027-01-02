@@ -1,0 +1,92 @@
+{
+ "schema_version": 1,
+ "generated_at": "2027-01-02T07:33:46Z",
+ "payload": "canonical results bundle (shared dashboard payloads including run history)",
+ "scope": "All shared dashboard payloads in results/, including run_history.json. Excludes manifest.json itself, payload pair metadata and non-shared files.",
+ "hash_algorithm": "sha256",
+ "bundle_sha256": "43ee5b85fa34b7740c2d975bc9092a8a4fa5b6d5bd5790fe28b331fc27c5b4cf",
+ "bundle_bytes": 14241411,
+ "n_files": 16,
+ "files": [
+  {
+   "name": "aliassearch.json",
+   "sha256": "a2d30a5700b69923299473112ac9fa9c4c5c32e008c32efd85d43b442b930ab5",
+   "bytes": 140853
+  },
+  {
+   "name": "candidates.csv",
+   "sha256": "fd8360045497ac57bfb3684a875c2e968e1a2e64a3abb088c5a2dea6791880d5",
+   "bytes": 98701
+  },
+  {
+   "name": "candidates.json",
+   "sha256": "3094b9e4ff36710df1964d06842077c34bc2c5f75b05f51107c030bad5bfa8e2",
+   "bytes": 9279476
+  },
+  {
+   "name": "dossiers.json",
+   "sha256": "267d77afdbb83e24647d53be1457dfd6e8a31e3c899dd8da444277eddcdb383c",
+   "bytes": 82065
+  },
+  {
+   "name": "longsearch.json",
+   "sha256": "335d1d26d63a18479f628b4422ec3bbea911f92b29163038974ef817c260739b",
+   "bytes": 1996207
+  },
+  {
+   "name": "pixel_check.json",
+   "sha256": "c7b4f864e472841ed3b84e289b6bddd62eb6d1b48d5340f8b0277ab50d4320cc",
+   "bytes": 284580
+  },
+  {
+   "name": "recent_planets.json",
+   "sha256": "3c5472a293abaae0cfc78fb04255e05b204ba8c1a4a736a008e74fefd22773b7",
+   "bytes": 556021
+  },
+  {
+   "name": "review_queue.json",
+   "sha256": "fbe4b55730954d7862df78c4d00c9e787ad8598b0fc08cd0b239721b7ae80c6b",
+   "bytes": 54983
+  },
+  {
+   "name": "run_history.json",
+   "sha256": "522cf1a6243cd359d90e6b2b3e2d58b6e8b8dcdcccceb1d9246901a4d6949bad",
+   "bytes": 302420
+  },
+  {
+   "name": "secondlook.json",
+   "sha256": "21203737b497a65660618d9e3cffdb4861018697ad86517319a49b058c2a1879",
+   "bytes": 329655
+  },
+  {
+   "name": "single_event_pixel.json",
+   "sha256": "7e1441bac65291d76569f56b4409f42708d77f8db54c08d7197f07e7da696dfd",
+   "bytes": 7940
+  },
+  {
+   "name": "single_event_viewer.json",
+   "sha256": "36184bcbab02dff1a96372124f9f04917d186424a111a29253c85700b6fa5287",
+   "bytes": 100579
+  },
+  {
+   "name": "summary.json",
+   "sha256": "73a00118bdeeab31bb926bd3e012ea12eef9afcf642b1fb11dcb40a8d03c0194",
+   "bytes": 98302
+  },
+  {
+   "name": "survey_targets_results.csv",
+   "sha256": "30259b3253e5ca43ca31306db5fa9288c601975111d4f427237fad358d95377d",
+   "bytes": 62161
+  },
+  {
+   "name": "targets.json",
+   "sha256": "8d0e14b5ff02e16826802e5ed227478d228a655ebba98f73721321571537135b",
+   "bytes": 144886
+  },
+  {
+   "name": "validation.json",
+   "sha256": "389f5cb0d249f2914318b41bf56be259b0629cefc23edb3907816e4f43f391fc",
+   "bytes": 702582
+  }
+ ]
+}

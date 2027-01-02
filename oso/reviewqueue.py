@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config, payloads
+from .claims import text_has_confirmation_claim
 from .utils import json_clean, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -52,8 +53,7 @@ ALLOWED_PIXEL_VERDICTS = {
 
 
 def _contains_confirmation_claim(text: str) -> bool:
-    lower = text.lower()
-    return "confirmed" in lower or any(p in lower for p in POSITIVE_CONFIRMATION_PHRASES)
+    return text_has_confirmation_claim(text)
 
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,64}$")
@@ -141,6 +141,14 @@ def _safe_pixel_check(raw: Any, classification: str) -> dict[str, Any]:
     if "error" in src:
         value = str(src.get("error") or "").strip()
         pc["error"] = value if value and not _contains_confirmation_claim(value) else None
+    if "tpf_source" in src and src.get("tpf_source") is not None:
+        source = _safe_label(src.get("tpf_source"), "guarded")
+        if source in ("cache", "download", "error"):
+            pc["tpf_source"] = source
+    if "tpf_file" in src and src.get("tpf_file"):
+        tpf_file = str(src.get("tpf_file")).strip()
+        if SAFE_ID_RE.fullmatch(tpf_file) and not _contains_confirmation_claim(tpf_file):
+            pc["tpf_file"] = tpf_file
     if classification != "single_transit_candidate" and verdict == "not_checked":
         pc["verdict"] = "not_applicable"
         pc["status"] = "not_a_single_transit_candidate"
@@ -417,7 +425,7 @@ def entries_csv_text(queue: dict[str, Any]) -> str:
     for entry in queue.get("entries") or []:
         pc = entry.get("pixel_check") or {}
         cmap = entry.get("common_mode_map")
-        writer.writerow({
+        row = {
             "key": entry.get("key"),
             "id": entry.get("id"),
             "tic": entry.get("tic"),
@@ -443,5 +451,20 @@ def entries_csv_text(queue: dict[str, Any]) -> str:
                 json.dumps(cmap, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                 if cmap is not None else ""
             ),
-        })
+        }
+        writer.writerow({key: csv_safe(value) for key, value in row.items()})
     return buf.getvalue()
+
+
+def csv_safe(value: Any) -> str:
+    """Prefix cells that could start a spreadsheet formula with a single quote."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        text = "True" if value else "False"
+    else:
+        text = str(value)
+    stripped = text.lstrip(" \u00a0")
+    if stripped and stripped[0] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + text
+    return text

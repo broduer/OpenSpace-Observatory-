@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import fs from "node:fs";
 import { withFailureScreenshot } from "./helpers.mjs";
 
 const baseUrl = process.env.BASE_URL || "http://127.0.0.1:3000";
@@ -177,6 +178,21 @@ try {
     "history alert is shown although canonical payload hashes match the newest history snapshot");
   check((await page.getByTestId("changes-all-hashes").count()) > 0,
     "changes page has no full payload-hash list");
+  const manifestRes = await page.evaluate(async () => {
+    const res = await fetch("/data/manifest.json");
+    return { ok: res.ok, body: await res.json() };
+  });
+  check(manifestRes.ok, "manifest.json fetch failed");
+  const manifestSection = page.getByTestId("provenance-manifest");
+  check(await manifestSection.isVisible(), "changes page has no provenance manifest section");
+  const shownBundle = (await page.getByTestId("manifest-bundle-hash").innerText()).trim();
+  check(shownBundle === manifestRes.body.bundle_sha256,
+    `manifest bundle hash mismatch: ${shownBundle} vs ${manifestRes.body.bundle_sha256}`);
+  check((await page.getByTestId("manifest-status").innerText()).includes("Manifest matches visible payloads"),
+    "manifest section does not report a match with visible payloads");
+  const footerHash = (await page.getByTestId("footer-manifest-hash").innerText()).trim();
+  check(footerHash.includes(manifestRes.body.bundle_sha256),
+    "dashboard footer does not show the provenance bundle hash");
   const changesMeta = page.getByTestId("changes-meta");
   check((await changesMeta.count()) > 0, "changes page has no run-history snapshot cards");
   const changesOverflow = await page.evaluate(() => ({
@@ -209,6 +225,8 @@ try {
   const canonicalQueue = canonicalQueueRes.body;
   check(canonicalQueue.planet_confirmation === false && canonicalQueue.counts.n_planet_confirmations === 0,
     "canonical review queue must report zero planet confirmations");
+  check((await page.locator('[data-testid^="review-triage-status-"]').count()) === canonicalQueue.entries.length,
+    "canonical review queue cards do not show triage state");
   const reviewText = await page.locator("main").innerText();
   check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(reviewText),
     "review queue page contains a positive planet-confirmation phrase");
@@ -310,6 +328,72 @@ try {
     "candidate review page has no common-mode map block");
   check(await page.getByTestId(`review-map-${reviewKey}`).isVisible(),
     "candidate review page did not render the attached common-mode map");
+  // Guarded triage state: every status keeps the pixel verdict unchanged.
+  const triagePanel = page.getByTestId("review-triage-panel");
+  check(await triagePanel.isVisible(), "candidate review page has no triage panel");
+  check((await page.getByTestId("triage-guard").innerText()).toLowerCase().includes("not a planet confirmation"),
+    "triage panel lacks the not-a-confirmation guard");
+  const basePixelBadge = (await page.getByTestId("review-pixel-verdict").innerText()).trim();
+  const basePixelHeading = (await page.getByTestId("review-pixel-verdict-heading").innerText()).trim();
+  for (const status of ["unreviewed", "follow_up", "needs_data", "not_a_candidate"]) {
+    await page.getByTestId("triage-status-select").selectOption(status);
+    check((await page.getByTestId("triage-status-value").innerText()).trim() === status,
+      `triage status ${status} was not saved in the panel`);
+    check((await page.getByTestId("review-pixel-verdict").innerText()).trim() === basePixelBadge
+      && (await page.getByTestId("review-pixel-verdict-heading").innerText()).trim() === basePixelHeading,
+      `triage status ${status} changed the pixel verdict`);
+  }
+  await page.getByTestId("triage-note-input").fill("Follow up with imaging");
+  await page.getByTestId("triage-note-save").click();
+  check((await page.getByTestId("triage-note-saved").innerText()).includes("Follow up with imaging"),
+    "triage note was not saved");
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByTestId("review-triage-panel").waitFor({ state: "visible" });
+  check((await page.getByTestId("triage-status-value").innerText()).trim() === "not_a_candidate",
+    "triage status did not persist across reload");
+  check((await page.getByTestId("triage-note-saved").innerText()).includes("Follow up with imaging"),
+    "triage note did not persist across reload");
+  await page.getByTestId("triage-note-clear").click();
+  check((await page.getByTestId("triage-note-saved").innerText()).includes("(empty)"),
+    "cleared triage note still shows old text");
+  await page.getByTestId("triage-note-input").fill("We confirm a planet");
+  await page.getByTestId("triage-note-save").click();
+  check((await page.getByTestId("triage-note-input").inputValue()) === "",
+    "rejected claim note stayed in the triage textarea");
+  check((await page.getByTestId("triage-note-saved").innerText()).includes("(empty)"),
+    "claim triage note was stored instead of cleared");
+  check((await page.getByTestId("review-pixel-verdict").innerText()).trim() === basePixelBadge,
+    "rejected triage claim note changed the pixel verdict");
+  const [triageJsonDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("triage-export-json").click(),
+  ]);
+  const triageJsonPath = await triageJsonDownload.path();
+  const triageJson = JSON.parse(fs.readFileSync(triageJsonPath, "utf8"));
+  check(triageJson.entries[0].status === "not_a_candidate", "triage JSON export lost the status");
+  check(triageJson.entries[0].note === "", "triage JSON export kept a cleared note");
+  check(triageJson.entries[0].pixel_verdict === "on_target",
+    "triage JSON export changed the pixel verdict");
+  check(triageJson.entries[0].promoted === false && triageJson.entries[0].planet_confirmation === false,
+    "triage JSON export carries a confirmation flag");
+  check(triageJson.counts.n_planet_confirmations === 0, "triage JSON export reports a confirmation");
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(
+    JSON.stringify(triageJson)), "triage JSON export contains a positive confirmation phrase");
+  await page.getByTestId("triage-note-input").fill('=HYPERLINK("http://example.invalid","x")');
+  await page.getByTestId("triage-note-save").click();
+  const [triageCsvDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("triage-export-csv").click(),
+  ]);
+  const triageCsvPath = await triageCsvDownload.path();
+  const triageCsv = fs.readFileSync(triageCsvPath, "utf8");
+  check(triageCsv.includes("'=HYPERLINK"), "triage CSV did not guard a formula-leading note");
+  check(triageCsv.includes("on_target"), "triage CSV lost the on_target pixel verdict");
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(triageCsv),
+    "triage CSV contains a positive confirmation phrase");
+  await page.getByTestId("triage-note-clear").click();
+  check((await page.getByTestId("review-pixel-verdict").innerText()).trim() === basePixelBadge,
+    "triage export changed the rendered pixel verdict");
   const detailText = await page.locator("main").innerText();
   check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(detailText),
     "candidate review page contains a positive planet-confirmation phrase");
