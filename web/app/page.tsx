@@ -50,6 +50,7 @@ export default function HomePage() {
   const pixelCheck = getPixelCheck();
   const singleEventPixel = getSingleEventPixel();
   const longSearch = getLongSearch();
+  const longSearchAtt = longSearch?.validation?.injection_recovery.attenuation_check ?? null;
   const aliasSearch = getAliasSearch();
   const followupDossiers = getDossiers();
   const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
@@ -530,8 +531,10 @@ export default function HomePage() {
               {fmtNum(Number(longSearch.settings.detection_snr), 1)}. Each event was compared with the main signal,
               the refined extension ephemeris, every extension candidate and every BLS peak at primary and secondary
               phase, and tested for common-mode coincidence, trends in the standard flattened residual, and an
-              off-target light-curve centroid shift. The sole unmatched candidate, OSO-050, was then checked at its
-              Sector 5 epoch with the same TPF difference-image code used for the planet candidates.
+              off-target light-curve centroid shift. Each kept peak is fitted from every duration in the 0.96–12 h
+              grid and the valid fit with the highest local-depth SNR is kept. The sole unmatched candidate{" "}
+              {longSearch.single_transit_candidates.map((s) => `${s.id} (Sector ${s.sector})`).join(", ") || "—"} was
+              then checked at its epoch with the same TPF difference-image code used for the planet candidates.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-mist-400">
               {fmtNum(longSearch.counts.n_events_snr_ge_7)} events passed the SNR cut.{" "}
@@ -543,8 +546,8 @@ export default function HomePage() {
                 : `${longSearch.counts.n_single_transit_candidates} unmatched single-transit candidate survived: ${longSearch.single_transit_candidates.map((s) => s.id).join(", ")}.`}{" "}
               Pairing clean unmatched events for P ≥ {fmtNum(Number(longSearch.settings.long_period_min_days), 0)} days{" "}
               {longSearch.counts.n_long_period_candidates === 0
-                ? "found no surviving period: two pairs pass the cuts (OSO-091 and OSO-136) and both are refuted by covered epochs with no dip."
-                : `found ${longSearch.counts.n_long_period_candidates} pairs (${longSearch.counts.n_new_long_period_candidates} not predicted by an existing ephemeris).`}{" "}
+                ? "found no surviving period."
+                : `found ${longSearch.counts.n_long_period_candidates} pairs (${longSearch.counts.n_new_long_period_candidates} not predicted by an existing ephemeris; ${longSearch.long_period_candidates.map((c) => `${c.id}: ${c.status}`).join(", ")}).`}{" "}
               <Link href="/methods#longsearch" className="link-underline">
                 Method, validation and limits
               </Link>
@@ -677,12 +680,13 @@ export default function HomePage() {
                         ? "The difference image places the dimming source off the target star."
                         : "The difference image places the dimming source on the target star within this test's precision; that does not confirm a transit or planet."}{" "}
                     The {px.sectors[0]?.n_controls ?? 0}-control-epoch calibration gives a {" "}
-                    {fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm amplitude error, far above the {" "}
-                    {fmtNum(px.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm formal out-of-transit error, so the raw TPF
-                    noise at one epoch is the limit. The centroid offset of {fmtNum(px.offset_px ?? 0, 2)} ±{" "}
-                    {fmtNum(px.offset_err_px ?? 0, 2)} px is consistent with the target but unconstrained while the
-                    amplitude is below 3σ. The light-curve depth of {fmtNum(cand.depth_ppm, 0)} ±{" "}
-                    {fmtNum(cand.depth_err_ppm, 0)} ppm is measured on the detrended light curve, not on raw pixels.{" "}
+                    {fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm amplitude error, compared with the {" "}
+                    {fmtNum(px.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm formal out-of-transit error; the
+                    control-epoch calibration is the larger, more conservative error and sets the verdict. The centroid
+                    offset is {fmtNum(px.offset_px ?? 0, 2)} ± {fmtNum(px.offset_err_px ?? 0, 2)} px ({" "}
+                    {fmtNum(px.offset_snr ?? 0, 1)}σ) on a {fmtNum(px.pixel_scale_arcsec ?? 0, 2)}″ pixel scale. The
+                    light-curve depth of {fmtNum(cand.depth_ppm, 0)} ± {fmtNum(cand.depth_err_ppm, 0)} ppm is measured on
+                    the detrended light curve, not on raw pixels; the light-curve event itself has SNR {fmtNum(cand.snr, 1)}σ.{" "}
                     {(px.in_transit?.manual_exclude ?? 0) + (px.in_transit?.other_quality ?? 0) > 0
                       ? `${px.in_transit?.manual_exclude ?? 0} manual-exclude and ${px.in_transit?.other_quality ?? 0} other quality cadences were not fitted. `
                       : ""}
@@ -701,9 +705,11 @@ export default function HomePage() {
                   <p className="font-display text-2xl text-mist-50">Can the single-event search be trusted?</p>
                   <p className="mt-2 text-xs leading-relaxed text-mist-400">
                     We injected single box dips at three positions in 10 real cached sectors and ran the same search.
-                    Recovery requires the right time, a fitted duration within 0.5–1.8× and SNR ≥ 7. A single dip is
-                    much harder than a stacked periodic signal: these light curves have median noise around 1000 ppm
-                    per 2-minute cadence.
+                    Each matched-filter peak is fitted from every duration in the 0.96–12 h grid and the highest-SNR
+                    valid fit is kept. Recovery requires the right time, a fitted duration within 0.5–1.8× and SNR ≥ 7;
+                    an event already present in the un-injected sector at SNR ≥ 7 and at least half the recovered depth
+                    is excluded as a background coincidence. A single dip is much harder than a stacked periodic
+                    signal: these light curves have median noise around 1000 ppm per 2-minute cadence.
                   </p>
                 </div>
                 <div className="lg:col-span-8">
@@ -715,15 +721,19 @@ export default function HomePage() {
                           {floorPct(row.rate, 1)}
                         </p>
                         <p className="tnum mt-1 text-[11px] text-mist-500">
-                          {row.n_recovered} of {row.n} recovered · {row.n_clean} clean
+                          {row.n_recovered} of {row.n} recovered · {row.n_clean} clean · {row.n_background} background excluded
                         </p>
                       </div>
                     ))}
                   </div>
                   <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
-                    Even deep single dips (2400 ppm) are recovered in fewer than half of the trials because of noise,
-                    red-noise trends and detrending attenuation of 12-hour events. Shallow single transits below about
-                    1000 ppm are therefore incomplete; the periodic pipeline remains the main way to find them.
+                    Single dips remain incomplete because of noise, red-noise trends and detrending attenuation of long
+                    events.{" "}
+                    {longSearchAtt && longSearchAtt.rows.length === 3
+                      ? `A direct 12-hour injection check gives median recovered depth fractions of ${fmtNum(longSearchAtt.rows[0].median_depth_fraction ?? 0, 2)} at 1.8 d, ${fmtNum(longSearchAtt.rows[1].median_depth_fraction ?? 0, 2)} at 2.4 d and ${fmtNum(longSearchAtt.rows[2].median_depth_fraction ?? 0, 2)} at 3.0 d, while matched-filter peaks at the injected time are ${longSearchAtt.rows[0].n_peak}/${longSearchAtt.rows[0].n}, ${longSearchAtt.rows[1].n_peak}/${longSearchAtt.rows[1].n} and ${longSearchAtt.rows[2].n_peak}/${longSearchAtt.rows[2].n}. Wider windows preserve more depth but recover no more peaks, so the 1.8-day window is kept.`
+                      : ""}{" "}
+                    Shallow single transits below about 1000 ppm are therefore incomplete; the periodic pipeline remains
+                    the main way to find them.
                   </p>
                 </div>
               </div>

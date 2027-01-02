@@ -1166,6 +1166,7 @@ export type LongSearchValidation = {
       n: number;
       n_peak: number;
       n_recovered: number;
+      n_background: number;
       n_clean: number;
       recovery_rate: number;
       clean_rate: number;
@@ -1176,10 +1177,25 @@ export type LongSearchValidation = {
       depth_ppm: number;
       n: number;
       n_recovered: number;
+      n_background: number;
       rate: number | null;
       n_clean: number;
       clean_rate: number | null;
     }>;
+    attenuation_check: {
+      duration_hours: number;
+      depths_ppm: number[];
+      windows_days: number[];
+      rows: Array<{
+        window_days: number;
+        n: number;
+        n_peak: number;
+        median_depth_fraction: number | null;
+        mean_depth_fraction: number | null;
+        p25_depth_fraction: number | null;
+      }>;
+      method: string;
+    };
     runtime_s: number;
   };
   existing_ephemeris: {

@@ -68,7 +68,7 @@ const STEPS: Array<{ title: string; text: string }> = [
   },
   {
     title: "Search for single transits and long periods",
-    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This stage covers the 163 flagged stars (799 sectors); the other 193 survey stars were not scanned. This run found one unmatched single-transit candidate (OSO-050 in Sector 5) and no new long-period candidate. That candidate's Sector 5 epoch was then checked with the same TPF difference-image code (`oso pixel-event`); the single-epoch pixel result is shown on its card and exported to `single_event_pixel.json`.",
+    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips at matched-filter SNR ≥ 3.5. Each kept peak is fitted from every duration in the grid and the valid fit with the highest local-depth SNR is kept. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This stage covers the 163 flagged stars (799 sectors); the other 193 survey stars were not scanned. This run found one unmatched single-transit candidate (OSO-045 in Sector 32; the earlier OSO-050 Sector 5 event is now a common-mode suspect) and no new long-period candidate. That candidate's Sector 32 epoch was then checked with the same TPF difference-image code (`oso pixel-event`); the single-epoch pixel result is shown on its card and exported to `single_event_pixel.json`.",
   },
   {
     title: "Check the pixels for planet candidates",
@@ -127,9 +127,14 @@ export default function MethodsPage() {
   const dossiers = getDossiers();
   const dossierList = dossiers?.dossiers ?? [];
   const lsInj = longSearch?.validation?.injection_recovery ?? null;
-  const lsHardCentroid = longSearch?.events.filter((e) => e.flags.includes("centroid_off_target")).length ?? 0;
-  const oso050Pixel = singleEventPixel?.candidates.find((c) => c.id === "OSO-050") ?? null;
-  const oso050Event = longSearch?.single_transit_candidates.find((c) => c.id === "OSO-050") ?? null;
+  const lsHardCentroid = longSearch?.events.filter((e) =>
+    e.classification === "existing_signal" && e.flags.includes("centroid_off_target")
+  ).length ?? 0;
+  const singleEventCand = longSearch?.single_transit_candidates[0] ?? null;
+  const singleEventPx = singleEventPixel?.candidates.find((c) => c.id === singleEventCand?.id)
+    ?? singleEventPixel?.candidates[0] ?? null;
+  const lsBackgroundExcluded = lsInj?.summary.reduce((acc, row) => acc + row.n_background, 0) ?? 0;
+  const lsAtt = lsInj?.attenuation_check ?? null;
   const pc = validation?.positive_control;
   const pcSummary = pc?.summary ?? null;
   const inj = validation?.injection_recovery;
@@ -327,9 +332,10 @@ export default function MethodsPage() {
               </p>
               {pixelCheck.cache && (
                 <p className="mt-2 text-xs text-mist-400">
-                  This run: {pixelCheck.cache.tpfs_from_cache} from cache, {pixelCheck.cache.tpfs_downloaded}{" "}
-                  downloaded; {pixelCheck.cache.tpfs_cached_total} target pixel files on disk in{" "}
-                  <code className="text-xs text-mist-200">{pixelCheck.cache.tpf_dir}</code>.
+                  At the pixel-check snapshot run: {pixelCheck.cache.tpfs_from_cache} from cache,{" "}
+                  {pixelCheck.cache.tpfs_downloaded} downloaded; {pixelCheck.cache.tpfs_cached_total} target pixel files
+                  were on disk in <code className="text-xs text-mist-200">{pixelCheck.cache.tpf_dir}</code>. Later
+                  single-event checks add their own files to the same cache.
                 </p>
               )}
               <p className="mt-2">
@@ -392,8 +398,8 @@ export default function MethodsPage() {
                 <h3 className="font-display text-2xl text-mist-50">How one dip is measured</h3>
                 <ol className="mt-3 list-decimal space-y-2 pl-5 marker:text-mist-500">
                   <li>Each sector is detrended with a long 1.8-day masked Savitzky–Golay filter (5 passes; dips below −2σ and flares above +4σ are masked; gaps longer than 0.4 days split the curve). This keeps dips up to 12 hours long.</li>
-                  <li>A box matched filter scans durations from 0.96 to 12 hours with out-of-transit sidebands on both sides. The noise comes from the scatter of the depth array itself, and a peak needs matched-filter SNR ≥ 4.5 and a positive box depth in the standard 0.75-day flattened residual.</li>
-                  <li>The strongest peaks per sector (top 6) and per star (top 15) are fitted with a trapezoid plus a linear baseline. An event needs at least 60% in-transit coverage, both wings present and at least 10 cadences on each side.</li>
+                  <li>A box matched filter scans durations from 0.96 to 12 hours with out-of-transit sidebands on both sides. The noise comes from the scatter of the depth array itself, and a peak needs matched-filter SNR ≥ 3.5 and a positive box depth in the standard 0.75-day flattened residual.</li>
+                  <li>The strongest peaks per sector (top 6) and per star (top 15) are each fitted from every duration in the 0.96–12 hour grid with a trapezoid plus a linear baseline. The valid fit with the highest local-depth SNR is kept. An event needs at least 60% in-transit coverage, both wings present and at least 10 cadences on each side.</li>
                   <li>The local depth, its error and SNR are measured on the detrended curve, and again on the standard 0.75-day residual. An event enters the reported list at local SNR ≥ 7.</li>
                 </ol>
               </div>
@@ -437,9 +443,11 @@ export default function MethodsPage() {
                         {cand.n_coincident - 1 === 1 ? "" : "s"} in the window (`n_coincident` = {cand.n_coincident},
                         including itself); implied radius {fmtNum(cand.implied_radius_rjup ?? 0, 2)} R♃ ({" "}
                         {fmtNum(cand.implied_radius_rearth ?? 0, 2)} R⊕) if the dip is on the target. Star label:{" "}
-                        <code>{cand.star_label}</code>; flags: {cand.flags.length ? cand.flags.join(", ") : "none"}. The
-                        mild V-shape is a warning, not a rejection at this depth. Follow-up is needed; this is not a
-                        planet.
+                        <code>{cand.star_label}</code>; flags: {cand.flags.length ? cand.flags.join(", ") : "none"}.{" "}
+                        {cand.flags.includes("v_shaped_mild")
+                          ? "The mild V-shape is a warning, not a rejection at this depth. "
+                          : ""}
+                        Follow-up is needed; this is not a planet.
                       </p>
                       {px && (
                         <div className="mt-3 rounded-xl border hairline bg-night-950/40 p-3">
@@ -503,14 +511,14 @@ export default function MethodsPage() {
                             The {px.sectors[0]?.n_controls ?? 0} random control epochs give a{" "}
                             {fmtNum(px.amplitude_err_ppm ?? 0, 0)} ppm amplitude error, compared with the{" "}
                             {fmtNum(px.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm formal out-of-transit error; the
-                            control-epoch calibration is the larger, more conservative error and sets the verdict. Raw 2-minute
-                            TPF noise at a single 6.94-hour epoch is therefore too high to detect an 881 ppm dip at 3σ, in
-                            contrast to the detrended light curve's 23.6σ event. The offset error of{" "}
-                            {fmtNum(px.offset_err_px ?? 0, 2)} px leaves the centroid unconstrained. Only `QUALITY == 0`
-                            cadences with finite flux and pointing are used; {px.in_transit?.manual_exclude ?? 0} manual-exclude
-                            (quality bit 8) and {px.in_transit?.other_quality ?? 0} other-quality cadences are counted but not
-                            fitted. Sector {px.sector} TPF <code>{px.sectors[0]?.tpf_file ?? "—"}</code> ({" "}
-                            <code>{px.sectors[0]?.tpf_source ?? "—"}</code>); data are in{" "}
+                            control-epoch calibration is the larger, more conservative error and sets the verdict. The
+                            light-curve event has SNR {fmtNum(cand.snr, 1)}σ at one {fmtNum(cand.duration_hours, 2)}-hour epoch,
+                            and the centroid offset is {fmtNum(px.offset_px ?? 0, 2)} ± {fmtNum(px.offset_err_px ?? 0, 2)} px
+                            ({fmtNum(px.offset_snr ?? 0, 1)}σ) on a {fmtNum(px.pixel_scale_arcsec ?? 0, 2)}″ pixel scale. Only
+                            `QUALITY == 0` cadences with finite flux and pointing are used; {px.in_transit?.manual_exclude ?? 0}{" "}
+                            manual-exclude (quality bit 8) and {px.in_transit?.other_quality ?? 0} other-quality cadences are
+                            counted but not fitted. Sector {px.sector} TPF{" "}
+                            <code>{px.sectors[0]?.tpf_file ?? "—"}</code> ({px.sectors[0]?.tpf_source ?? "—"}); data are in{" "}
                             <a href="/data/single_event_pixel.json" className="link-underline">single_event_pixel.json</a>.
                           </p>
                         </div>
@@ -538,8 +546,8 @@ export default function MethodsPage() {
                 </p>
                 <p className="mt-3 text-sm leading-relaxed text-mist-400">
                   {longSearch.counts.n_long_period_candidates === 0
-                    ? "Result: no long-period candidate. Only seven stars have two or more clean unmatched events. Two pairs pass the duration and depth cuts (OSO-091 at 23.0 days and OSO-136 at 35.5 days), and both are refuted by covered epochs with no dip."
-                    : `Result: ${longSearch.counts.n_long_period_candidates} long-period pairs; ${longSearch.counts.n_new_long_period_candidates} are not predicted by an existing ephemeris.`}{" "}
+                    ? "Result: no long-period candidate survived the pairing and covered-epoch checks."
+                    : `Result: ${longSearch.counts.n_long_period_candidates} long-period pairs; ${longSearch.counts.n_new_long_period_candidates} are not predicted by an existing ephemeris. ${longSearch.counts.n_new_long_period_candidates === 0 ? `All pairs are on known objects (${longSearch.long_period_candidates.map((c) => `${c.id}: ${c.status}`).join(", ")}); no new long-period candidate survives.` : ""}`}{" "}
                   Events already matched to a known ephemeris are not paired, because any long period built from them
                   would be an alias of the known signal.
                 </p>
@@ -551,8 +559,11 @@ export default function MethodsPage() {
                     Box dips injected at {lsInj.positions_fraction.length} positions in each of {lsInj.n_sectors} real
                     cached sectors ({lsInj.n_sectors * lsInj.positions_fraction.length} trials per depth and
                     duration, {lsInj.n_sectors * lsInj.positions_fraction.length * lsInj.durations_hours.length}{" "}
-                    per depth). Recovery needs the right time, a fitted duration within 0.5–1.8× and SNR ≥ 7; clean
-                    also needs the residual and centroid tests to pass.
+                    per depth). Every matched-filter peak is fitted from every duration in the 0.96–12 h grid and
+                    the highest-SNR valid fit is kept. Recovery needs the right time, a fitted duration within 0.5–1.8×
+                    and SNR ≥ 7. A recovery is excluded as a background coincidence when the un-injected sector at the
+                    same time and duration also has SNR ≥ 7 and at least half the recovered depth. Clean also needs
+                    the residual and real centroid tests to pass.
                   </p>
                   <div className="mt-4 overflow-x-auto thin-scroll">
                     <table className="w-full min-w-[420px] border-collapse text-left text-sm">
@@ -579,9 +590,13 @@ export default function MethodsPage() {
                     </table>
                   </div>
                   <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
-                    Single-dip sensitivity is low: the 10 sampled sectors have median noise near 1000 ppm per 2-minute
-                    cadence, and 12-hour dips lose about a third of their depth to detrending. This search is complete
-                    only for deep single dips; it does not replace the stacked periodic pipeline.
+                    Single-dip sensitivity is still limited: the 10 sampled sectors have median noise near 1000 ppm per
+                    2-minute cadence. In this run {lsBackgroundExcluded} recoveries already present in the un-injected
+                    baseline were excluded as background coincidences.{" "}
+                    {lsAtt && lsAtt.rows.length === 3
+                      ? `A direct 12-hour injection check (${lsAtt.depths_ppm.join("/")} ppm, n = ${lsAtt.rows[0].n} per window) gives median recovered depth fractions of ${fmtNum(lsAtt.rows[0].median_depth_fraction ?? 0, 2)} at 1.8 d, ${fmtNum(lsAtt.rows[1].median_depth_fraction ?? 0, 2)} at 2.4 d and ${fmtNum(lsAtt.rows[2].median_depth_fraction ?? 0, 2)} at 3.0 d, while matched-filter peaks at the injected time are ${lsAtt.rows[0].n_peak}/${lsAtt.rows[0].n}, ${lsAtt.rows[1].n_peak}/${lsAtt.rows[1].n} and ${lsAtt.rows[2].n_peak}/${lsAtt.rows[2].n}. Wider windows preserve more depth but recover no more peaks, so the 1.8-day window is kept.`
+                      : ""}{" "}
+                    This search does not replace the stacked periodic pipeline.
                   </p>
                 </div>
               )}
@@ -1215,19 +1230,19 @@ export default function MethodsPage() {
           </li>
         </ul>
         <p className="mt-4 max-w-3xl text-xs leading-relaxed text-mist-400">
-          {oso050Pixel && oso050Event ? (
+          {singleEventPx && singleEventCand ? (
             <>
-              Single-event pixel limit: the same TPF difference-image code run at the OSO-050 Sector 5 epoch gives{" "}
-              {fmtNum(oso050Pixel.amplitude_ppm ?? 0, 0)} ± {fmtNum(oso050Pixel.amplitude_err_ppm ?? 0, 0)} ppm ({
-                fmtNum(oso050Pixel.amplitude_snr ?? 0, 1)
-              }σ) with {oso050Pixel.sectors[0]?.n_controls ?? 0} random control epochs
-              and an offset of {fmtNum(oso050Pixel.offset_px ?? 0, 2)} ± {fmtNum(oso050Pixel.offset_err_px ?? 0, 2)} px ({
-                fmtNum(oso050Pixel.offset_snr ?? 0, 1)
-              }σ), so the verdict is {oso050Pixel.verdict}. The formal out-of-transit error
-              ({fmtNum(oso050Pixel.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm) is far smaller than the control-epoch
-              error, which is why the conservative control calibration sets the verdict. Raw 2-minute TPF noise at one{" "}
-              {fmtNum(oso050Event.duration_hours, 1)}-hour epoch cannot confirm or rule out an {fmtNum(oso050Event.depth_ppm, 0)} ppm
-              dip at 3σ; this does not show that the dip is off-target, and no signal in this repository is confirmed.
+              Single-event pixel check: the same TPF difference-image code run at the {singleEventCand.id} Sector{" "}
+              {singleEventCand.sector} epoch gives {fmtNum(singleEventPx.amplitude_ppm ?? 0, 0)} ±{" "}
+              {fmtNum(singleEventPx.amplitude_err_ppm ?? 0, 0)} ppm ({fmtNum(singleEventPx.amplitude_snr ?? 0, 1)}σ) with{" "}
+              {singleEventPx.sectors[0]?.n_controls ?? 0} random control epochs and an offset of{" "}
+              {fmtNum(singleEventPx.offset_px ?? 0, 2)} ± {fmtNum(singleEventPx.offset_err_px ?? 0, 2)} px ({" "}
+              {fmtNum(singleEventPx.offset_snr ?? 0, 1)}σ), so the verdict is {singleEventPx.verdict}. The formal
+              out-of-transit error ({fmtNum(singleEventPx.sectors[0]?.formal_amplitude_err_ppm ?? 0, 0)} ppm) is much
+              smaller than the control-epoch error, which is why the conservative control calibration sets the verdict.
+              The light-curve event itself has SNR {fmtNum(singleEventCand.snr, 1)}σ at one{" "}
+              {fmtNum(singleEventCand.duration_hours, 2)}-hour epoch; an on_target difference image only places the
+              dimming within the pixel scale and does not confirm a planet, and no signal in this repository is confirmed.
             </>
           ) : (
             "Single-event pixel check unavailable."

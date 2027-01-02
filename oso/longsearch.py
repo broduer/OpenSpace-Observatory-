@@ -13,11 +13,12 @@ module adds a separate, event-based search:
    standard 0.75-day flattened curve (``resid``) and must not coincide with
    shallow events in other stars of the same sector.
 2. A box matched filter scans durations from 0.96 to 12 hours; peaks are fitted
-   with a trapezoid plus a linear baseline, measured with a local linear
-   baseline, checked for coverage, left/right half consistency and a photocenter
-   shift. Events are compared with the stored ephemerides for that star (main
-   signal, refined extension ephemeris, extension candidates and BLS peaks;
-   primary and secondary phase).
+   from every duration in that grid with a trapezoid plus a linear baseline, and
+   the valid fit with the highest local-depth SNR is kept. Events are measured
+   with a local linear baseline and checked for coverage, left/right half
+   consistency and a photocenter shift. They are compared with the stored
+   ephemerides for that star (main signal, refined extension ephemeris,
+   extension candidates and BLS peaks; primary and secondary phase).
 3. Clean events not predicted by an existing ephemeris are paired across
    sectors to test long periods P >= 20 days. For every alias P = dt / n, all predicted epochs inside data
    coverage are measured. A period is ``supported`` when at least one extra
@@ -63,7 +64,7 @@ GAP_DAYS = 0.4
 
 # Box matched-filter duration grid (days), 0.96 to 12 hours.
 DURATIONS = (0.04, 0.06, 0.09, 0.13, 0.19, 0.27, 0.38, 0.50)
-POOL_SNR = 4.5            # matched-filter peak threshold (before fitting)
+POOL_SNR = 3.5            # matched-filter peak threshold (before fitting)
 DETECTION_SNR = 7.0       # local-depth significance for a reported event
 MAX_T14_DAYS = 0.55       # trapezoid duration upper bound (13.2 h)
 MAX_KEEP_PER_SECTOR = 6
@@ -91,14 +92,28 @@ INJECTION_DEPTHS = (300e-6, 600e-6, 1200e-6, 2400e-6)
 INJECTION_POSITIONS = (0.3, 0.5, 0.7)
 INJECTION_FLAT_FRAC = 0.75
 
+# Local box-depth aperture used by the background check and attenuation check.
+LOCAL_DEPTH_KW = {"in_frac": 0.45, "out_in": 0.65, "out_out": 2.0,
+                   "min_in": 8, "min_out": 16}
+BACKGROUND_SNR_MIN = DETECTION_SNR
+BACKGROUND_DEPTH_FRACTION = 0.5
+
+# Reproducible 12-hour dip attenuation check: same sectors and positions, three
+# windows. This isolates the filter loss; the production window stays 1.8 days.
+ATTENUATION_WINDOWS_DAYS = (WINDOW_DAYS, 2.4, 3.0)
+ATTENUATION_DURATION_DAYS = 0.50
+ATTENUATION_DEPTHS = (600e-6, 1200e-6, 2400e-6)
+
 METHOD = (
     "Event-based single-transit search on every cached SPOC 2-minute sector: "
-    "1.8-day masked Savitzky-Golay detrending, box matched filter over 0.96-12 h, "
-    "trapezoid fit and local linear-baseline depth, standard-flatten dip consistency, "
+    "1.8-day masked Savitzky-Golay detrending, 0.96-12 h box matched filter, "
+    "per-peak multi-duration trapezoid search keeping the valid fit with the highest "
+    "local-depth SNR, local linear-baseline depth, standard-flatten dip consistency, "
     "common-mode coincidence veto, single-event centroid test, comparison with all "
     "existing ephemerides (primary and secondary phase), and pairing of clean events "
     "not predicted by an existing ephemeris to test periods P >= 20 d with alias and "
-    "missed-epoch checks."
+    "missed-epoch checks. Validation also records a direct 12-hour dip attenuation "
+    "check comparing 1.8-, 2.4- and 3.0-day windows on the same real sectors."
 )
 
 CLASSIFICATIONS = (
@@ -493,6 +508,33 @@ def _refine_event(
     }
 
 
+def _refine_duration_search(
+    t: np.ndarray,
+    y: np.ndarray,
+    resid: np.ndarray,
+    cent1: np.ndarray | None,
+    cent2: np.ndarray | None,
+    tc0: float,
+    sector: int,
+) -> dict[str, Any] | None:
+    """Fit one peak from every duration in the grid and keep the highest local SNR.
+
+    A short-duration matched-filter peak can sit near the edge of a longer dip.
+    Starting the trapezoid fit from every grid duration removes that bias without
+    using the injection parameters. The existing cuts in ``_refine_event`` apply
+    to every trial, and the selected fit must still reach local-depth SNR >= 7
+    later in the pipeline.
+    """
+    best: dict[str, Any] | None = None
+    for d0 in DURATIONS:
+        ev = _refine_event(t, y, resid, cent1, cent2, tc0, d0, sector)
+        if ev is None:
+            continue
+        if best is None or ev["snr"] > best["snr"]:
+            best = ev
+    return best
+
+
 def _star_sector_files(tic: int) -> list[tuple[int, Path]]:
     out: list[tuple[int, Path]] = []
     for path in sorted(Path(PROC_DIR).glob(f"tic_{int(tic)}_s*.npz")):
@@ -535,7 +577,7 @@ def _search_star(record: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int
     events: list[dict[str, Any]] = []
     for peak in chosen:
         t, y, resid, cent1, cent2 = sectors[peak["sector"]]
-        ev = _refine_event(t, y, resid, cent1, cent2, peak["tc"], peak["duration"], peak["sector"])
+        ev = _refine_duration_search(t, y, resid, cent1, cent2, peak["tc"], peak["sector"])
         if ev is not None:
             ev["snr_mf"] = float(peak["snr_mf"])
             events.append(ev)
@@ -1074,6 +1116,92 @@ def _pick_injection_sectors(count: int = N_INJECTION_SECTORS) -> list[tuple[int,
     return picked
 
 
+def _background_consistent(
+    t_base: np.ndarray, y_base: np.ndarray, ev: dict[str, Any]
+) -> bool:
+    """True when an un-injected sector already shows the recovered dip.
+
+    Validation counts a recovery only when the injected dip is needed for the
+    detection. If the un-injected baseline at the same time and fitted duration
+    already has local-depth SNR >= 7 and at least half the recovered depth, the
+    event is a background coincidence and is excluded.
+    """
+    bm = local_depth(t_base, 1.0 + y_base, float(ev["tc"]), float(ev["t14"]),
+                     **LOCAL_DEPTH_KW)
+    if bm is None or not np.isfinite(bm["depth_err"]) or bm["depth_err"] <= 0:
+        return False
+    return bool(bm["depth"] / bm["depth_err"] >= BACKGROUND_SNR_MIN
+                and bm["depth"] >= BACKGROUND_DEPTH_FRACTION * float(ev["depth"]))
+
+
+def _attenuation_check(
+    selected: list[tuple[int, int, Path]],
+) -> dict[str, Any]:
+    """Measure how much 12-hour dip depth survives at three detrending windows."""
+    rows: dict[float, dict[str, Any]] = {
+        float(w): {"n": 0, "n_peak": 0, "fractions": []}
+        for w in ATTENUATION_WINDOWS_DAYS
+    }
+    for _sector, _tic, path in selected:
+        data = _load_sector(path)
+        if data is None:
+            continue
+        t_all, flux_all = data["t"], data["flux"]
+        breaks = np.where(np.diff(t_all) > GAP_DAYS)[0] + 1
+        segs = np.split(np.arange(len(t_all)), breaks)
+        if not len(segs):
+            continue
+        longest = max(segs, key=len)
+        seg_t = t_all[longest]
+        t_lo, t_hi = float(seg_t[0]), float(seg_t[-1])
+        tcs = [t_lo + frac * (t_hi - t_lo) for frac in INJECTION_POSITIONS]
+        for tc in tcs:
+            for depth in ATTENUATION_DEPTHS:
+                flux_inj = flux_all.copy()
+                flux_inj[np.abs(t_all - tc) <= 0.5 * ATTENUATION_DURATION_DAYS] -= depth
+                flat, _ = tess.flatten(t_all, flux_inj,
+                                       window_days=config.DEFAULT_CONFIG.flatten_window_days)
+                resid = flat - 1.0
+                for window in ATTENUATION_WINDOWS_DAYS:
+                    t, y = detrend_long(t_all, flux_inj, window_days=window)
+                    row = rows[float(window)]
+                    row["n"] += 1
+                    bm = local_depth(t, 1.0 + y, tc, ATTENUATION_DURATION_DAYS,
+                                     **LOCAL_DEPTH_KW)
+                    if bm is not None and np.isfinite(bm["depth"]):
+                        row["fractions"].append(float(bm["depth"] / depth))
+                    peaks = _scan_sector(t, y, resid)
+                    if any(abs(p["tc"] - tc) <= 0.5 * ATTENUATION_DURATION_DAYS
+                           for p in peaks):
+                        row["n_peak"] += 1
+    out_rows = []
+    for window in ATTENUATION_WINDOWS_DAYS:
+        row = rows[float(window)]
+        fracs = row["fractions"]
+        out_rows.append({
+            "window_days": float(window), "n": int(row["n"]),
+            "n_peak": int(row["n_peak"]),
+            "median_depth_fraction": float(np.median(fracs)) if fracs else None,
+            "mean_depth_fraction": float(np.mean(fracs)) if fracs else None,
+            "p25_depth_fraction": float(np.percentile(fracs, 25)) if fracs else None,
+        })
+    return {
+        "duration_hours": ATTENUATION_DURATION_DAYS * 24.0,
+        "depths_ppm": [d * 1e6 for d in ATTENUATION_DEPTHS],
+        "windows_days": list(ATTENUATION_WINDOWS_DAYS),
+        "rows": out_rows,
+        "method": (
+            "Box dips of 12 h at 600, 1200 and 2400 ppm are injected at three positions "
+            "in the same 10 real cached sectors; each injected curve is detrended with "
+            "1.8-, 2.4- and 3.0-day masked Savitzky-Golay windows and the box depth is "
+            "measured at the true time and duration with the same local aperture as "
+            "recovery. n_peak counts matched-filter peaks within half a duration of the "
+            "injected time. This isolates detrending attenuation; the production window "
+            "remains 1.8 days."
+        ),
+    }
+
+
 def _injection_recovery() -> dict[str, Any]:
     """Inject box dips into real sectors and measure recovery of the search."""
     t0 = time.time()
@@ -1083,12 +1211,15 @@ def _injection_recovery() -> dict[str, Any]:
     peak_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
     rec_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
     clean_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
+    background_rows: dict[tuple[float, float], int] = defaultdict(int)
     n_used = 0
     for sector, tic, path in selected:
         data = _load_sector(path)
         if data is None:
             continue
         t_all, flux_all = data["t"], data["flux"]
+        cent1, cent2 = data["cent1"], data["cent2"]
+        t_base, y_base = detrend_long(t_all, flux_all)
         breaks = np.where(np.diff(t_all) > GAP_DAYS)[0] + 1
         segs = np.split(np.arange(len(t_all)), breaks)
         longest = max(segs, key=len)
@@ -1114,13 +1245,18 @@ def _injection_recovery() -> dict[str, Any]:
                         fraction_rows[key].append(float("nan"))
                         continue
                     best_peak = max(near, key=lambda p: p["snr_mf"])
-                    ev = _refine_event(t, y, resid, None, None, best_peak["tc"], best_peak["duration"], sector)
+                    ev = _refine_duration_search(
+                        t, y, resid, cent1, cent2, best_peak["tc"], sector
+                    )
                     ok = bool(
                         ev is not None
                         and abs(ev["tc"] - tc) <= 0.5 * duration
                         and 0.5 * duration <= ev["t14"] <= 1.8 * duration
                         and ev["snr"] >= DETECTION_SNR
                     )
+                    if ok and _background_consistent(t_base, y_base, ev):
+                        background_rows[key] += 1
+                        ok = False
                     rec_rows[key].append(1 if ok else 0)
                     if ok:
                         fraction_rows[key].append(float(ev["depth"] / depth))
@@ -1149,7 +1285,7 @@ def _injection_recovery() -> dict[str, Any]:
             cells.append({
                 "duration_hours": duration * 24.0, "depth_ppm": depth * 1e6,
                 "n": n, "n_peak": int(sum(peak_rows[key])), "n_recovered": int(rec),
-                "n_clean": int(clean),
+                "n_background": int(background_rows[key]), "n_clean": int(clean),
                 "recovery_rate": rec / n, "clean_rate": clean / n,
                 "median_depth_fraction": float(np.median(fracs)) if fracs else None,
                 "n_depth_fraction": len(fracs),
@@ -1160,19 +1296,26 @@ def _injection_recovery() -> dict[str, Any]:
         n = sum(c["n"] for c in rows)
         rec = sum(c["n_recovered"] for c in rows)
         clean = sum(c["n_clean"] for c in rows)
+        background = sum(c["n_background"] for c in rows)
         summary.append({
             "depth_ppm": depth * 1e6, "n": int(n), "n_recovered": int(rec),
-            "rate": rec / n if n else None, "n_clean": int(clean),
-            "clean_rate": clean / n if n else None,
+            "n_background": int(background), "rate": rec / n if n else None,
+            "n_clean": int(clean), "clean_rate": clean / n if n else None,
         })
     return {
         "method": (
             "Box-shaped dips injected at three positions along the longest segment of 10 "
-            "real cached sectors, then processed with the same detrending, matched filter, "
-            "standard flatten residual veto and trapezoid refinement. Recovery requires the "
-            "matched filter to find a peak within half a duration, the refined time within "
-            "half a duration, the fitted duration within factors 0.5-1.8, and local depth "
-            "SNR >= 7. The clean rate also requires the residual veto and centroid test to pass."
+            "real cached sectors, processed with the same 1.8-day masked detrending, "
+            "3.5-sigma box matched-filter scan, standard 0.75-day flatten residual veto "
+            "and trapezoid refinement. Every matched-filter peak is fitted from every "
+            "duration in the 0.96-12 h grid, and the valid fit with the highest local "
+            "depth SNR is kept. Recovery requires the matched-filter peak within half a "
+            "duration, the refined time within half a duration, the fitted duration "
+            "within factors 0.5-1.8, and local depth SNR >= 7. A recovery is excluded as "
+            "a background coincidence when the un-injected sector at the same time and "
+            "fitted duration also has local depth SNR >= 7 and at least half the recovered "
+            "depth. The clean rate also requires the residual veto and real centroid test "
+            "to pass; median depth fraction is over genuine recoveries only."
         ),
         "n_sectors": n_used,
         "sectors": [{"sector": s, "tic": tic} for s, tic, _ in selected],
@@ -1181,6 +1324,7 @@ def _injection_recovery() -> dict[str, Any]:
         "depths_ppm": [d * 1e6 for d in INJECTION_DEPTHS],
         "cells": cells,
         "summary": summary,
+        "attenuation_check": _attenuation_check(selected),
         "runtime_s": float(time.time() - t0),
     }
 

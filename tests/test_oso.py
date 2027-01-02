@@ -1595,7 +1595,7 @@ class TestPixelWebData(unittest.TestCase):
 
 
 class TestSingleEventPixelWebData(unittest.TestCase):
-    """Repo-level checks that the OSO-050 single-event pixel check is current."""
+    """Repo-level checks that the OSO-045 single-event pixel check is current."""
 
     @classmethod
     def setUpClass(cls):
@@ -1610,58 +1610,59 @@ class TestSingleEventPixelWebData(unittest.TestCase):
         self.assertEqual(p["method"], pixel.SINGLE_EVENT_METHOD)
         self.assertEqual(p["quality_policy"], pixel.QUALITY_POLICY)
         self.assertEqual(p["counts"], {
-            "checked": 1, "on_target": 0, "off_target": 0, "inconclusive": 1, "no_data": 0,
+            "checked": 1, "on_target": 1, "off_target": 0, "inconclusive": 0, "no_data": 0,
         })
         self.assertEqual(p["thresholds"]["detection_snr_min"], pixel.DETECTION_SNR_MIN)
         self.assertEqual(p["cache"]["tpf_dir"], "data/cache/pixel/raw")
-        self.assertEqual(p["cache"]["tpfs_from_cache"], 1)
-        self.assertEqual(p["cache"]["tpfs_downloaded"], 0)
-        self.assertEqual([c["id"] for c in p["candidates"]], ["OSO-050"])
+        self.assertEqual(p["cache"]["tpfs_from_cache"] + p["cache"]["tpfs_downloaded"], 1)
+        self.assertGreaterEqual(p["cache"]["tpfs_cached_total"], 34)
+        self.assertEqual([c["id"] for c in p["candidates"]], ["OSO-045"])
         c = self.candidate
         self.assertTrue(c["single_event"])
-        self.assertEqual((c["tic"], c["sector"], c["status"]), (682491, 5, "ok"))
+        self.assertEqual((c["tic"], c["sector"], c["status"]), (78055898, 32, "ok"))
         self.assertEqual(c["star_label"], "inconsistent_signal")
-        self.assertEqual(c["sectors_used"], [5])
+        self.assertEqual(c["sectors_used"], [32])
         self.assertEqual(c["n_sectors"], 1)
         self.assertEqual(c["n_sectors_used"], 1)
         self.assertEqual(c["n_transits"], 1)
         self.assertEqual(c["sector_errors"], [])
         self.assertNotIn("planet_confirmed", c)
-        event = next(s for s in self.longsearch["single_transit_candidates"] if s["id"] == "OSO-050")
+        event = next(s for s in self.longsearch["single_transit_candidates"] if s["id"] == "OSO-045")
         self.assertAlmostEqual(c["tc_btjd"], event["tc_btjd"], places=9)
         self.assertAlmostEqual(c["duration_hours"], event["duration_hours"], places=9)
-        self.assertAlmostEqual(c["tc_btjd"], 1444.062, delta=0.01)
-        self.assertAlmostEqual(c["duration_hours"], 6.94, delta=0.3)
+        self.assertAlmostEqual(c["tc_btjd"], 2183.132, delta=0.01)
+        self.assertAlmostEqual(c["duration_hours"], 2.256, delta=0.03)
 
-    def test_oso050_sector5_pixel_result(self):
+    def test_oso045_sector32_pixel_result(self):
         c = self.candidate
-        self.assertEqual(c["verdict"], "inconclusive")
-        self.assertAlmostEqual(c["amplitude_ppm"], 503.74, delta=2.0)
-        self.assertAlmostEqual(c["amplitude_err_ppm"], 397.08, delta=2.0)
-        self.assertAlmostEqual(c["amplitude_snr"], 1.269, delta=0.02)
-        self.assertLess(c["amplitude_snr"], pixel.DETECTION_SNR_MIN)
-        self.assertAlmostEqual(c["offset_px"], 0.1365, delta=0.003)
-        self.assertAlmostEqual(c["offset_err_px"], 0.2030, delta=0.003)
-        self.assertAlmostEqual(c["offset_snr"], 0.672, delta=0.02)
-        self.assertIn("low_pixel_snr", [f["code"] for f in c["flags"]])
+        self.assertEqual(c["verdict"], "on_target")
+        self.assertAlmostEqual(c["amplitude_ppm"], 3332.83, delta=2.0)
+        self.assertAlmostEqual(c["amplitude_err_ppm"], 834.83, delta=2.0)
+        self.assertAlmostEqual(c["amplitude_snr"], 3.992, delta=0.02)
+        self.assertGreaterEqual(c["amplitude_snr"], pixel.DETECTION_SNR_MIN)
+        self.assertAlmostEqual(c["offset_px"], 0.0532, delta=0.003)
+        self.assertAlmostEqual(c["offset_err_px"], 0.0818, delta=0.003)
+        self.assertAlmostEqual(c["offset_snr"], 0.651, delta=0.02)
+        self.assertEqual(c["flags"], [])
+        self.assertAlmostEqual(c["offset_arcsec"], 1.084, delta=0.02)
         self.assertEqual(len(c["sectors"]), 1)
         sec = c["sectors"][0]
-        self.assertEqual((sec["sector"], sec["status"], sec["calibration"]), (5, "ok", "control_epochs"))
+        self.assertEqual((sec["sector"], sec["status"], sec["calibration"]), (32, "ok", "control_epochs"))
         self.assertEqual((sec["n_transits"], sec["n_predicted_transits"], sec["n_controls"]), (1, 1, 400))
         self.assertEqual(sec["tpf_file"],
-                         "tess2018319095959-s0005-0000000000682491-0125-s_tp.fits")
-        self.assertEqual(sec["tpf_source"], "cache")
-        self.assertAlmostEqual(sec["formal_amplitude_err_ppm"], 51.66, delta=0.5)
+                         "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits")
+        self.assertIn(sec["tpf_source"], ("cache", "download"))
+        self.assertAlmostEqual(sec["formal_amplitude_err_ppm"], 354.97, delta=0.5)
         self.assertLess(sec["formal_amplitude_err_ppm"], c["amplitude_err_ppm"])
-        self.assertAlmostEqual(sec["aperture_depth_ppm"], 54.80, delta=1.0)
-        self.assertAlmostEqual(sec["pixel_scale_arcsec"], 20.566, delta=0.01)
+        self.assertAlmostEqual(sec["aperture_depth_ppm"], 3580.45, delta=1.0)
+        self.assertAlmostEqual(sec["pixel_scale_arcsec"], 20.364, delta=0.01)
         it = c["in_transit"]
         self.assertEqual(
             (it["expected"], it["used"], it["missing_data_gap"], it["manual_exclude"], it["other_quality"]),
-            (187, 159, 0, 24, 4),
+            (61, 61, 0, 0, 0),
         )
         self.assertEqual((it["no_pointing"], it["invalid_flux"]), (0, 0))
-        self.assertAlmostEqual(it["coverage"], 159 / 187, places=9)
+        self.assertAlmostEqual(it["coverage"], 1.0, places=9)
         self.assertEqual(
             it["used"] + it["missing_data_gap"] + it["manual_exclude"]
             + it["other_quality"] + it["no_pointing"] + it["invalid_flux"],
@@ -1753,6 +1754,31 @@ class TestLongSearch(unittest.TestCase):
         tc_edge = t[0] + 0.02
         y_edge = base + transit._trapezoid(t - tc_edge, 0.0, 0.001, 0.15, 0.75, 0.0, 0.0)
         self.assertIsNone(longsearch._refine_event(t, y_edge, y_edge, None, None, tc_edge, 0.15, 5))
+
+    def test_refine_duration_search_recovers_long_dip(self):
+        rng = np.random.default_rng(9)
+        t = 100.0 + np.arange(0.0, 2.0, 2.0 / 1440.0)
+        tc, duration, depth = 101.0, 0.50, 0.0012
+        base = rng.normal(0.0, 150e-6, len(t))
+        y = base + transit._trapezoid(t - tc, 0.0, depth, duration, 0.75, 0.0, 0.0)
+        ev = longsearch._refine_duration_search(t, y, y.copy(), None, None, tc, 5)
+        self.assertIsNotNone(ev)
+        self.assertAlmostEqual(ev["tc"], tc, delta=0.03)
+        self.assertAlmostEqual(ev["t14"], duration, delta=0.08)
+        self.assertAlmostEqual(ev["depth"], depth, delta=3e-4)
+        self.assertGreaterEqual(ev["snr"], longsearch.DETECTION_SNR)
+
+    def test_background_consistent_flags_preexisting_dip(self):
+        rng = np.random.default_rng(12)
+        t = 100.0 + np.arange(0.0, 2.0, 2.0 / 1440.0)
+        tc, t14 = 101.0, 0.25
+        y_flat = rng.normal(0.0, 100e-6, len(t))
+        ev = {"tc": tc, "t14": t14, "depth": 0.0015}
+        self.assertFalse(longsearch._background_consistent(t, y_flat, ev))
+        y_bg = y_flat - np.where(np.abs(t - tc) <= 0.5 * t14, 0.0012, 0.0)
+        self.assertTrue(longsearch._background_consistent(t, y_bg, ev))
+        self.assertFalse(longsearch._background_consistent(
+            t, y_bg, {"tc": tc, "t14": t14, "depth": 0.010}))
 
     def test_classify_event_rules(self):
         rec = self._record()
@@ -2019,14 +2045,27 @@ class TestLongSearch(unittest.TestCase):
             self.assertLessEqual(cell["recovery_rate"], 1.0)
             self.assertLessEqual(cell["n_clean"], cell["n_recovered"])
             self.assertLessEqual(cell["n_recovered"], cell["n_peak"])
+            self.assertGreaterEqual(cell["n_background"], 0)
+            self.assertLessEqual(cell["n_recovered"] + cell["n_background"], cell["n_peak"])
             self.assertEqual(cell["recovery_rate"], cell["n_recovered"] / cell["n"])
         self.assertEqual(by_depth[2400]["n_recovered"], 2)
         self.assertEqual(by_depth[2400]["n_clean"], 2)
+        self.assertEqual(by_depth[2400]["n_background"], 0)
         self.assertAlmostEqual(by_depth[2400]["median_depth_fraction"], 1.0, delta=0.25)
         self.assertLessEqual(by_depth[300]["n_recovered"], by_depth[2400]["n_recovered"])
         self.assertEqual(len(inj["summary"]), 2)
         self.assertEqual([row["depth_ppm"] for row in inj["summary"]], [2400.0, 300.0])
+        self.assertTrue(all("n_background" in row for row in inj["summary"]))
         self.assertIn("three positions", inj["method"])
+        self.assertIn("background coincidence", inj["method"])
+        self.assertIn("every duration", inj["method"])
+        att = inj["attenuation_check"]
+        self.assertEqual(att["windows_days"], [1.8, 2.4, 3.0])
+        self.assertEqual([r["window_days"] for r in att["rows"]], [1.8, 2.4, 3.0])
+        for row in att["rows"]:
+            self.assertEqual(row["n"], 6)
+            self.assertLessEqual(row["n_peak"], row["n"])
+            self.assertGreaterEqual(row["n_peak"], 0)
 
 
 class TestAliasSearch(unittest.TestCase):
@@ -2527,7 +2566,9 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertEqual(p["settings"]["window_days"], longsearch.WINDOW_DAYS)
         self.assertEqual(p["settings"]["detection_snr"], longsearch.DETECTION_SNR)
         self.assertEqual(p["settings"]["long_period_min_days"], longsearch.LONG_PERIOD_MIN_DAYS)
-        self.assertTrue(any(s["id"] == "OSO-050" for s in singles))
+        self.assertEqual(p["settings"]["pool_snr"], longsearch.POOL_SNR)
+        self.assertTrue(any(s["id"] == "OSO-045" for s in singles))
+        self.assertFalse(any(s["id"] == "OSO-050" for s in singles))
 
     def test_events_follow_classification_rules(self):
         p = self.payload
@@ -2569,18 +2610,29 @@ class TestLongSearchWebData(unittest.TestCase):
                 self.assertNotIn("ephemeris_secondary", s["flags"])
                 self.assertIsNotNone(s["resid_snr"])
                 self.assertGreater(s["resid_snr"], 0)
-        candidates = [s for s in p["single_transit_candidates"] if s["id"] == "OSO-050"]
+        candidates = [s for s in p["single_transit_candidates"] if s["id"] == "OSO-045"]
         self.assertEqual(len(candidates), 1)
-        oso050 = candidates[0]
-        self.assertEqual((oso050["sector"], oso050["star_label"]), (5, "inconsistent_signal"))
-        self.assertAlmostEqual(oso050["tc_btjd"], 1444.062, delta=0.01)
-        self.assertAlmostEqual(oso050["duration_hours"], 6.94, delta=0.3)
-        self.assertAlmostEqual(oso050["depth_ppm"], 881.0, delta=25.0)
-        self.assertAlmostEqual(oso050["snr"], 23.6, delta=1.0)
-        self.assertTrue(oso050["planet_like"])
-        self.assertLess(oso050["implied_radius_rjup"], 2.5)
+        oso045 = candidates[0]
+        self.assertEqual((oso045["sector"], oso045["star_label"]), (32, "inconsistent_signal"))
+        self.assertAlmostEqual(oso045["tc_btjd"], 2183.132, delta=0.01)
+        self.assertAlmostEqual(oso045["duration_hours"], 2.256, delta=0.05)
+        self.assertAlmostEqual(oso045["depth_ppm"], 2444.0, delta=10.0)
+        self.assertAlmostEqual(oso045["snr"], 7.01, delta=0.05)
+        self.assertAlmostEqual(oso045["resid_snr"], 7.28, delta=0.05)
+        self.assertEqual(oso045["flags"], ["v_shaped_mild"])
+        self.assertTrue(oso045["planet_like"])
+        self.assertLess(oso045["implied_radius_rjup"], 2.5)
+        oso050_events = [e for e in p["events"] if e["id"] == "OSO-050" and e["sector"] == 5
+                         and abs(e["tc_btjd"] - 1444.065) < 0.05]
+        self.assertEqual(len(oso050_events), 1)
+        self.assertEqual(oso050_events[0]["classification"], "common_mode_suspect")
+        self.assertGreaterEqual(oso050_events[0]["n_coincident"], longsearch.COINCIDENCE_MIN_STARS)
         new_pairs = [c for c in p["long_period_candidates"] if c["classification"] == "long_period_candidate"]
         self.assertEqual(p["new_long_period_candidates"], new_pairs)
+        self.assertEqual(new_pairs, [])
+        self.assertEqual(sorted(c["id"] for c in p["long_period_candidates"]), ["OSO-118", "OSO-122"])
+        self.assertTrue(all(c["classification"] == "known_star_long_period_pair"
+                            for c in p["long_period_candidates"]))
         for c in p["long_period_candidates"]:
             with self.subTest(id=c["id"], period=c["period_days"]):
                 self.assertIn(c["classification"], longsearch.PAIR_CLASSIFICATIONS)
@@ -2607,7 +2659,11 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertNotIn("single-transit search were not used", caveats)
         self.assertIn("dedicated single-transit search", caveats)
         self.assertIn("193 unflagged survey stars were not scanned", caveats)
-        self.assertIn("32.5% at 1200 ppm", caveats)
+        self.assertIn("1.6% at 300 ppm", caveats)
+        self.assertIn("13.3% at 600 ppm", caveats)
+        self.assertIn("40.8% at 1200 ppm", caveats)
+        self.assertIn("55.8% at 2400 ppm", caveats)
+        self.assertIn("25 coincident background events excluded", caveats)
 
     def test_validation_blocks_are_internally_consistent(self):
         p = self.payload
@@ -2622,6 +2678,8 @@ class TestLongSearchWebData(unittest.TestCase):
             self.assertEqual(cell["n"], inj["n_sectors"] * n_pos)
             self.assertLessEqual(cell["n_recovered"], cell["n_peak"])
             self.assertLessEqual(cell["n_clean"], cell["n_recovered"])
+            self.assertGreaterEqual(cell["n_background"], 0)
+            self.assertLessEqual(cell["n_recovered"] + cell["n_background"], cell["n_peak"])
             self.assertAlmostEqual(cell["recovery_rate"], cell["n_recovered"] / cell["n"], places=9)
             self.assertAlmostEqual(cell["clean_rate"], cell["n_clean"] / cell["n"], places=9)
         self.assertEqual(len(inj["summary"]), len(inj["depths_ppm"]))
@@ -2631,6 +2689,27 @@ class TestLongSearchWebData(unittest.TestCase):
             self.assertEqual(row["n"], sum(c["n"] for c in rows))
             self.assertEqual(row["n_recovered"], sum(c["n_recovered"] for c in rows))
             self.assertEqual(row["n_clean"], sum(c["n_clean"] for c in rows))
+            self.assertEqual(row["n_background"], sum(c["n_background"] for c in rows))
+        self.assertGreater(sum(c["n_background"] for c in inj["cells"]), 0)
+        self.assertIn("background coincidence", inj["method"])
+        self.assertIn("every duration", inj["method"])
+        by_depth = {row["depth_ppm"]: row for row in inj["summary"]}
+        self.assertEqual([by_depth[d]["n_recovered"] for d in (300.0, 600.0, 1200.0, 2400.0)],
+                         [2, 16, 49, 67])
+        self.assertEqual([by_depth[d]["n_background"] for d in (300.0, 600.0, 1200.0, 2400.0)],
+                         [5, 7, 6, 7])
+        att = inj["attenuation_check"]
+        self.assertEqual(att["duration_hours"], 12.0)
+        self.assertEqual(att["depths_ppm"], [600.0, 1200.0, 2400.0])
+        self.assertEqual(att["windows_days"], [1.8, 2.4, 3.0])
+        self.assertEqual([r["window_days"] for r in att["rows"]], [1.8, 2.4, 3.0])
+        for row in att["rows"]:
+            self.assertEqual(row["n"], 90)
+            self.assertLessEqual(row["n_peak"], row["n"])
+            self.assertGreaterEqual(row["n_peak"], 0)
+            self.assertIsNotNone(row["median_depth_fraction"])
+            self.assertGreater(row["median_depth_fraction"], 0)
+        self.assertIn("1.8 days", att["method"])
         eph = val["existing_ephemeris"]
         counts = p["counts"]
         self.assertEqual(eph["n_events_snr_ge_7"], counts["n_events_snr_ge_7"])
@@ -4343,7 +4422,11 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("22/48 (45.8%)", caveats)
         self.assertIn("dedicated single-transit search", caveats)
         self.assertIn("193 unflagged survey stars were not scanned", caveats)
-        self.assertIn("32.5% at 1200 ppm", caveats)
+        self.assertIn("1.6% at 300 ppm", caveats)
+        self.assertIn("13.3% at 600 ppm", caveats)
+        self.assertIn("40.8% at 1200 ppm", caveats)
+        self.assertIn("55.8% at 2400 ppm", caveats)
+        self.assertIn("25 coincident background events excluded", caveats)
 
     def test_dashboard_copy_states_known_ephemeris_and_shows_false_positive_rates(self):
         root = pathlib.Path(__file__).resolve().parents[1]
@@ -4417,23 +4500,28 @@ class TestValidationWebData(unittest.TestCase):
         readme = " ".join((root / "README.md").read_text().split())
         for bad in ("89.6%", "81.3%", "93.8%", "64.6%", "54.2%", "66.7%", "30/64 (46.9%)",
                     "43.8–50.0%", "88.9%", "77.8%", "11/120 (9.2%)", "56/120 (46.7%)",
-                    "9.2% at 600 ppm", "46.7% at 2400 ppm", "9.2%", "46.7%", "91.7%", "91.6%)"):
+                    "9.2% at 600 ppm", "46.7% at 2400 ppm", "9.2%", "46.7%", "91.7%", "91.6%)",
+                    "13.4%", "40.9%", "55.9%", "1.7% at 300 ppm"):
             self.assertNotIn(bad, docs)
             self.assertNotIn(bad, readme)
         self.assertIn("Percentages in this section are truncated, never rounded up", docs)
         self.assertIn("43/48 (89.5%) recovered", docs)
         self.assertIn("30/64 (46.8%) recovered", docs)
         self.assertIn("31/48 (64.5%", docs)
-        self.assertIn("11/120 (9.1%)", docs)
-        self.assertIn("56/120 (46.6%)", docs)
+        self.assertIn("2/120 (1.6%)", docs)
+        self.assertIn("16/120 (13.3%)", docs)
+        self.assertIn("49/120 (40.8%)", docs)
+        self.assertIn("67/120 (55.8%)", docs)
         self.assertIn("12/12 (100.0%) recovered within 2%", docs)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6%,", docs)
         self.assertIn("pull within 2σ 0/64 (0.0%)", docs)
         self.assertIn("pull within 2σ 23/48 (47.9%, truncated)", docs)
         self.assertIn("43/48 (89.5%) labelled planet candidate", readme)
         self.assertIn("30/64 (46.8%) labelled blend", readme)
-        self.assertIn("11 / 120 (9.1%)", readme)
-        self.assertIn("56 / 120 (46.6%)", readme)
+        self.assertIn("2 / 120 (1.6%)", readme)
+        self.assertIn("16 / 120 (13.3%)", readme)
+        self.assertIn("49 / 120 (40.8%)", readme)
+        self.assertIn("67 / 120 (55.8%)", readme)
         self.assertIn("12/12 (100.0%) recovered within 2%", readme)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6%, truncated)", readme)
         self.assertIn("Noisy repeat 64/64 (100.0%) off-target", readme)
