@@ -38,7 +38,7 @@ from typing import Any, Callable, Iterable
 import numpy as np
 from astropy.io import fits
 
-from . import config
+from . import config, payloads
 from .catalog import http_get
 from .utils import json_clean, to_float, utc_now_iso, weighted_mean
 
@@ -1078,9 +1078,7 @@ def _build_pixel_payload(
 
 def _write_pixel_payload(out_payload: dict[str, Any], filename: str) -> None:
     text = json.dumps(json_clean(out_payload), indent=1)
-    for dest in (config.RESULTS_DIR / filename, config.WEB_DATA_DIR / filename):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text)
+    payloads.write_pair_atomic(config.RESULTS_DIR / filename, config.WEB_DATA_DIR / filename, text)
 
 
 def _read_candidates() -> dict[str, Any]:

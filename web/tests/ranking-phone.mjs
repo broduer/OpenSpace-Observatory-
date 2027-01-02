@@ -22,11 +22,17 @@ try {
   page.on("pageerror", (e) => pageErrors.push(String(e)));
   await page.goto(baseUrl, { waitUntil: "networkidle" });
 
-  const payload = await page.evaluate(async () => {
-    const res = await fetch("/data/longsearch.json");
-    if (!res.ok) throw new Error(`longsearch payload fetch failed: ${res.status}`);
-    return res.json();
+  const fetched = await page.evaluate(async () => {
+    const [longRes, pixelRes] = await Promise.all([
+      fetch("/data/longsearch.json"),
+      fetch("/data/single_event_pixel.json"),
+    ]);
+    if (!longRes.ok) throw new Error(`longsearch payload fetch failed: ${longRes.status}`);
+    if (!pixelRes.ok) throw new Error(`single-event pixel payload fetch failed: ${pixelRes.status}`);
+    return { long: await longRes.json(), pixel: await pixelRes.json() };
   });
+  const payload = fetched.long;
+  const pixelPayload = fetched.pixel;
   const ranking = payload.candidate_ranking || [];
   check(ranking.length > 0, "ranking payload has no candidates");
 
@@ -73,6 +79,46 @@ try {
     check(rangeBox && scoreBox, `rank #${expected.rank} score badges have no box`);
     check(rangeBox.x + rangeBox.width <= WIDTH + 1, `rank #${expected.rank} range badge overflows viewport`);
     check(scoreBox.x + scoreBox.width <= WIDTH + 1, `rank #${expected.rank} score badge overflows viewport`);
+
+    const detail = expected.kind === "single_transit"
+      ? payload.single_transit_candidates.find((s) => s.id === expected.id && s.sector === expected.sector)
+      : payload.long_period_candidates.find((c) => c.id === expected.id);
+    check(detail, `rank #${expected.rank} has no matching candidate detail`);
+    const coverage = detail.multi_sector?.coverage_map || [];
+    check(coverage.length > 0, `rank #${expected.rank} ${expected.id} has no sector coverage map`);
+    const coverageEl = row.getByTestId(`ranking-coverage-${expected.id}`);
+    check(await coverageEl.isVisible(), `rank #${expected.rank} coverage map is not visible`);
+    const coverageBox = await coverageEl.boundingBox();
+    check(coverageBox && coverageBox.x >= -1 && coverageBox.x + coverageBox.width <= WIDTH + 1,
+      `rank #${expected.rank} coverage map overflows the phone viewport`);
+    for (const sectorRow of coverage) {
+      const chip = row.getByTestId(`coverage-chip-${expected.id}-s${sectorRow.sector}`);
+      check(await chip.isVisible(), `rank #${expected.rank} missing coverage chip for Sector ${sectorRow.sector}`);
+      const state = sectorRow.missing ? "missing" : sectorRow.short ? "short" : "covered";
+      check((await chip.getAttribute("data-coverage-state")) === state,
+        `rank #${expected.rank} Sector ${sectorRow.sector} coverage state mismatch`);
+      const chipBox = await chip.boundingBox();
+      check(chipBox && chipBox.x >= -1 && chipBox.x + chipBox.width <= WIDTH + 1,
+        `rank #${expected.rank} Sector ${sectorRow.sector} coverage chip overflows viewport`);
+      const chipText = await chip.innerText();
+      if (sectorRow.missing) check(chipText.toLowerCase().includes("missing"), `Sector ${sectorRow.sector} chip should say missing`);
+      if (sectorRow.short) check(chipText.toLowerCase().includes("short"), `Sector ${sectorRow.sector} chip should say short`);
+    }
+    const rowText = await row.innerText();
+    const pxEvent = expected.kind === "single_transit"
+      ? pixelPayload.candidates?.find((p) => p.id === expected.id && p.sector === expected.sector) ?? null
+      : null;
+    if (pxEvent) {
+      const verdictText = (await row.getByTestId(`ranking-pixel-verdict-${expected.id}`).innerText()).trim();
+      check(verdictText.toLowerCase().includes(pxEvent.verdict.replace(/_/g, " ")),
+        `rank #${expected.rank} pixel verdict text mismatch: ${verdictText}`);
+      if (pxEvent.verdict === "off_target") {
+        check(verdictText.toLowerCase().includes("not a planet confirmation"),
+          `rank #${expected.rank} off-target row must state it is not a planet confirmation`);
+      }
+    }
+    check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(rowText),
+      `rank #${expected.rank} row contains a positive planet-confirmation phrase`);
   }
 
   const overflow = await page.evaluate(() => ({

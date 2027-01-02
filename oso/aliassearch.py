@@ -64,7 +64,7 @@ from typing import Any
 import numpy as np
 from astropy.timeseries import LombScargle
 
-from . import config, extension, longsearch, transit
+from . import config, extension, longsearch, payloads, transit
 from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -1054,12 +1054,9 @@ def _write_payload(payload: dict[str, Any], limit: int | None = None) -> None:
     text = json.dumps(json_clean(payload), indent=1)
     if limit is not None:
         dest = config.RESULTS_DIR / f"aliassearch.limit{int(limit)}.json"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text)
+        payloads.write_text_atomic(dest, text)
         return
-    for dest in (_results_path(), _web_path()):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text)
+    payloads.write_pair_atomic(_results_path(), _web_path(), text)
 
 
 def run_aliassearch(limit: int | None = None, force: bool = False) -> dict[str, Any]:
@@ -1088,11 +1085,8 @@ def run_aliassearch(limit: int | None = None, force: bool = False) -> dict[str, 
             if (cached.get("method") == METHOD and isinstance(cached_stars, list)
                     and (cached.get("counts") or {}).get("n_stars") == len(records_all)
                     and cached_ids == expected_ids and cached.get("settings") == _settings()):
-                web = _web_path()
                 try:
-                    if not web.exists() or web.read_bytes() != out_path.read_bytes():
-                        web.parent.mkdir(parents=True, exist_ok=True)
-                        web.write_bytes(out_path.read_bytes())
+                    payloads.sync_pair(out_path, _web_path())
                 except OSError:
                     pass
                 log.info("Using existing %s; pass --force to rerun", out_path)

@@ -17,7 +17,7 @@ import astropy.units as u
 from astropy.io import fits
 from astropy.time import Time
 
-from oso import aliassearch, classify, cli, config, dossiers, eventviewer, extension, followup, longsearch, pixel, report, tess, transit, validate
+from oso import aliassearch, classify, cli, config, dossiers, eventviewer, extension, followup, longsearch, payloads, pixel, report, secondlook, tess, transit, validate
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -1114,13 +1114,15 @@ class TestPixelCheck(unittest.TestCase):
                 d.mkdir(parents=True)
             fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
             _write_synthetic_tpf(raw / fname, depth=0.003, t0=2.5, n_days=6.0)
-            (results / "longsearch.json").write_text(json.dumps({
+            long_fixture = json.dumps({
                 "survey_name": "test",
                 "single_transit_candidates": [
                     {"id": "OSO-050", "tic": 42, "star_label": "inconsistent_signal",
                      "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2},
                 ],
-            }))
+            })
+            (results / "longsearch.json").write_text(long_fixture)
+            (web / "longsearch.json").write_text(long_fixture)
             with mock.patch.object(pixel, "RAW_DIR", raw), \
                  mock.patch.object(config, "RESULTS_DIR", results), \
                  mock.patch.object(config, "WEB_DATA_DIR", web), \
@@ -1157,6 +1159,7 @@ class TestPixelCheck(unittest.TestCase):
                 "sector": 1, "tc_btjd": 2.5, "duration_hours": 4.8, "t14_days": 0.2,
             })
             (results / "longsearch.json").write_text(json.dumps(ls))
+            (web / "longsearch.json").write_text(json.dumps(ls))
             with mock.patch.object(pixel, "RAW_DIR", raw), \
                  mock.patch.object(config, "RESULTS_DIR", results), \
                  mock.patch.object(config, "WEB_DATA_DIR", web), \
@@ -1470,9 +1473,11 @@ class TestPixelCheck(unittest.TestCase):
                 ],
             }
             (results / "candidates.json").write_text(json.dumps(candidates))
+            (web / "candidates.json").write_text(json.dumps(candidates))
             (results / "pixel_check.json").write_text(json.dumps({
                 "candidates": [{"id": "OSO-900", "verdict": "inconclusive"}],
             }))
+            (web / "pixel_check.json").write_text((results / "pixel_check.json").read_text())
             with mock.patch.object(pixel, "RAW_DIR", raw), \
                  mock.patch.object(config, "RESULTS_DIR", results), \
                  mock.patch.object(config, "WEB_DATA_DIR", web), \
@@ -3742,7 +3747,9 @@ class TestValidationMultiYear(unittest.TestCase):
                         "binary_diagnostics": {"rules_unchanged": True,
                                                 "odd_even": {"n": 0}, "v_shape": {"n": 0}}}
 
+            web_dir = pathlib.Path(td) / "web"
             with mock.patch.object(validate, "VALIDATION_PATH", val_path), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
                  mock.patch.object(validate, "_positive_control", fake_pc), \
                  mock.patch.object(validate, "_injection_recovery", fake_inj), \
                  mock.patch.object(validate, "_multi_year_injection", fake_my):
@@ -3750,9 +3757,14 @@ class TestValidationMultiYear(unittest.TestCase):
                 self.assertEqual(calls, {"pc": 1, "inj": 1, "my": 1})
                 self.assertIn("multi_year_injection", first)
                 self.assertTrue(val_path.exists())
+                self.assertEqual((web_dir / "validation.json").read_bytes(), val_path.read_bytes())
                 second = validate.run_validation(config.DEFAULT_CONFIG, force=False)
                 self.assertEqual(calls, {"pc": 1, "inj": 1, "my": 1})
                 self.assertEqual(second["multi_year_injection"], first["multi_year_injection"])
+                # A stale dashboard copy is restored from the cached canonical file.
+                (web_dir / "validation.json").write_text("{}")
+                validate.run_validation(config.DEFAULT_CONFIG, force=False)
+                self.assertEqual((web_dir / "validation.json").read_text(), val_path.read_text())
                 for missing in ("noisy_check", "real_neighbor_check", "calibration",
                                 "blind_discovery", "global_blind", "null_period_search",
                                 "binary_diagnostics"):
@@ -4833,6 +4845,7 @@ class TestDossiers(unittest.TestCase):
             (results_dir / "vetted_raw.json").write_text(json.dumps(recs))
             (results_dir / "pixel_check.json").write_text(json.dumps(
                 {"candidates": [{"id": "OSO-901", "verdict": "on_target"}]}))
+            (web_dir / "pixel_check.json").write_text((results_dir / "pixel_check.json").read_text())
             with mock.patch.object(config, "RESULTS_DIR", results_dir), \
                  mock.patch.object(config, "WEB_DATA_DIR", web_dir):
                 # A limited run writes only its own file.
@@ -5714,6 +5727,407 @@ class TestDataIntegrity(unittest.TestCase):
         self.assertTrue(o273["follow_up_plan"]["radial_velocity"]["priority"].startswith("hold"))
         self.assertIn("off target", o273["follow_up_plan"]["order_note"].lower())
         self.assertGreater(len(o273["light_curve"]["t_btjd"]), 100)
+
+
+    def test_search_config_changes_output_and_runs_through_search(self):
+        base = longsearch._normalise_search_config()
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results_dir, web_dir, proc_dir = root / "results", root / "web", root / "proc"
+            for d in (results_dir, web_dir, proc_dir):
+                d.mkdir()
+            self._write(proc_dir, 701, 5, self._arrays(2003.4, 0.0018, seed=11))
+            rec = {"id": "OSO-911", "tic": 701, "label": "unflagged_survey", "stellar": {"radius_rsun": 1.0}}
+            with mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                base_evs = longsearch._search_star(rec, search_config=base)[0]
+                win_evs = longsearch._search_star(rec, search_config={**base, "window_days": 2.4})[0]
+                ap_evs = longsearch._search_star(
+                    rec, search_config={**base, "aperture": {**base["aperture"], "in_frac": 0.35}}
+                )[0]
+            self.assertTrue(base_evs)
+            self.assertNotEqual(json.dumps(base_evs, sort_keys=True), json.dumps(win_evs, sort_keys=True))
+            self.assertNotEqual(json.dumps(base_evs, sort_keys=True), json.dumps(ap_evs, sort_keys=True))
+
+            # run_longsearch stores and uses an explicit config in a limited run.
+            (results_dir / "vetted_raw.json").write_text(json.dumps([{
+                "id": "OSO-911", "tic": 701, "ra": 1.0, "dec": 2.0, "status": "ok",
+                "label": "unflagged_survey", "sectors_used": [5], "sectors_expected": [5],
+                "unflagged_survey": True, "stellar": {"radius_rsun": 1.0}, "signal": None,
+                "bls": None, "extension": None,
+            }]))
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
+                 mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                limited = longsearch.run_longsearch(limit=1, validate=False)
+                self.assertEqual(limited["settings"]["search_config"]["window_days"], base["window_days"])
+                variant_cfg = {**base, "window_days": 2.4}
+                limited_v = longsearch.run_longsearch(limit=1, validate=False, search_config=variant_cfg)
+                self.assertEqual(limited_v["settings"]["search_config"]["window_days"], 2.4)
+                self.assertNotEqual(json.dumps(limited["events"], sort_keys=True),
+                                    json.dumps(limited_v["events"], sort_keys=True))
+                # A sensitivity result selected before the scan drives the active search config.
+                captured = {}
+
+                def spy(record, search_config=None):
+                    captured["config"] = longsearch._normalise_search_config(search_config)
+                    return original_search(record, search_config=search_config)
+
+                original_search = longsearch._search_star
+                sens_stub = {"selected": "window_2.4", "selected_config": variant_cfg,
+                             "variants": [], "baseline": [], "error": None}
+                inj_stub = {"method": "stub", "summary": [], "cells": [], "n_sectors": 0,
+                            "sectors": [], "positions_fraction": [], "durations_hours": [],
+                            "depths_ppm": [], "runtime_s": 0.0}
+                (results_dir / "longsearch.limit1.json").unlink()
+                with mock.patch.object(longsearch, "_search_star", side_effect=spy), \
+                     mock.patch.object(longsearch, "_sensitivity_pass", return_value=sens_stub), \
+                     mock.patch.object(longsearch, "_injection_recovery", return_value=inj_stub), \
+                     mock.patch.object(longsearch, "_data_integrity_checks", return_value={"passed": True}):
+                    selected_payload = longsearch.run_longsearch(limit=1, validate=True)
+                self.assertEqual(captured["config"]["window_days"], 2.4)
+                self.assertEqual(selected_payload["settings"]["search_config"]["window_days"], 2.4)
+                self.assertEqual(selected_payload["validation"]["search_config_used"]["window_days"], 2.4)
+
+    def test_lower_threshold_selection_and_repeat_check(self):
+        def rows(rec):
+            return [{"depth_ppm": d, "n": 120, "n_recovered": r, "n_background": 5,
+                     "n_background_sites": 15, "n_clean": r}
+                    for d, r in zip((300.0, 600.0, 1200.0, 2400.0), rec)]
+        accepted = {"name": "det_6.75", "decision": "accepted", "summary": rows((2, 17, 54, 70))}
+        rejected_bigger = {"name": "pool_2.75", "decision": "rejected", "summary": rows((3, 20, 58, 75))}
+        self.assertEqual(secondlook._select_validated_variant([rejected_bigger, accepted])["name"], "det_6.75")
+        self.assertIsNone(secondlook._select_validated_variant([rejected_bigger]))
+        self.assertIn("det_6.75", [name for name, _ in secondlook._threshold_variants(longsearch._default_search_config())])
+        p = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        singles = {s["id"]: s for s in p["single_transit_candidates"]}
+        for target in ("OSO-273", "OSO-045"):
+            rep = secondlook._repeat_check(singles[target], longsearch._default_search_config(),
+                                           coincidence_events=p["events"])
+            self.assertEqual(rep["n_repeat_candidates"], 0)
+            self.assertIn("No dip in Sectors 108 and 109 passes the detection cut", rep["interpretation"])
+            for ev in rep["events"]:
+                if ev["similar_to_primary"]:
+                    self.assertTrue(ev["common_mode"])
+                    self.assertFalse(ev["repeat_candidate"])
+
+    def test_secondlook_payload_and_validation_rule(self):
+        path = config.RESULTS_DIR / "secondlook.json"
+        web_path = config.WEB_DATA_DIR / "secondlook.json"
+        self.assertTrue(path.exists())
+        self.assertEqual(path.read_bytes(), web_path.read_bytes())
+        p = json.loads(path.read_text())
+        self.assertIn("secondlook.json", payloads.SHARED_PAYLOAD_NAMES)
+        self.assertFalse(p["planet_confirmation"])
+        self.assertIn("planet confirmation", p["not_confirmed_note"].lower())
+        self.assertIn("none is a planet confirmation", p["not_confirmed_note"].lower())
+        val = p["thresholds_validation"]
+        self.assertEqual(val["grid"]["n_sectors"], 10)
+        self.assertIn("det_6.75", val["accepted"])
+        self.assertEqual(val["selected"], "det_6.75")
+        self.assertEqual(val["selected_config"]["detection_snr"], 6.75)
+        self.assertEqual(val["selected_config"]["pool_snr"], 3.5)
+        self.assertIsNone(val["error"])
+        by_name = {v["name"]: v for v in val["variants"]}
+        for name, v in by_name.items():
+            self.assertEqual(len(v["summary"]), 4)
+            if name == "det_6.75":
+                self.assertEqual(v["decision"], "accepted")
+                self.assertEqual([int(r["n_recovered"]) for r in v["summary"]], [2, 17, 54, 70])
+                self.assertEqual([int(r["n_background"]) for r in v["summary"]], [5, 7, 6, 7])
+                self.assertEqual([int(r["n_background_sites"]) for r in v["summary"]], [15, 14, 13, 11])
+            else:
+                self.assertEqual(v["decision"], "rejected")
+                self.assertIn("background", v["reason"])
+        unflagged = p["unflagged_search"]
+        self.assertEqual(unflagged["status"], "validated_lower_threshold_not_promoted")
+        self.assertTrue(unflagged["validation_passed"])
+        self.assertFalse(unflagged["promoted"])
+        self.assertFalse(unflagged["diagnostic_only"])
+        self.assertEqual(unflagged["n_stars"], 193)
+        self.assertEqual(unflagged["n_sectors_searched"], 386)
+        self.assertEqual(unflagged["config"]["detection_snr"], 6.75)
+        self.assertEqual(unflagged["n_new_events_vs_canonical"], len(unflagged["new_events"]) + unflagged["new_events_truncated"])
+        for ev in unflagged["new_events"]:
+            self.assertTrue(ev["diagnostic_only"] is False)
+            self.assertTrue(ev["promoted"] is False)
+            self.assertNotEqual(ev["classification"], "confirmed")
+        checks = {c["id"]: c for c in p["repeat_checks"]}
+        self.assertEqual(set(checks), {"OSO-273", "OSO-045"})
+        for cid, c in checks.items():
+            self.assertEqual(c["sectors_checked"], [108, 109])
+            self.assertEqual(c["n_repeat_candidates"], 0)
+            self.assertTrue(c["sector_coverage"])
+            self.assertFalse(any(e["repeat_candidate"] for e in c["events"]))
+        self.assertTrue(any(e["common_mode"] and e["similar_to_primary"] for e in checks["OSO-273"]["events"]))
+        self.assertEqual(p["counts"]["n_repeat_targets_checked"], 2)
+        self.assertEqual(p["counts"]["n_lower_threshold_variants_accepted"], 1)
+
+    def test_coverage_map_flags_missing_and_short_sectors(self):
+        with tempfile.TemporaryDirectory() as td:
+            proc_dir = pathlib.Path(td)
+            t_full, flux, resid, c1, c2 = self._arrays(2003.4, 0.0012)
+            self._write(proc_dir, 702, 5, (t_full, flux, resid, c1, c2))
+            # A sector that covers only 10 days is short (under 75% of 27.4 days).
+            keep = t_full < t_full[0] + 10.0
+            self._write(proc_dir, 702, 6, (t_full[keep], flux[keep], resid[keep], c1[keep], c2[keep]))
+            with mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                cov = longsearch._coverage_map(702, [5, 6, 7])
+                ms = longsearch._multi_sector_check_single(
+                    {"sector": 5, "tc": 2003.4, "t14": 0.17, "depth": 0.0012, "depth_err": 4e-5,
+                     "snr": 10.0, "resid_ok": True, "common_mode": False, "centroid_hard": False,
+                     "ephemeris_match": None}, [], {5: (2003.0, 2030.0), 6: (2030.0, 2040.0)},
+                    missing_sectors=[7],
+                )
+                longsearch._add_coverage_to_multi(ms, 702, [5, 6, 7])
+        states = {r["sector"]: r for r in cov}
+        self.assertTrue(states[5]["present"] and not states[5]["short"])
+        self.assertTrue(states[6]["short"] and "short_span" in states[6]["short_reason"])
+        self.assertTrue(states[7]["missing"] and not states[7]["present"] and states[7]["short_reason"] == "missing")
+        self.assertEqual(ms["short_sectors"], [6])
+        self.assertEqual(ms["n_short_sectors"], 1)
+        self.assertEqual(ms["missing_sectors"], [7])
+        self.assertEqual(ms["n_missing_sectors"], 1)
+        self.assertEqual(len(ms["coverage_map"]), 3)
+        # Canonical candidates carry coverage maps; OSO-045 has short sectors.
+        p = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        for cand in p["single_transit_candidates"] + p["long_period_candidates"]:
+            ms_c = cand["multi_sector"]
+            self.assertTrue(ms_c.get("coverage_map"))
+            self.assertEqual(ms_c["n_short_sectors"], len(ms_c["short_sectors"]))
+            self.assertEqual(ms_c["n_missing_sectors"], len(ms_c["missing_sectors"]))
+        o045 = next(c for c in p["single_transit_candidates"] if c["id"] == "OSO-045")
+        self.assertEqual(o045["multi_sector"]["short_sectors"], [108, 109])
+
+    def test_viewer_off_target_never_confirmed_anywhere(self):
+        on_px = {"verdict": "on_target", "offset_px": 0.05, "offset_snr": 0.6, "amplitude_snr": 4.0}
+        off_px = {"verdict": "off_target", "offset_px": 3.69, "offset_snr": 10.2, "amplitude_snr": 9.4}
+        cand = {"snr": 13.0, "planet_like": True, "implied_radius_rjup": 0.8}
+        on_plan = eventviewer._follow_up_plan(cand, on_px)
+        off_plan = eventviewer._follow_up_plan(cand, off_px)
+        self.assertIs(on_plan["planet_confirmation"], False)
+        self.assertIs(off_plan["planet_confirmation"], False)
+        self.assertEqual(on_plan["confirmation_status"], "not_a_planet_confirmation")
+        self.assertEqual(off_plan["confirmation_status"], "off_target_not_a_planet_confirmation")
+        self.assertIn("not a planet confirmation", off_plan["confirmation_note"].lower())
+        positive = ("planet is confirmed", "confirmed as a planet", "planet confirmed",
+                    "confirmed planet candidate", "confirmed as an exoplanet")
+        off_text = " ".join(str(v) for v in off_plan.values()).lower()
+        for phrase in positive:
+            self.assertNotIn(phrase, off_text)
+        self.assertTrue(off_plan["radial_velocity"]["priority"].startswith("hold"))
+        self.assertIn("off target", off_plan["order_note"].lower())
+
+        viewer = json.loads((config.RESULTS_DIR / "single_event_viewer.json").read_text())
+        self.assertEqual((config.RESULTS_DIR / "single_event_viewer.json").read_bytes(),
+                         (config.WEB_DATA_DIR / "single_event_viewer.json").read_bytes())
+        for ev in viewer["events"]:
+            self.assertIs(ev["planet_confirmation"], False)
+            self.assertIs(ev["follow_up_plan"]["planet_confirmation"], False)
+            self.assertIn("not a planet confirmation", ev["follow_up_plan"]["confirmation_note"].lower())
+            if ev["pixel_check"]["verdict"] == "off_target":
+                self.assertEqual(ev["confirmation_status"], "off_target_not_a_planet_confirmation")
+                self.assertTrue(ev["follow_up_plan"]["pixel_centroid"]["priority"].startswith("low"))
+                self.assertTrue(ev["follow_up_plan"]["radial_velocity"]["priority"].startswith("hold"))
+            else:
+                self.assertEqual(ev["confirmation_status"], "not_a_planet_confirmation")
+        o273 = next(e for e in viewer["events"] if e["id"] == "OSO-273")
+        self.assertEqual(o273["pixel_check"]["verdict"], "off_target")
+        self.assertEqual(o273["confirmation_status"], "off_target_not_a_planet_confirmation")
+        home = " ".join((pathlib.Path(__file__).resolve().parents[1] / "web/app/page.tsx").read_text().split())
+        self.assertIn("not a planet confirmation", home)
+        self.assertIn("SectorCoverage", home)
+        self.assertIn("ranking-pixel-verdict", home)
+        # Browser tests: viewer interactions and phone coverage checks are wired into npm and CI.
+        root = pathlib.Path(__file__).resolve().parents[1]
+        package = json.loads((root / "web/package.json").read_text())
+        self.assertIn("node tests/viewer.mjs", package["scripts"]["test:viewer"])
+        self.assertIn("node tests/ranking-phone.mjs", package["scripts"]["test:phone"])
+        workflow = (root / ".github/workflows/browser-test.yml").read_text()
+        self.assertIn("npm run test:phone", workflow)
+        self.assertIn("npm run test:viewer", workflow)
+        viewer_test = (root / "web/tests/viewer.mjs").read_text()
+        for phrase in ("OSO-273", "OSO-045", "viewer-readout", "Hover: t = ", "Standard residual (0.75 d)",
+                       "Hide 2-min points", "Compare other detrending", "Full window",
+                       "viewer-pixel-check", "viewer-pixel-verdict", "followup-pixel-priority",
+                       "followup-rv-priority", "followup-confirmation-note", "not a planet confirmation",
+                       "off target", "hold until imaging rules out the off-target source"):
+            self.assertIn(phrase, viewer_test)
+        phone_test = (root / "web/tests/ranking-phone.mjs").read_text()
+        for phrase in ("coverage_map", "ranking-coverage-", "data-coverage-state", "not a planet confirmation"):
+            self.assertIn(phrase, phone_test)
+
+    def test_shared_payloads_match_and_interrupted_write_rolls_back(self):
+        # Canonical repo copies must match for every shared file.
+        payloads.verify_shared_payloads()
+        for name in payloads.SHARED_PAYLOAD_NAMES:
+            rp, wp = config.RESULTS_DIR / name, config.WEB_DATA_DIR / name
+            if rp.exists() or wp.exists():
+                self.assertTrue(rp.exists() and wp.exists(), f"missing shared copy for {name}")
+                self.assertEqual(rp.read_bytes(), wp.read_bytes(), f"shared copies differ for {name}")
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results_dir, web_dir = root / "results", root / "web"
+            results_dir.mkdir()
+            rp, wp = results_dir / "shared.json", web_dir / "shared.json"
+            payloads.write_pair_atomic(rp, wp, json.dumps({"version": 1}))
+            self.assertEqual(rp.read_text(), wp.read_text())
+            old = rp.read_text()
+            # Change only the dashboard copy: verify must flag the mismatch, sync_pair must repair it.
+            wp.write_text(json.dumps({"version": 2}))
+            self.assertTrue(payloads.shared_payload_mismatches(results_dir, web_dir, ["shared.json"]))
+            with self.assertRaises(ValueError):
+                payloads.verify_shared_payloads(results_dir, web_dir, ["shared.json"])
+            self.assertTrue(payloads.sync_pair(rp, wp))
+            payloads.verify_shared_payloads(results_dir, web_dir, ["shared.json"])
+            self.assertFalse(payloads.sync_pair(rp, wp))
+            # Invalid JSON is refused before any file changes.
+            with self.assertRaises(ValueError):
+                payloads.write_pair_atomic(rp, wp, '{"broken": ')
+            self.assertEqual(rp.read_text(), old)
+            # Simulate a crash between the two renames: second replace fails once,
+            # rollback restores the first file and no temp file is left behind.
+            real_replace = payloads.os.replace
+            state = {"calls": 0}
+
+            def flaky_replace(src, dst):
+                state["calls"] += 1
+                if state["calls"] == 2:
+                    raise OSError("simulated interruption between pair renames")
+                return real_replace(src, dst)
+
+            with mock.patch.object(payloads.os, "replace", side_effect=flaky_replace):
+                with self.assertRaises(OSError):
+                    payloads.write_pair_atomic(rp, wp, json.dumps({"version": 3}))
+            self.assertEqual(state["calls"], 3)
+            self.assertEqual(json.loads(rp.read_text()), {"version": 1})
+            self.assertEqual(json.loads(wp.read_text()), {"version": 1})
+            self.assertEqual(rp.read_bytes(), wp.read_bytes())
+            self.assertEqual([p.name for p in results_dir.iterdir() if p.name.endswith(".tmp")], [])
+            self.assertEqual([p.name for p in web_dir.iterdir() if p.name.endswith(".tmp")], [])
+            # A single-file failure during replace leaves the old complete file and no temp.
+            with mock.patch.object(payloads.os, "replace", side_effect=OSError("simulated write interruption")):
+                with self.assertRaises(OSError):
+                    payloads.write_text_atomic(rp, json.dumps({"version": 4}))
+            self.assertEqual(json.loads(rp.read_text()), {"version": 1})
+            self.assertEqual([p.name for p in results_dir.iterdir() if p.name.endswith(".tmp")], [])
+            # The longsearch pair writer uses the same rollback and leaves valid JSON when interrupted.
+            repo_results = pathlib.Path(__file__).resolve().parents[1] / "results"
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir):
+                long_payload = json.loads((repo_results / "longsearch.json").read_text())
+                expected = longsearch._payload_guard_snapshot(long_payload)
+                longsearch._write_payload(long_payload, expected=expected)
+                before = (results_dir / "longsearch.json").read_text()
+                self.assertEqual(before, (web_dir / "longsearch.json").read_text())
+                state["calls"] = 0
+                with mock.patch.object(payloads.os, "replace", side_effect=flaky_replace):
+                    with self.assertRaises(OSError):
+                        longsearch._write_payload(long_payload, expected=expected)
+                self.assertEqual((results_dir / "longsearch.json").read_text(), before)
+                self.assertEqual((web_dir / "longsearch.json").read_text(), before)
+                self.assertEqual(json.loads((web_dir / "longsearch.json").read_text())["counts"], long_payload["counts"])
+                self.assertEqual([p.name for p in results_dir.iterdir() if p.name.endswith(".tmp")], [])
+                self.assertEqual([p.name for p in web_dir.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_repeat_check_positive_control_and_diagnostic_fallback(self):
+        long_p = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        cand = next(c for c in long_p["single_transit_candidates"] if c["id"] == "OSO-273")
+        base = longsearch._default_search_config()
+        fake_paths = [(108, pathlib.Path("fake108")), (109, pathlib.Path("fake109"))]
+        fake_data = {"t": np.linspace(4290.0, 4317.0, 100), "flux": np.ones(100),
+                     "resid": np.zeros(100), "cent1": np.zeros(100), "cent2": np.zeros(100)}
+
+        def fake_refine(t, y, resid, c1, c2, tc, sector, aperture_kw=None):
+            return {
+                "tc": float(cand["tc_btjd"]) if int(sector) == 108 else 4319.0,
+                "t14": float(cand["t14_days"]),
+                "depth": float(cand["depth_ppm"]) * 1e-6,
+                "depth_err": float(cand["depth_err_ppm"]) * 1e-6,
+                "snr": 13.0 if int(sector) == 108 else 12.0,
+                "resid_ok": True, "resid_snr": 10.0, "coverage": 0.9,
+                "centroid_hard": False, "flags": [],
+            }
+
+        def mocked_run(coincidence_events):
+            with mock.patch.object(longsearch, "_star_sector_files", return_value=fake_paths), \
+                 mock.patch.object(longsearch, "_load_sector", return_value=fake_data), \
+                 mock.patch.object(longsearch, "detrend_long", return_value=(fake_data["t"], fake_data["flux"])), \
+                 mock.patch.object(longsearch, "_scan_sector", return_value=[{"tc": 4319.0, "snr_mf": 20.0}]), \
+                 mock.patch.object(longsearch, "_refine_duration_search", side_effect=fake_refine), \
+                 mock.patch.object(longsearch, "_classify_event", side_effect=lambda rec, ev: ev.update(
+                     classification="single_transit_candidate")):
+                return secondlook._repeat_check(cand, base, coincidence_events=coincidence_events)
+
+        positive = mocked_run([])
+        self.assertEqual(positive["n_repeat_candidates"], 1)
+        self.assertEqual(positive["repeat_candidates"][0]["sector"], 109)
+        self.assertTrue(positive["repeat_candidates"][0]["repeat_candidate"])
+        self.assertFalse(positive["repeat_candidates"][0]["is_primary_event"])
+        self.assertIn("not a planet confirmation", positive["interpretation"].lower())
+        # Three nearby shallow canonical events make the dip common mode and exclude it.
+        coincidence = [{"id": f"OSO-9{i}", "sector": 109, "tc_btjd": 4319.02,
+                        "depth_ppm": 500.0, "snr": 7.0, "star_label": "inconsistent_signal"}
+                       for i in range(3)]
+        excluded = mocked_run(coincidence)
+        self.assertEqual(excluded["n_repeat_candidates"], 0)
+        self.assertGreaterEqual(len(excluded["events"]), 1)
+        self.assertTrue(any(e["common_mode"] and e["similar_to_primary"] for e in excluded["events"]))
+        self.assertIn("common mode", excluded["interpretation"].lower())
+
+        # Canonical OSO-045 payload wording names the excluded common-mode similar dip.
+        p = json.loads((config.RESULTS_DIR / "secondlook.json").read_text())
+        o045 = next(c for c in p["repeat_checks"] if c["id"] == "OSO-045")
+        self.assertEqual(o045["n_similar_sub_threshold"], 0)
+        self.assertIn("1 similar dip(s) were excluded (1 common mode", o045["interpretation"])
+
+        # A validation pool failure falls back to the mildest lower-threshold variant, pool_3.0.
+        class BoomPool:
+            def __init__(self, *a, **k):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def map(self, *a, **k):
+                raise RuntimeError("pool down")
+
+        with mock.patch.object(secondlook, "ProcessPoolExecutor", BoomPool):
+            out = secondlook._validate_lower_thresholds(
+                base, [], selected=[(107, 100656225, pathlib.Path("fake"))]
+            )
+        self.assertIsNone(out["selected"])
+        self.assertIn("pool down", out["error"])
+        self.assertEqual(out["diagnostic_variant"], "pool_3.0")
+        self.assertEqual(out["diagnostic_config"]["pool_snr"], 3.0)
+        self.assertEqual(out["diagnostic_config"]["detection_snr"], 7.0)
+
+    def test_cli_verifies_shared_payloads_and_signature_tracks_variants(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results, web = root / "results", root / "web"
+            results.mkdir()
+            web.mkdir()
+            (results / "summary.json").write_text(json.dumps({"a": 1}))
+            (web / "summary.json").write_text(json.dumps({"a": 2}))
+            ns = types.SimpleNamespace(command="fake", verbose=False, func=lambda args: None)
+            with mock.patch.object(cli, "build_parser") as bp, \
+                 mock.patch.object(cli.logging, "basicConfig"):
+                bp.return_value.parse_args.return_value = ns
+                with mock.patch.object(config, "RESULTS_DIR", results), \
+                     mock.patch.object(config, "WEB_DATA_DIR", web):
+                    with self.assertRaises(SystemExit) as ctx:
+                        cli.main([])
+            self.assertIn("summary.json", str(ctx.exception))
+            self.assertIn("differs", str(ctx.exception))
+        lp = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        sig1 = secondlook._input_signature(lp)
+        with mock.patch.object(secondlook, "LOWER_THRESHOLD_SPECS",
+                               (("det_6.75", {"pool_snr": 3.5, "detection_snr": 6.8}),)):
+            sig2 = secondlook._input_signature(lp)
+        self.assertNotEqual(sig1["sha256"], sig2["sha256"])
+        with mock.patch.object(secondlook, "REPEAT_SECTORS", (108,)):
+            sig3 = secondlook._input_signature(lp)
+        self.assertNotEqual(sig1["sha256"], sig3["sha256"])
 
 
 if __name__ == "__main__":

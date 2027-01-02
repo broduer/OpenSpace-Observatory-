@@ -40,7 +40,7 @@ from astropy.time import Time
 from astropy.utils import iers
 from astropy.utils.iers import conf as iers_conf
 
-from . import config
+from . import config, payloads
 from .utils import json_clean, utc_now_iso
 
 # Work offline with the IERS tables bundled with astropy. The polar-motion
@@ -707,12 +707,9 @@ def _write_payload(payload: dict[str, Any], limit: int | None = None) -> None:
     text = json.dumps(json_clean(payload), indent=1)
     if limit is not None:
         dest = config.RESULTS_DIR / f"dossiers.limit{int(limit)}.json"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text)
+        payloads.write_text_atomic(dest, text)
         return
-    for dest in (_results_path(), _web_path()):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text)
+    payloads.write_pair_atomic(_results_path(), _web_path(), text)
 
 
 def build_payload(

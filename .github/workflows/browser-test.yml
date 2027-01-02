@@ -26,7 +26,7 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
-      - name: Start server and run phone-width ranking test
+      - name: Start server and run phone-width ranking and viewer tests
         env:
           BASE_URL: http://127.0.0.1:3000
         run: |
@@ -39,3 +39,4 @@ jobs:
           done
           curl -fsS "$BASE_URL/" > /dev/null
           npm run test:phone
+          npm run test:viewer

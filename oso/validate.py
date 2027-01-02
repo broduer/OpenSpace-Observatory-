@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 from scipy.ndimage import shift as nd_shift
 
-from . import catalog, classify, config, extension, pipeline, pixel, tess, transit
+from . import catalog, classify, config, extension, payloads, pipeline, pixel, tess, transit
 from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -2473,6 +2473,7 @@ def _multi_year_injection(cfg: config.SurveyConfig, n_stars: int = 4) -> dict[st
 
 def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, Any]:
     config.ensure_dirs()
+    web_path = config.WEB_DATA_DIR / VALIDATION_PATH.name
     if VALIDATION_PATH.exists() and not force:
         try:
             old = json.loads(VALIDATION_PATH.read_text())
@@ -2493,6 +2494,7 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
                 and isinstance(my.get("binary_diagnostics"), dict)
             ):
                 log.info("Validation results already exist (use force=True to rerun).")
+                payloads.sync_pair(VALIDATION_PATH, web_path)
                 return old
         except Exception:
             pass
@@ -2515,5 +2517,5 @@ def run_validation(cfg: config.SurveyConfig, force: bool = False) -> dict[str, A
             "Multi-year injection tests inject known ephemerides into real multi-year light curves and measure extended-baseline vetting and classification; a 12-case blind subset at 600 ppm in the 3-20 d bins reruns period discovery (54-day BLS plus multi-year local refinement), and a separate 16-case coarse global multi-year BLS grid covers 0.5-40 d including 20-40 d (30-minute bins, one fixed duration, frequency factor 200, top peak refined; a full-resolution factor-2 multi-year grid is not run). A full-grid null period-search calibration runs the real search on unmodified weak-signal single-sector curves and on the 4 quiet multi-year curves; it is not a full-survey rate and cannot separate real weak signals from algorithmic false alarms. Blend recovery reports the light-curve centroid channel and, next to it, a pixel-level difference-image channel on a 64-case single-sector TPF subset, plus a synthetic shot-noise repeat, a real-neighbour source repeat with its own out-of-transit flux and shot noise (assumed flux ratio, shifted target PSF), and offset-SNR/null calibration; the candidate pixel screen and Gaia-neighbour checks are separate. Binary diagnostics replay alternate odd/even and V-shape conditions on the measured cases without changing confirmation rules or labels.",
         ],
     }
-    VALIDATION_PATH.write_text(json.dumps(json_clean(out), indent=1))
+    payloads.write_pair_atomic(VALIDATION_PATH, web_path, json.dumps(json_clean(out), indent=1))
     return out

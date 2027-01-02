@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from . import config, longsearch
+from . import config, longsearch, payloads
 from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -72,6 +72,7 @@ def _follow_up_plan(cand: dict[str, Any], pixel: dict[str, Any] | None) -> dict[
     offset_snr = (pixel or {}).get("offset_snr")
     offset_px = (pixel or {}).get("offset_px")
     amp_snr = (pixel or {}).get("amplitude_snr")
+    off_target = verdict == "off_target"
     if pixel is None:
         pixel_priority = "high"
         pixel_reason = (
@@ -82,7 +83,8 @@ def _follow_up_plan(cand: dict[str, Any], pixel: dict[str, Any] | None) -> dict[
         pixel_priority = "low (source appears off target; do not spend RV time before imaging)"
         pixel_reason = (
             f"The difference image places the dimming source off target ({float(offset_px or 0.0):.2f} px, "
-            f"{float(offset_snr or 0.0):.1f} sigma). Confirm the blend with imaging instead."
+            f"{float(offset_snr or 0.0):.1f} sigma). This candidate is not a planet confirmation; "
+            "confirm the blend with imaging instead."
         )
     elif verdict == "inconclusive":
         pixel_priority = "high"
@@ -114,7 +116,18 @@ def _follow_up_plan(cand: dict[str, Any], pixel: dict[str, Any] | None) -> dict[
         "Do the pixel-centroid check before requesting radial-velocity time. A centroid or "
         "imaging blend removes the need for RV follow-up."
     )
+    confirmation_status = "off_target_not_a_planet_confirmation" if off_target else "not_a_planet_confirmation"
+    confirmation_note = (
+        "This candidate is off target in the pixel check and is not a planet confirmation. "
+        "Do not describe it as a confirmed or likely planet; imaging must rule out the blend first."
+        if off_target else
+        "This candidate is not a planet confirmation. It is a single dip that needs pixel-centroid and "
+        "radial-velocity follow-up before any planet claim."
+    )
     return {
+        "planet_confirmation": False,
+        "confirmation_status": confirmation_status,
+        "confirmation_note": confirmation_note,
         "priority_order": ["pixel_centroid", "radial_velocity"],
         "order_note": order_note,
         "pixel_centroid": {
@@ -168,9 +181,11 @@ def _pixel_summary(pixel: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def _viewer_for_candidate(
     cand: dict[str, Any], pixel: dict[str, Any] | None, rank_entry: dict[str, Any] | None,
+    search_config: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     tic, sector = int(cand["tic"]), int(cand["sector"])
     tc, t14 = float(cand["tc_btjd"]), float(cand["t14_days"])
+    cfg = longsearch._normalise_search_config(search_config)
     files = dict(longsearch.star_sector_files(tic))
     path = files.get(sector)
     if path is None:
@@ -178,7 +193,9 @@ def _viewer_for_candidate(
     data = longsearch.load_sector(path)
     if data is None:
         return None
-    t_all, y_all = longsearch.detrend_long(data["t"], data["flux"])
+    t_all, y_all = longsearch.detrend_long(
+        data["t"], data["flux"], window_days=float(cfg["window_days"]), n_iter=int(cfg["n_iter"])
+    )
     resid_all = data["resid"]
     half = max(0.4, 2.5 * t14)
     sel = np.abs(t_all - tc) <= half
@@ -189,6 +206,7 @@ def _viewer_for_candidate(
     resid_ppm = resid_all[sel] * 1e6
     binned = _bin_curve(t, y_all[sel])
     binned_resid = _bin_curve(t, resid_all[sel])
+    follow_up_plan = _follow_up_plan(cand, pixel)
     return {
         "id": cand["id"],
         "tic": tic,
@@ -222,7 +240,9 @@ def _viewer_for_candidate(
             "binned_residual": binned_resid,
         },
         "pixel_check": _pixel_summary(pixel),
-        "follow_up_plan": _follow_up_plan(cand, pixel),
+        "planet_confirmation": False,
+        "confirmation_status": follow_up_plan["confirmation_status"],
+        "follow_up_plan": follow_up_plan,
     }
 
 
@@ -257,7 +277,8 @@ def _viewer_input_signature(
             "pixel_offset_px": px.get("offset_px") if px else None,
             "pixel_flags": (px or {}).get("flags"),
         })
-    return {"candidates": rows}
+    search_cfg = longsearch._normalise_search_config((long_payload.get("settings") or {}).get("search_config"))
+    return {"candidates": rows, "search_config": search_cfg}
 
 
 def run_event_viewer(force: bool = False) -> dict[str, Any]:
@@ -271,12 +292,14 @@ def run_event_viewer(force: bool = False) -> dict[str, Any]:
     pixel_path = config.RESULTS_DIR / "single_event_pixel.json"
     pixel_payload = json.loads(pixel_path.read_text()) if pixel_path.exists() else {"candidates": []}
     input_signature = _viewer_input_signature(long_payload, pixel_payload)
+    search_config = (long_payload.get("settings") or {}).get("search_config")
     out_path = _results_path()
     if out_path.exists() and not force:
         try:
             cached = json.loads(out_path.read_text())
             if (cached.get("method") == METHOD
                     and cached.get("input_signature") == input_signature):
+                payloads.sync_pair(out_path, _web_path())
                 return cached
         except Exception:
             pass
@@ -292,7 +315,7 @@ def run_event_viewer(force: bool = False) -> dict[str, Any]:
     for cand in long_payload.get("single_transit_candidates") or []:
         key = (cand.get("id"), cand.get("sector"))
         pixel = pixels_by_id.get(key) or pixels_by_tic.get((int(cand.get("tic") or 0), int(cand.get("sector") or 0)))
-        viewer = _viewer_for_candidate(cand, pixel, rank_by_key.get(key))
+        viewer = _viewer_for_candidate(cand, pixel, rank_by_key.get(key), search_config=search_config)
         if viewer is not None:
             events.append(viewer)
     events.sort(key=lambda e: (e.get("rank") is None, e.get("rank") or 9999, str(e.get("id"))))
@@ -311,10 +334,6 @@ def run_event_viewer(force: bool = False) -> dict[str, Any]:
         "events": events,
     })
     text = json.dumps(payload, indent=1)
-    for dest in (out_path, _web_path()):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".tmp")
-        tmp.write_text(text)
-        tmp.replace(dest)
+    payloads.write_pair_atomic(out_path, _web_path(), text)
     log.info("Event viewer wrote %d events to %s and %s", len(events), out_path, _web_path())
     return payload

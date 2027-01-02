@@ -3,21 +3,33 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
-import shutil
 import urllib.parse
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import catalog, config
+from . import catalog, config, payloads
 from .utils import json_clean, utc_now_iso
 
 
-def _write_json(path: Path, obj: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(json_clean(obj), indent=1))
+def _write_shared_json(web_data: Path, name: str, obj: Any) -> None:
+    text = json.dumps(json_clean(obj), indent=1)
+    payloads.write_pair_atomic(config.RESULTS_DIR / name, web_data / name, text)
+
+
+def _write_shared_text(web_data: Path, name: str, text: str) -> None:
+    payloads.write_pair_atomic(config.RESULTS_DIR / name, web_data / name, text)
+
+
+def _csv_text(rows: list[dict[str, Any]]) -> str:
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
+    writer.writeheader()
+    writer.writerows(rows)
+    return buf.getvalue()
 
 
 def _candidate_row(rec: dict[str, Any]) -> dict[str, Any]:
@@ -809,30 +821,15 @@ def write_report(
         ],
     }
 
-    # Write primary result files.
-    _write_json(config.RESULTS_DIR / "summary.json", summary)
-    _write_json(config.RESULTS_DIR / "candidates.json", candidates_payload)
-    _write_json(config.RESULTS_DIR / "recent_planets.json", recent)
+    # Shared result files: canonical and dashboard copies commit together.
+    _write_shared_json(web_data, "summary.json", summary)
+    _write_shared_json(web_data, "candidates.json", candidates_payload)
+    _write_shared_json(web_data, "recent_planets.json", recent)
     if validation:
-        _write_json(config.RESULTS_DIR / "validation.json", validation)
+        _write_shared_json(web_data, "validation.json", validation)
     rows = [_candidate_row(v) for v in vetted_ok]
     if rows:
-        with (config.RESULTS_DIR / "candidates.csv").open("w", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
-
-    # Web payloads.
-    _write_json(web_data / "summary.json", summary)
-    _write_json(web_data / "candidates.json", candidates_payload)
-    _write_json(web_data / "recent_planets.json", recent)
-    if validation:
-        _write_json(web_data / "validation.json", validation)
-    if rows:
-        with (web_data / "candidates.csv").open("w", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
+        _write_shared_text(web_data, "candidates.csv", _csv_text(rows))
 
     # Compact target table for transparency and the field map.
     vetted_by_tic = {int(v["tic"]): v for v in vetted_ok}
@@ -867,13 +864,9 @@ def write_report(
             "label": v.get("label") if v else None, "confidence": v.get("confidence") if v else None,
             "survey_reason": (v.get("survey_reason") if v else None),
         })
-    _write_json(web_data / "targets.json", map_rows)
-    _write_json(config.RESULTS_DIR / "targets.json", map_rows)
+    _write_shared_json(web_data, "targets.json", map_rows)
     if target_rows:
-        for dest in (config.RESULTS_DIR / "survey_targets_results.csv", web_data / "survey_targets_results.csv"):
-            with dest.open("w", newline="") as fh:
-                writer = csv.DictWriter(fh, fieldnames=list(target_rows[0].keys()))
-                writer.writeheader()
-                writer.writerows(target_rows)
+        _write_shared_text(web_data, "survey_targets_results.csv", _csv_text(target_rows))
 
+    payloads.verify_shared_payloads()
     return summary

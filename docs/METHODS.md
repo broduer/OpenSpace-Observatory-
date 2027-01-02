@@ -556,6 +556,56 @@ check: `npm run test:phone` (Node + Playwright, run in `.github/workflows/browse
 on every push and pull request) opens `/` at 390×844, checks every ranking row is visible
 and inside the viewport, compares each displayed point score and score range with
 `longsearch.json`, and checks that the page and ranking panel do not scroll sideways.
+(6) The selected sensitivity config must really drive the search: `_normalise_search_config`
+checks the window, aperture, pool and detection cuts, `run_longsearch` runs the
+sensitivity pass before the star scan and passes the selected config into `_search_star`,
+`_load_star_segments` and pairing, and a regression test runs the same cached star with
+the baseline config, a 2.4-day window and `in_frac` 0.35 and checks that the events
+change; a mocked accepted `window_2.4` result is checked to become the active config
+stored in `settings.search_config` and `validation.search_config_used`. (7) Every shared
+payload must match the dashboard copy: `payloads.write_pair_atomic` writes a temp file,
+fsyncs and atomically replaces the canonical file and then the `web/public/data` copy,
+and `payloads.verify_shared_payloads()` runs after `oso report` and `oso all` and refuses
+any byte mismatch in `SHARED_PAYLOAD_NAMES` (longsearch, single-event viewer, second
+look, pixel, single-event pixel, summary, candidates, recent, validation, targets, survey
+target results, candidates CSV, dossiers and alias search). `cli.main` also calls the
+same check after every command dispatch, and `oso validate` writes its pair atomically
+and syncs the dashboard copy when a cached validation file is reused; alias-search cache
+reuse uses `sync_pair` too. `sync_pair` restores a missing or stale dashboard copy when
+a cache is reused. (8) An interrupted write must
+not leave a half-written payload that loads: payloads are serialized and parsed before
+touching a file, written to a temporary file and renamed. If the second rename of a pair
+fails in-process, the first file is restored from its previous bytes and temporary files
+are removed; tests simulate a failure between the two renames and on a single write and
+check that both old files still load and no `.tmp` files remain. A hard kill between the
+two renames can still leave the two copies mismatched; the next `verify_shared_payloads`
+detects that, so it is documented as an untested residual risk rather than a guarantee.
+(9) A candidate with an off-target pixel check must never show as a planet confirmation:
+the viewer payload sets `planet_confirmation: false` and `confirmation_status` to
+`off_target_not_a_planet_confirmation` (otherwise `not_a_planet_confirmation`), the
+follow-up plan carries the same flag, status and note, and OSO-273 (off target) shows
+"off target", the low pixel priority and the radial-velocity hold text with an explicit
+"not a planet confirmation" note in the viewer and dashboard. (10) Each candidate now
+has a sector-by-sector `coverage_map` inside `multi_sector`: one row per expected sector
+with `sector`, `present`, `missing`, `short`, `short_reason`, `n_cadences`, `span_days`,
+`start_btjd`, `end_btjd`, `max_gap_days`, `cadence_fraction` and `span_fraction`; the
+dashboard derives a `covered`/`short`/`missing` chip from those fields. A sector is
+`short` when it has fewer than 60% of a normal sector's cadences (19,680 at 2-minute
+cadence) or covers less than 75% of a 27.4-day sector span; `short_sectors`,
+`n_short_sectors` and the existing `missing_sectors` summarize it. OSO-045's Sectors 108
+and 109 are short (Sector 108 was partial in the earlier pixel check); all candidates
+have no missing expected sector. The dashboard ranking rows show one chip per sector.
+(11) A browser test must repeat both viewer pages every run: `npm run test:viewer`
+(Node + Playwright, also in `.github/workflows/browser-test.yml`) opens the OSO-273 and
+OSO-045 viewer pages at desktop width, hovers the chart and checks the readout follows
+the pointer, clicks the curve-type toggle (Long detrended / Standard residual), the zoom
+buttons (Close / Medium / Full window), the 2-minute-points toggle and the
+compare-other-detrending overlay toggle, checks the pixel verdict and
+priority text, checks the follow-up confirmation note, and fails on any page error or
+any positive planet-confirmation phrase. `npm run test:phone` also checks every ranking
+row's coverage map and chips at 390×844, the off-target "not a planet confirmation"
+text and that the page does not scroll sideways.
+
 The payload `passed` flag still covers only probes (1) and (2). What could not be tested:
 the strong-injection probe uses one real sector, one duration and one depth, and does not
 exercise long-period pairing, multi-sector matching, candidate ranking or payload export;
@@ -565,11 +615,15 @@ on detrending, the local-depth aperture and the background-consistency threshold
 multi-sector matching sees only up to 15 kept peaks per star; duplicate-row,
 missing-sector and expected-sector-helper tests are synthetic because the canonical
 results contain no duplicate event and no missing expected sector; the write guard checks
-one process, not a crash or disk failure during the atomic rename, and it cannot detect a
-candidate that was already missing before the snapshot was taken (upstream search data
-loss); the phone test covers the ranking panel at 390×844, not every page or screen size;
-and the viewer chart is checked by payload tests and a manual desktop/phone browser view,
-with no automated viewer browser test.
+one process, and the atomic pair rollback is tested only for normal exceptions inside
+one process, not a hard kill between the two renames or a disk failure, and it cannot
+detect a candidate that was already missing before the snapshot was taken (upstream
+search data loss); the phone test covers the ranking panel and coverage chips at
+390×844, not every page or screen size; the viewer browser test covers desktop
+Chromium only, not other browsers or phone widths; the coverage threshold (60% cadence
+fraction or 75% span) is a reporting rule and does not change whether a sector is used in
+the search; and the lower-threshold validation covers only the 10 pinned sectors and
+injection grid.
 
 **Sensitivity pass (detrending window and local-depth aperture).** The pass tests five
 alternatives on the same 10 pinned cached sectors, the same 3 sampled-time positions, the
@@ -595,10 +649,17 @@ count from 6 to 4, but it raises the 300 and 600 ppm background counts (5→6 an
 loses recovery there, so it is rejected. No production constant changed. The pass is stored
 in `validation.sensitivity_pass` with each variant's full summary and the rejection reason.
 The hidden risk is that the rule uses the same small pinned grid for every variant; a
-change that helps only at other noise levels or transit shapes would not be kept. Also,
-the pass is a validation step recorded after the search; `selected_config` is stored for
-review but production search constants are not changed automatically, so a future
-accepted variant would need separate wiring into `_search_star` and a fresh search.
+change that helps only at other noise levels or transit shapes would not be kept. The
+pass now runs before the star scan inside `run_longsearch`: an accepted variant becomes
+the active config (normalised by `_normalise_search_config`, stored in
+`settings.search_config`, `pool_snr`, `detection_snr` and `validation.search_config_used`)
+and drives detrending, the local-depth aperture, the matched-filter cuts and pairing.
+The regression test searches one cached star with the baseline config, a 2.4-day window
+and `in_frac` 0.35 and checks that the event list changes; a second test mocks an accepted
+`window_2.4` result and checks that it becomes the active config. The baseline (1.8-day
+window, `in_frac` 0.45, pool 3.5σ, detection 7.0σ) is still the canonical longsearch
+config because no variant in that pass passed the rule; the lower-threshold second look
+below did accept one variant on its own validation.
 
 **Validation.** Box dips are injected at three positions (30%, 50% and 70% of the longest
 segment; if a position lands inside a short data gap it is moved to the nearest sampled
@@ -643,6 +704,52 @@ common-mode, 27 trend-vetoed, 1 event ending as `blend_or_off_target`; 22 existi
 events also carry a hard centroid flag). The sensitivity pass on the detrending window and
 local-depth aperture is stored in `validation.sensitivity_pass`; all five alternatives were
 rejected and the baseline was kept (see the sensitivity table above).
+
+**Second-event follow-up and lower-threshold second look.** `python -m oso secondlook`
+does two checks and writes `results/secondlook.json` plus the web copy. No entry is a
+planet confirmation. (a) Repeat check: for OSO-273 (TIC 143205487) and OSO-045 (TIC
+78055898), Sectors 108 and 109 are searched with the baseline config (1.8-day window,
+`in_frac` 0.45, pool 3.5σ, detection 7.0σ). The primary event is excluded; a dip is a
+repeat candidate only when it is reported at SNR ≥ 7, passes the standard residual veto,
+has no hard centroid flag, is not common mode, and matches the primary duration and depth
+(`_pair_duration_ok`). The common-mode count uses the canonical reported events pool
+(canonical reported events, all at SNR ≥ 7; the pool filter is SNR ≥ 5, depth below the
+coincidence depth limit, non-known stars, ±0.5 d) so it mirrors the main search. Result:
+**0 repeat candidates for both stars**. OSO-273 has one similar dip at BJD 4305.06 (1,708
+ppm, 3.31 h, SNR 18.54) but it is common mode with 20 coincident stars; OSO-045 has no
+similar dip above SNR 5. It does have one similar dip at BJD 4296.54 (3,159 ppm, 3.91 h,
+SNR 5.21), below the detection cut; it is common mode with 10 coincident stars, so it is
+not counted as a repeat. The
+sector reports show both Sectors 108 and 109 present for OSO-273 and all six expected
+sectors for OSO-045 (with Sectors 108 and 109 short on cadence count). (b) Lower-threshold
+validation: five variants change the matched-filter pool cut and/or the local-depth
+detection cut on the same 10 pinned sectors and 120 injections per depth, with the same
+acceptance rule as the main sensitivity pass (no rise in background coincidences or sites
+at any depth, no fall in 300, 600 or 1200 ppm recovery, gain at one of those depths):
+
+| Variant | Pool σ | Detection σ | Recovery 300/600/1200/2400 ppm | Background excluded | Background sites | Decision |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| Baseline | 3.5 | 7.0 | 2 / 16 / 53 / 70 | 5 / 7 / 6 / 7 | 15 / 14 / 13 / 11 | reference |
+| `det_6.75` | 3.5 | 6.75 | 2 / 17 / 54 / 70 | 5 / 7 / 6 / 7 | 15 / 14 / 13 / 11 | **accepted** (gain at 600 and 1200 ppm) |
+| `pool_3.0` | 3.0 | 7.0 | 3 / 18 / 53 / 71 | 6 / 8 / 8 / 9 | 15 / 14 / 13 / 11 | rejected: background count rose at all four depths |
+| `pool_2.75` | 2.75 | 7.0 | 3 / 18 / 54 / 71 | 11 / 12 / 8 / 11 | 15 / 14 / 13 / 11 | rejected: background count rose at all four depths |
+| `pool_3.0_det_6.5` | 3.0 | 6.5 | 3 / 23 / 54 / 71 | 6 / 8 / 8 / 9 | 15 / 14 / 13 / 11 | rejected: background count rose at all four depths |
+| `pool_2.75_det_6.0` | 2.75 | 6.0 | 6 / 26 / 56 / 71 | 11 / 12 / 8 / 11 | 15 / 14 / 13 / 11 | rejected: background count rose at all four depths |
+
+Only `det_6.75` passes: it gains 1 recovery at 600 ppm and 1 at 1200 ppm with unchanged
+background counts and sites. Every variant that lowers the pool cut raises background
+coincidences, so none of those is kept. The accepted config is used for the unflagged
+re-search: all 193 unflagged survey stars (386 cached Sectors 108 and 109, 5,436,739
+cadences) are scanned with `det_6.75`. At the 6.75σ detection cut 90 events are kept; 10
+are new compared with the canonical event list (same id, sector and time within 1.5 fitted
+durations) and all 10 are classified `common_mode_suspect`; there are 0 new single-transit
+candidates and 0 new long-period pairs. None is promoted: every row has `promoted: false`,
+the top-level status is `validated_lower_threshold_not_promoted`, and the canonical
+ranking, counts and labels are unchanged. If no variant passed validation, the mildest
+lower-threshold variant (`pool_3.0`) would run only as a diagnostic scan with
+`diagnostic_only: true` and no promotion. Limits: the validation grid is the same 10
+pinned sectors, the repeat check uses the canonical event pool as its common-mode screen,
+and the unflagged re-search covers only the 193 unflagged stars in Sectors 108–109.
 
 ### 4e. Global period-alias and harmonic search (inconsistent signals)
 
@@ -1236,9 +1343,11 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso longsearch # single-transit and long-period search over all cached sectors (no network)
 .venv/bin/python -m oso pixel-event # single-event pixel check for both single-transit candidates (uses the TPF cache)
 .venv/bin/python -m oso eventviewer # interactive viewer payloads for ranked single-transit candidates
+.venv/bin/python -m oso secondlook # repeat check and lower-threshold re-search of unflagged stars (no network)
 .venv/bin/python -m oso aliassearch # global period-alias and harmonic search for inconsistent signals (no network)
 .venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z # follow-up dossiers for planet candidates (no network)
 cd web && npm install && npm run build && npm run start
+# with the server running, in another shell: npm run test:phone && npm run test:viewer
 ```
 
 The pipeline caches downloads, processed light curves, Gaia lookups, survey results,

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSingleEventPixel, getSummary, getValidation } from "@/lib/data";
+import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSecondLook, getSingleEventPixel, getSummary, getValidation } from "@/lib/data";
 import { PixelCheckCard, PixelVerdictBadge } from "@/components/PixelCheck";
 import { MultiYearValidation } from "@/components/MultiYearValidation";
 import {
@@ -119,6 +119,7 @@ export default function MethodsPage() {
   const singleEventPixel = getSingleEventPixel();
   const pixelCandidates = pixelCheck?.candidates ?? [];
   const longSearch = getLongSearch();
+  const secondLook = getSecondLook();
   const aliasSearch = getAliasSearch();
   const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
   const aliasUnresolved = aliasSearch?.stars.filter((s) => s.outcome === "unresolved") ?? [];
@@ -665,11 +666,22 @@ export default function MethodsPage() {
                   payload write, which refuses a dropped candidate or changed evidence, events or counts; multi-sector
                   matching skips duplicate sector and mid-time rows, derives expected sectors for flagged stars from
                   `sectors_used` plus `extension.extra_sectors_expected`, and carries explicit `missing_sectors` plus a
-                  `single_sector_missing_data` support value; and the sensitivity pass records its alternatives and
-                  keeps the baseline unless background counts do not rise and 300–1200 ppm recovery improves (all five
-                  variants were rejected this round; an accepted variant would need separate wiring into the search).
+                  `single_sector_missing_data` support value; the sensitivity pass records its alternatives and
+                  keeps the baseline unless background counts do not rise and 300–1200 ppm recovery improves; the
+                  selected config is wired into the search before the star scan and drives detrending and aperture,
+                  with a regression test that a chosen window or aperture changes the output; every candidate has a
+                  sector-by-sector coverage map that marks missing and short sectors (under 60% of a normal cadence
+                  count or under 75% of a 27.4-day span); every shared payload write is atomic (temp file, fsync,
+                  atomic replace) and rolls back the first file if the second replace fails, and every CLI command
+                  checks that the canonical and dashboard JSON copies match byte for byte (validation also writes
+                  both copies and syncs a cached file). The off-target single event can never
+                  show as a planet confirmation: the viewer, follow-up plan and dashboard set
+                  `planet_confirmation: false`, use status `off_target_not_a_planet_confirmation`, and state that it
+                  is not a planet confirmation. OSO-273 (off target) puts imaging first and holds radial velocity; the
+                  follow-up plan and viewer checks are covered by `npm run test:viewer`.
                   The payload flag covers only the strong-injection and background-gate probes; score recompute, write
-                  guard, multi-sector dedupe and reload determinism are checked by the tests.
+                  guard, multi-sector dedupe, coverage maps, config wiring, second-look checks and reload determinism
+                  are checked by the tests.
                 </p>
                 <p className="mt-3 text-xs leading-relaxed text-mist-400">
                   {lsIntegrity
@@ -681,7 +693,26 @@ export default function MethodsPage() {
                     Sensitivity pass: selected {longSearch.validation.sensitivity_pass.selected}. Variants:{" "}
                     {longSearch.validation.sensitivity_pass.variants.map((v) => `${v.name} (${v.decision}: ${v.reason})`).join("; ")}.
                     A variant is kept only if its background count and background sites do not rise at any tested
-                    depth, 300–1200 ppm recovery does not fall, and it raises recovery at one of those depths.
+                    depth, 300–1200 ppm recovery does not fall, and it raises recovery at one of those depths. The
+                    accepted variant becomes the active search config for the next scan; this round only `det_6.75`
+                    (pool 3.5σ, detection 6.75σ) passed, with recovery 2 / 17 / 54 / 70 per 120 injections at
+                    300 / 600 / 1200 / 2400 ppm and unchanged background counts (5 / 7 / 6 / 7), while all five
+                    variants that lowered the pool cut raised background counts and were rejected.
+                  </p>
+                )}
+                {secondLook && (
+                  <p className="mt-2 text-xs leading-relaxed text-mist-400">
+                    Second-event follow-up: Sectors 108 and 109 were re-searched for repeats of OSO-273 and OSO-045
+                    with the baseline cuts. Repeat candidates: {secondLook.repeat_checks.map((c) => `${c.id} ${c.n_repeat_candidates}`).join(", ")}.
+                    A similar dip near OSO-273 (BJD 4305.06) and a sub-threshold dip near OSO-045 (BJD 4296.54)
+                    coincide with many stars and are flagged as common mode, so neither counts as a repeat and
+                    neither candidate is confirmed. The validated `{secondLook.thresholds_validation.selected}` config
+                    was used to re-search the {secondLook.unflagged_search.n_stars} unflagged stars in their{" "}
+                    {secondLook.unflagged_search.n_sectors_searched} cached sectors; it found{" "}
+                    {secondLook.unflagged_search.n_new_events_vs_canonical} new events between the 6.75 and 7.0 SNR
+                    cuts (all common-mode suspects, with 0 new single-transit candidates). These are reported as
+                    lower-threshold follow-up targets with `promoted: false` and are not added to the canonical
+                    ranking or counts.
                   </p>
                 )}
                 {lsIntegrity && (
@@ -691,13 +722,17 @@ export default function MethodsPage() {
                 )}
                 <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
                   Could not test in the data-integrity pass: the write guard checks candidates, evidence, events and
-                  counts inside one process, not a crash or disk failure during the write, and it cannot detect a
-                  candidate missing before its snapshot (upstream data loss); multi-sector dedupe and expected-sector
-                  reporting are tested on synthetic rows because the canonical cache has every expected sector and no
-                  duplicate event; the phone-width browser test checks the ranking panel layout and score range, not
-                  every page, and the viewer chart has no automated browser test; and the sensitivity pass runs on the
-                  same 10 pinned sectors and injection grid, so it does not cover other noise levels or real transits
-                  of different shapes.
+                  counts inside one process, and the atomic pair write rolls back on an exception in the same
+                  process, but a hard kill between the two renames can still leave the two copies mismatched (the
+                  next run detects it with `verify_shared_payloads`, and normal exceptions roll back); it cannot
+                  detect a candidate missing before its snapshot (upstream data loss); multi-sector dedupe and
+                  expected-sector reporting are tested on synthetic rows because the canonical cache has every
+                  expected sector and no duplicate event; the phone-width browser test checks the ranking panel
+                  layout, coverage chips and score range, and `npm run test:viewer` checks both viewer pages, the
+                  hover readout, toggles, pixel verdict and follow-up priority text in desktop Chromium, but no
+                  other browsers or very small screens; the lower-threshold validation runs on the same 10 pinned
+                  sectors and injection grid, so it does not cover other noise levels or real transits of different
+                  shapes, and the unflagged re-search covers only the 193 unflagged survey stars in Sectors 108–109.
                 </p>
               </div>
             </div>
@@ -1539,7 +1574,13 @@ python3 -m venv .venv
 .venv/bin/python -m oso pixel
 #    single-transit and long-period search over all cached 2-minute sectors:
 .venv/bin/python -m oso longsearch
-#        single-event pixel-level check for both single-transit candidates (uses the TPF cache): .venv/bin/python -m oso pixel-event #    interactive viewer payloads for ranked single-transit candidates: .venv/bin/python -m oso eventviewer #    global period-alias and harmonic search for inconsistent signals:
+#    single-event pixel-level check for both single-transit candidates (uses the TPF cache):
+.venv/bin/python -m oso pixel-event
+#    interactive viewer payloads for ranked single-transit candidates:
+.venv/bin/python -m oso eventviewer
+#    repeat check for OSO-273/OSO-045 and lower-threshold re-search of unflagged stars:
+.venv/bin/python -m oso secondlook
+#    global period-alias and harmonic search for inconsistent signals:
 .venv/bin/python -m oso aliassearch
 #    follow-up dossiers for the planet candidates (--start gives a reproducible window):
 .venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z
@@ -1549,7 +1590,10 @@ python3 -m venv .venv
 # 3. Dashboard
 cd web
 npm install
-npm run dev        # http://localhost:3000
+npm run build
+npm run start      # http://localhost:3000
+npm run test:phone   # ranking panel and coverage chips at 390x844
+npm run test:viewer  # both viewer pages: hover, toggles, pixel verdict, priorities
 
 # 4. Unit tests
 .venv/bin/python -m unittest discover -s tests -v`}</code>

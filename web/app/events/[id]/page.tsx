@@ -37,6 +37,7 @@ export default async function EventViewerPage({
   if (!event) notFound();
   const px = event.pixel_check;
   const plan = event.follow_up_plan;
+  const offTarget = (event.confirmation_status ?? "").startsWith("off_target") || px?.verdict === "off_target";
   const hasRange = event.score_low != null && event.score_high != null;
 
   return (
@@ -45,8 +46,13 @@ export default async function EventViewerPage({
         ← Back to the candidate ranking
       </Link>
       <header className="mt-4">
-        <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-signal-300">
-          Single-event viewer · candidate, not confirmed
+        <p
+          className={`text-[11px] font-medium uppercase tracking-[0.16em] ${offTarget ? "text-coral-300" : "text-signal-300"}`}
+          data-testid="viewer-status"
+        >
+          {offTarget
+            ? "Single-event viewer · off target · not a planet confirmation"
+            : "Single-event viewer · candidate, not confirmed"}
         </p>
         <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -130,7 +136,7 @@ export default async function EventViewerPage({
             </p>
             <h2 className="mt-0.5 font-display text-2xl text-mist-50">Difference-image result</h2>
           </div>
-          {px ? <PixelVerdictBadge verdict={px.verdict} /> : null}
+          <div data-testid="viewer-pixel-verdict">{px ? <PixelVerdictBadge verdict={px.verdict} /> : null}</div>
         </div>
         {px ? (
           <>
@@ -170,7 +176,7 @@ export default async function EventViewerPage({
               {px.verdict === "on_target"
                 ? "The single-epoch difference image places the dimming source on the target within the test precision. That does not confirm a transit or planet."
                 : px.verdict === "off_target"
-                  ? "The difference image places the dimming source off the target star."
+                  ? "The difference image places the dimming source off the target star. This candidate is not a planet confirmation; imaging must rule out the blend before any planet claim."
                   : "The difference image does not detect the dip at 3σ, so this test cannot say whether the source is on the target."}{" "}
               The verdict uses {px.n_controls ?? "—"} control epochs for calibration; the control-epoch amplitude error is{" "}
               {fmtNum(px.amplitude_err_ppm, 0)} ppm versus the formal error of{" "}
@@ -189,16 +195,31 @@ export default async function EventViewerPage({
       <section className="mt-5 rounded-2xl border hairline bg-night-950/40 p-4 sm:p-6" data-testid="viewer-follow-up">
         <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-signal-300">Follow-up plan</p>
         <h2 className="mt-0.5 font-display text-2xl text-mist-50">Pixel-centroid first, then radial velocity</h2>
-        <p className="mt-2 max-w-3xl text-xs leading-relaxed text-mist-400">{plan.order_note}</p>
+        <p className="mt-2 max-w-3xl text-xs leading-relaxed text-mist-400" data-testid="followup-order-note">
+          {plan.order_note}
+        </p>
+        {plan.confirmation_note && (
+          <p
+            className={`mt-2 max-w-3xl text-xs leading-relaxed ${offTarget ? "text-coral-300" : "text-mist-300"}`}
+            data-testid="followup-confirmation-note"
+          >
+            {plan.confirmation_note}
+          </p>
+        )}
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <article className="rounded-xl border hairline bg-night-950/50 p-4" data-testid="followup-pixel-centroid">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-xl text-mist-50">1 · Pixel-centroid check</h3>
-              <span className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200">
+              <span
+                className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200"
+                data-testid="followup-pixel-priority"
+              >
                 priority: {plan.pixel_centroid.priority}
               </span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-mist-300">{plan.pixel_centroid.reason}</p>
+            <p className="mt-2 text-xs leading-relaxed text-mist-300" data-testid="followup-pixel-reason">
+              {plan.pixel_centroid.reason}
+            </p>
             <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-relaxed text-mist-400">
               {plan.pixel_centroid.actions.map((a) => (
                 <li key={a}>{a}</li>
@@ -208,11 +229,16 @@ export default async function EventViewerPage({
           <article className="rounded-xl border hairline bg-night-950/50 p-4" data-testid="followup-radial-velocity">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-xl text-mist-50">2 · Radial velocity</h3>
-              <span className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200">
+              <span
+                className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200"
+                data-testid="followup-rv-priority"
+              >
                 priority: {plan.radial_velocity.priority}
               </span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-mist-300">{plan.radial_velocity.reason}</p>
+            <p className="mt-2 text-xs leading-relaxed text-mist-300" data-testid="followup-rv-reason">
+              {plan.radial_velocity.reason}
+            </p>
             <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-relaxed text-mist-400">
               {plan.radial_velocity.actions.map((a) => (
                 <li key={a}>{a}</li>

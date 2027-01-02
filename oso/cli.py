@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import aliassearch, config, dossiers, eventviewer, extension, longsearch, pixel, pipeline, report, validate
+from . import aliassearch, config, dossiers, eventviewer, extension, longsearch, payloads, pixel, pipeline, report, secondlook, validate
 
 log = logging.getLogger("oso")
 
@@ -119,6 +119,23 @@ def cmd_dossier(args: argparse.Namespace) -> None:
             counts.get("n_transits_predicted_in_window", 0),
             planning.get("start_utc"), planning.get("end_utc"),
         )
+
+
+def cmd_secondlook(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = secondlook.run_secondlook(force=args.force, unflagged_limit=args.limit)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    counts = payload.get("counts") or {}
+    unflagged = payload.get("unflagged_search") or {}
+    log.info(
+        "Secondlook finished in %.0f s: %d repeat target(s), %d repeat candidate(s), unflagged search %s "
+        "with %d new dip(s) (%d single-dip classifications)",
+        time.time() - t0, counts.get("n_repeat_targets_checked", 0),
+        counts.get("n_repeat_candidates", 0), unflagged.get("status"),
+        counts.get("n_unflagged_new_events", 0), counts.get("n_unflagged_new_single_dips", 0),
+    )
 
 
 def cmd_eventviewer(args: argparse.Namespace) -> None:
@@ -257,7 +274,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="replace the existing single-event pixel file instead of merging")
     p.set_defaults(func=cmd_pixel_event)
 
-    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, aliassearch, dossier")
+    p = sub.add_parser(
+        "secondlook",
+        help="repeat-dip check and validation-gated lower-threshold search of unflagged stars",
+    )
+    p.add_argument(
+        "--limit", type=int, default=None,
+        help="limit unflagged stars for a debug run (writes results/secondlook.limitN.json only)",
+    )
+    p.add_argument("--force", action="store_true", help="recompute even if results/secondlook.json exists")
+    p.set_defaults(func=cmd_secondlook)
+
+    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=None)
@@ -282,12 +310,21 @@ def main(argv: list[str] | None = None) -> int:
         longsearch.run_longsearch(force=args.force, validate=True)
         pixel.run_single_event_pixel_checks(force=args.force)
         eventviewer.run_event_viewer(force=args.force)
+        secondlook.run_secondlook(force=args.force)
         aliassearch.run_aliassearch(force=args.force)
         dossiers.run_dossiers()
+        try:
+            payloads.verify_shared_payloads()
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0
     args.func(args)
+    try:
+        payloads.verify_shared_payloads()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
     return 0
 
 

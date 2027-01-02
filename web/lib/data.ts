@@ -11,6 +11,7 @@ import type {
   PixelCandidate,
   PixelCheckPayload,
   RecentPlanetsPayload,
+  SecondLookPayload,
   SingleEventPixelPayload,
   SingleEventViewerPayload,
   Summary,
@@ -73,6 +74,10 @@ export function getLongSearch(): LongSearchPayload | null {
 
 export function getSingleEventViewer(): SingleEventViewerPayload | null {
   return cached("single_event_viewer", () => readJson<SingleEventViewerPayload>("single_event_viewer.json"));
+}
+
+export function getSecondLook(): SecondLookPayload | null {
+  return cached("secondlook", () => readJson<SecondLookPayload>("secondlook.json"));
 }
 
 export function getAliasSearch(): AliasSearchPayload | null {

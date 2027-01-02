@@ -25,7 +25,20 @@
   "coincidence_max_depth": 0.02,
   "long_period_min_days": 20.0,
   "duration_ratio_for_pair": 1.8,
-  "tess_pixel_arcsec": 21.0
+  "tess_pixel_arcsec": 21.0,
+  "search_config": {
+   "window_days": 1.8,
+   "n_iter": 5,
+   "aperture": {
+    "in_frac": 0.45,
+    "out_in": 0.65,
+    "out_out": 2.0,
+    "min_in": 8,
+    "min_out": 16
+   },
+   "pool_snr": 3.5,
+   "detection_snr": 7.0
+  }
  },
  "scope": {
   "n_stars": 356,
@@ -104,7 +117,7 @@
    "score": 55.1,
    "score_low": 52.6,
    "score_high": 57.6,
-   "evidence_fingerprint": "3ff4d733031e608f",
+   "evidence_fingerprint": "199fb6d26a279331",
    "survives_reason": "Unmatched dip at SNR 13.0 (1740 +/- 134 ppm, 2.28 h) passes the standard 0.75-day residual check (SNR 12.7), has no common-mode or ephemeris match, and stays on target in the light-curve centroid.",
    "main_risk": "It is a single-sector dip: the 1 other sector(s) searched do not cover this event time, so they cannot confirm or reject it.",
    "rank_factors": [
@@ -128,7 +141,7 @@
    "score": 48.0,
    "score_low": 48.0,
    "score_high": 55.0,
-   "evidence_fingerprint": "91ff8658196b403f",
+   "evidence_fingerprint": "347f96fb1dddeb44",
    "survives_reason": "Two clean unmatched dips 308.12 d apart agree in depth and duration (1283 ppm / 7.4 h, 1511 ppm / 5.3 h). 1 predicted extra epoch(s) are covered and detected (600 +/- 145 ppm, SNR 4.2), with 0 missed.",
    "main_risk": "The star is labelled known_object, so a known or unknown astrophysical source can still explain the pair. The extra epoch is weak: 600 +/- 145 ppm (SNR 4.2) versus 1397 ppm mean for the defining dips; it gives only partial support and is not independent confirmation.",
    "rank_factors": [
@@ -150,7 +163,7 @@
    "score": 46.0,
    "score_low": 44.4,
    "score_high": 50.0,
-   "evidence_fingerprint": "d90e6811a3116d88",
+   "evidence_fingerprint": "854eb73f83600a50",
    "survives_reason": "Unmatched dip at SNR 7.0 (2444 +/- 348 ppm, 2.26 h) passes the standard 0.75-day residual check (SNR 7.3), has no common-mode or ephemeris match, and stays on target in the light-curve centroid.",
    "main_risk": "The dip is V-shaped (ingress fraction 0.49); a grazing eclipse, blend or noise bump can make that shape. Local SNR 7.0 is close to the 7.0 threshold, so noise alone can still produce it.",
    "rank_factors": [
@@ -175,7 +188,7 @@
    "score": 25.0,
    "score_low": 25.0,
    "score_high": 25.0,
-   "evidence_fingerprint": "28824a1aaf3d0509",
+   "evidence_fingerprint": "5c73321359fa4797",
    "survives_reason": "Two clean unmatched dips 30.91 d apart agree in depth and duration (1739 ppm / 3.3 h, 1591 ppm / 5.0 h). No extra predicted epoch is covered, so the period rests on the pair alone.",
    "main_risk": "The star is labelled known_object, so a known or unknown astrophysical source can still explain the pair. No extra predicted epoch is covered, so the period is supported only by the two dips (pair-only).",
    "rank_factors": [
@@ -250,12 +263,44 @@
     "matching_sectors": [],
     "same_time_covered_sectors": [],
     "multi_sector_support": "single_sector",
-    "false_alarm_effect": "No clean matching dip appears in 1 other sector(s), but none covers this event time. Absence there does not lower the false-alarm rate for this one-off dip; the rate stays at the single-sector value."
+    "false_alarm_effect": "No clean matching dip appears in 1 other sector(s), but none covers this event time. Absence there does not lower the false-alarm rate for this one-off dip; the rate stays at the single-sector value.",
+    "coverage_map": [
+     {
+      "sector": 108,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 13710,
+      "span_days": 27.354,
+      "start_btjd": 4290.9888,
+      "end_btjd": 4318.3431,
+      "max_gap_days": 2.828,
+      "span_fraction": 0.9983,
+      "cadence_fraction": 0.695
+     },
+     {
+      "sector": 109,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 17096,
+      "span_days": 26.717,
+      "start_btjd": 4318.564,
+      "end_btjd": 4345.2806,
+      "max_gap_days": 0.549,
+      "span_fraction": 0.9751,
+      "cadence_fraction": 0.8666
+     }
+    ],
+    "short_sectors": [],
+    "n_short_sectors": 0
    },
    "explain_away_score": 55.1,
    "explain_away_score_low": 52.6,
    "explain_away_score_high": 57.6,
-   "evidence_fingerprint": "3ff4d733031e608f",
+   "evidence_fingerprint": "199fb6d26a279331",
    "survives_reason": "Unmatched dip at SNR 13.0 (1740 +/- 134 ppm, 2.28 h) passes the standard 0.75-day residual check (SNR 12.7), has no common-mode or ephemeris match, and stays on target in the light-curve centroid.",
    "main_risk": "It is a single-sector dip: the 1 other sector(s) searched do not cover this event time, so they cannot confirm or reject it.",
    "rank_factors": [
@@ -349,12 +394,103 @@
     "matching_sectors": [],
     "same_time_covered_sectors": [],
     "multi_sector_support": "single_sector",
-    "false_alarm_effect": "No clean unmatched matching dip appears in 5 other sector(s); a similar dip in Sector(s) 5 is already matched to an existing ephemeris and is not independent support. No other sector covers this event time, so the false-alarm rate stays at the single-sector value."
+    "false_alarm_effect": "No clean unmatched matching dip appears in 5 other sector(s); a similar dip in Sector(s) 5 is already matched to an existing ephemeris and is not independent support. No other sector covers this event time, so the false-alarm rate stays at the single-sector value.",
+    "coverage_map": [
+     {
+      "sector": 5,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 17394,
+      "span_days": 25.775,
+      "start_btjd": 1437.9917,
+      "end_btjd": 1463.7669,
+      "max_gap_days": 1.368,
+      "span_fraction": 0.9407,
+      "cadence_fraction": 0.8817
+     },
+     {
+      "sector": 6,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 14613,
+      "span_days": 21.772,
+      "start_btjd": 1468.2752,
+      "end_btjd": 1490.047,
+      "max_gap_days": 1.193,
+      "span_fraction": 0.7946,
+      "cadence_fraction": 0.7407
+     },
+     {
+      "sector": 32,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 17629,
+      "span_days": 25.91,
+      "start_btjd": 2174.2318,
+      "end_btjd": 2200.1415,
+      "max_gap_days": 1.394,
+      "span_fraction": 0.9456,
+      "cadence_fraction": 0.8936
+     },
+     {
+      "sector": 107,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 13910,
+      "span_days": 25.593,
+      "start_btjd": 4265.1786,
+      "end_btjd": 4290.7716,
+      "max_gap_days": 3.899,
+      "span_fraction": 0.9341,
+      "cadence_fraction": 0.7051
+     },
+     {
+      "sector": 108,
+      "present": true,
+      "missing": false,
+      "short": true,
+      "short_reason": "few_cadences",
+      "n_cadences": 11631,
+      "span_days": 27.353,
+      "start_btjd": 4290.9911,
+      "end_btjd": 4318.3439,
+      "max_gap_days": 4.113,
+      "span_fraction": 0.9983,
+      "cadence_fraction": 0.5896
+     },
+     {
+      "sector": 109,
+      "present": true,
+      "missing": false,
+      "short": true,
+      "short_reason": "few_cadences",
+      "n_cadences": 10931,
+      "span_days": 26.716,
+      "start_btjd": 4318.5648,
+      "end_btjd": 4345.2812,
+      "max_gap_days": 5.4,
+      "span_fraction": 0.9751,
+      "cadence_fraction": 0.5541
+     }
+    ],
+    "short_sectors": [
+     108,
+     109
+    ],
+    "n_short_sectors": 2
    },
    "explain_away_score": 46.0,
    "explain_away_score_low": 44.4,
    "explain_away_score_high": 50.0,
-   "evidence_fingerprint": "d90e6811a3116d88",
+   "evidence_fingerprint": "854eb73f83600a50",
    "survives_reason": "Unmatched dip at SNR 7.0 (2444 +/- 348 ppm, 2.26 h) passes the standard 0.75-day residual check (SNR 7.3), has no common-mode or ephemeris match, and stays on target in the light-curve centroid.",
    "main_risk": "The dip is V-shaped (ingress fraction 0.49); a grazing eclipse, blend or noise bump can make that shape. Local SNR 7.0 is close to the 7.0 threshold, so noise alone can still produce it.",
    "rank_factors": [
@@ -446,12 +582,86 @@
     "n_covered_extra": 1,
     "n_detected_extra": 1,
     "n_missed_extra": 0,
-    "false_alarm_effect": "The pair is defined in 2 sector(s) and has consistent extra detections in 0 more, for 2 consistent sector(s) in total. If one sector can produce a matching dip with probability p, requiring agreement in 2 independent sectors makes the chance roughly p^2. The extra epoch is weak (600 +/- 145 ppm, SNR 4.2 versus 1397 ppm pair mean), so it gives only partial support and is not independent sector confirmation."
+    "false_alarm_effect": "The pair is defined in 2 sector(s) and has consistent extra detections in 0 more, for 2 consistent sector(s) in total. If one sector can produce a matching dip with probability p, requiring agreement in 2 independent sectors makes the chance roughly p^2. The extra epoch is weak (600 +/- 145 ppm, SNR 4.2 versus 1397 ppm pair mean), so it gives only partial support and is not independent sector confirmation.",
+    "coverage_map": [
+     {
+      "sector": 98,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 26532,
+      "span_days": 57.372,
+      "start_btjd": 3988.5049,
+      "end_btjd": 4045.8766,
+      "max_gap_days": 4.835,
+      "span_fraction": 2.0939,
+      "cadence_fraction": 1.3449
+     },
+     {
+      "sector": 106,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 12693,
+      "span_days": 24.69,
+      "start_btjd": 4235.656,
+      "end_btjd": 4260.3464,
+      "max_gap_days": 3.202,
+      "span_fraction": 0.9011,
+      "cadence_fraction": 0.6434
+     },
+     {
+      "sector": 107,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 14690,
+      "span_days": 25.998,
+      "start_btjd": 4264.7744,
+      "end_btjd": 4290.7721,
+      "max_gap_days": 3.161,
+      "span_fraction": 0.9488,
+      "cadence_fraction": 0.7446
+     },
+     {
+      "sector": 108,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 13711,
+      "span_days": 27.355,
+      "start_btjd": 4290.9902,
+      "end_btjd": 4318.3448,
+      "max_gap_days": 2.828,
+      "span_fraction": 0.9983,
+      "cadence_fraction": 0.695
+     },
+     {
+      "sector": 109,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 14020,
+      "span_days": 26.715,
+      "start_btjd": 4318.5671,
+      "end_btjd": 4345.2823,
+      "max_gap_days": 2.785,
+      "span_fraction": 0.975,
+      "cadence_fraction": 0.7107
+     }
+    ],
+    "short_sectors": [],
+    "n_short_sectors": 0
    },
    "explain_away_score": 48.0,
    "explain_away_score_low": 48.0,
    "explain_away_score_high": 55.0,
-   "evidence_fingerprint": "91ff8658196b403f",
+   "evidence_fingerprint": "347f96fb1dddeb44",
    "survives_reason": "Two clean unmatched dips 308.12 d apart agree in depth and duration (1283 ppm / 7.4 h, 1511 ppm / 5.3 h). 1 predicted extra epoch(s) are covered and detected (600 +/- 145 ppm, SNR 4.2), with 0 missed.",
    "main_risk": "The star is labelled known_object, so a known or unknown astrophysical source can still explain the pair. The extra epoch is weak: 600 +/- 145 ppm (SNR 4.2) versus 1397 ppm mean for the defining dips; it gives only partial support and is not independent confirmation.",
    "rank_factors": [
@@ -527,12 +737,72 @@
     "n_covered_extra": 0,
     "n_detected_extra": 0,
     "n_missed_extra": 0,
-    "false_alarm_effect": "The pair is defined in 2 sector(s) and has consistent extra detections in 0 more, for 2 consistent sector(s) in total. If one sector can produce a matching dip with probability p, requiring agreement in 2 independent sectors makes the chance roughly p^2."
+    "false_alarm_effect": "The pair is defined in 2 sector(s) and has consistent extra detections in 0 more, for 2 consistent sector(s) in total. If one sector can produce a matching dip with probability p, requiring agreement in 2 independent sectors makes the chance roughly p^2.",
+    "coverage_map": [
+     {
+      "sector": 106,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 12693,
+      "span_days": 24.692,
+      "start_btjd": 4235.6545,
+      "end_btjd": 4260.3462,
+      "max_gap_days": 3.202,
+      "span_fraction": 0.9012,
+      "cadence_fraction": 0.6434
+     },
+     {
+      "sector": 107,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 14690,
+      "span_days": 25.996,
+      "start_btjd": 4264.7756,
+      "end_btjd": 4290.772,
+      "max_gap_days": 3.161,
+      "span_fraction": 0.9488,
+      "cadence_fraction": 0.7446
+     },
+     {
+      "sector": 108,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 13660,
+      "span_days": 27.355,
+      "start_btjd": 4290.99,
+      "end_btjd": 4318.3447,
+      "max_gap_days": 2.828,
+      "span_fraction": 0.9983,
+      "cadence_fraction": 0.6924
+     },
+     {
+      "sector": 109,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 14022,
+      "span_days": 26.717,
+      "start_btjd": 4318.5656,
+      "end_btjd": 4345.2822,
+      "max_gap_days": 2.785,
+      "span_fraction": 0.9751,
+      "cadence_fraction": 0.7108
+     }
+    ],
+    "short_sectors": [],
+    "n_short_sectors": 0
    },
    "explain_away_score": 25.0,
    "explain_away_score_low": 25.0,
    "explain_away_score_high": 25.0,
-   "evidence_fingerprint": "28824a1aaf3d0509",
+   "evidence_fingerprint": "5c73321359fa4797",
    "survives_reason": "Two clean unmatched dips 30.91 d apart agree in depth and duration (1739 ppm / 3.3 h, 1591 ppm / 5.0 h). No extra predicted epoch is covered, so the period rests on the pair alone.",
    "main_risk": "The star is labelled known_object, so a known or unknown astrophysical source can still explain the pair. No extra predicted epoch is covered, so the period is supported only by the two dips (pair-only).",
    "rank_factors": [
@@ -66764,16 +67034,31 @@
     "note": "A 5000 ppm dip is added to the un-injected baseline at a clean time; the background gate must flag it there and not flag the clean baseline. This is separate from the scan-filter-independent n_background_sites count (which still uses the same detrending and local-depth thresholds)."
    },
    "passed": true,
-   "passed_scope": "passed covers only strong_injection_probe and background_gate_probe; score recompute, payload write guards, multi-sector dedupe and dashboard reload determinism are checked in the tests and the phone-width browser test, not by this flag.",
-   "reload_check": "The Python tests compare results/longsearch.json and web/public/data/longsearch.json byte for byte, round-trip the payload through JSON, recompute the ranking from the candidate fields and verify every candidate appears once with the same rank, score, range, reason, main risk and evidence fingerprint. Each evidence fingerprint is a SHA-256 of every candidate field except the derived ranking fields. Before writing, the payload is checked against a snapshot of the candidate set, evidence fingerprints, events, counts and ranking taken from the search result, and internal counts must match the candidate and event lists. The CI browser test (npm run test:phone) loads the ranking panel at 390x844, compares every displayed score and range with the payload and checks for horizontal overflow.",
+   "passed_scope": "passed covers only strong_injection_probe and background_gate_probe; score recompute, payload write guards, multi-sector dedupe, shared-payload equality, interrupted-write rollback, sector coverage maps, off-target confirmation wording, dashboard reload determinism and both browser tests are checked in the tests and CI, not by this flag.",
+   "reload_check": "The Python tests compare results/longsearch.json and web/public/data/longsearch.json byte for byte, round-trip the payload through JSON, recompute the ranking from the candidate fields and verify every candidate appears once with the same rank, score, range, reason, main risk and evidence fingerprint. Each evidence fingerprint is a SHA-256 of every candidate field except the derived ranking fields. Before writing, the payload is checked against a snapshot of the candidate set, evidence fingerprints, events, counts and ranking taken from the search result, and internal counts must match the candidate and event lists. Shared payload files are written through one atomic pair helper and checked byte for byte between results/ and web/public/data/ on every report and full run. The CI browser tests load the ranking panel at 390x844 and both single-event viewer pages, compare displayed scores, ranges, coverage maps, pixel verdicts and priorities with the payloads, exercise hover readouts and chart toggles, and check for horizontal overflow.",
    "not_tested": [
     "The strong-injection probe uses one real sector, one duration and one depth; weak injections remain incomplete and are reported separately in injection_recovery. It does not exercise long-period pairing, multi-sector matching, candidate ranking or payload export.",
     "The background probes use one real sector and one injected pre-existing dip; real stellar variability can add background events that these probes do not cover. n_background_sites bypasses the peak scan but still uses detrending, the local-depth aperture and the background-consistency thresholds.",
     "Multi-sector matching sees only the events kept per star by the search (up to 15 strongest peaks); a faint matching dip in another sector could be dropped before the check. The current candidate stars have 8, 8, 5 and 10 reported events.",
-    "The payload write guard checks scores, ranges, reasons, evidence fingerprints, events and counts inside one process, not a crash or disk failure during a write. It cannot detect a candidate that was already missing before the guard snapshot was taken (upstream search data loss). Multi-sector dedupe, missing-sector reporting and the expected-sector helper are tested on synthetic rows because the canonical results have no duplicate event and no missing expected sector; a flagged star's expected extras come from extension.extra_sectors_expected.",
-    "The phone-width browser test checks the ranking panel layout and score range at 390x844, not every page or screen size; the viewer chart is checked by payload tests and a manual desktop/phone browser view only, with no automated viewer browser test.",
+    "The payload write guard checks scores, ranges, reasons, evidence fingerprints, events and counts inside one process. It cannot detect a candidate that was already missing before the guard snapshot was taken (upstream search data loss). Atomic pair writes roll back on a normal exception and never leave a half-written JSON file; a hard kill between the two renames can leave one old and one new complete file, which the shared payload check detects on the next report or full run. Multi-sector dedupe, missing-sector reporting, coverage-map short/missing states and the expected-sector helper are tested on synthetic rows because the canonical results have no duplicate event and no missing expected sector; a flagged star's expected extras come from extension.extra_sectors_expected.",
+    "The phone-width browser test checks the ranking panel layout, score range and coverage chips at 390x844; the viewer browser test checks both events at 1100 px wide, not every page or screen size. The viewer chart is not checked at phone width in an automated test, and its robust baseline is not tested against synthetic outlier curves.",
+    "Sector coverage thresholds are fixed definitions (under 75% of 27.4 days or under 60% of the nominal 2-minute cadence count). They flag short data but do not measure science quality, and a sector with a large gap can still pass if its total span and cadence count are high.",
+    "The second-look lower-threshold pass is validated on 10 pinned sectors and one injection grid. Its accepted detection-threshold variant is not promoted to the canonical ranking; new dips are follow-up targets only and are not checked with the single-event pixel test.",
     "The sensitivity pass uses 10 pinned cached sectors and one fixed injection grid, so it does not cover other noise levels or real transits of different shapes."
    ]
+  },
+  "search_config_used": {
+   "window_days": 1.8,
+   "n_iter": 5,
+   "aperture": {
+    "in_frac": 0.45,
+    "out_in": 0.65,
+    "out_out": 2.0,
+    "min_in": 8,
+    "min_out": 16
+   },
+   "pool_snr": 3.5,
+   "detection_snr": 7.0
   }
  }
 }

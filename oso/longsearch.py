@@ -47,7 +47,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.signal import savgol_filter
 
-from . import config, tess
+from . import config, payloads, tess
 from .classify import implied_radius
 from .transit import _trapezoid, local_depth
 from .utils import json_clean, robust_sigma, utc_now_iso, weighted_mean
@@ -98,6 +98,40 @@ INJECTION_FLAT_FRAC = 0.75
 LOCAL_DEPTH_KW = {"in_frac": 0.45, "out_in": 0.65, "out_out": 2.0,
                    "min_in": 8, "min_out": 16}
 BACKGROUND_SNR_MIN = DETECTION_SNR
+
+# Coverage-map definitions. A full TESS sector spans about 27.4 days at a
+# 2-minute cadence (720 cadences per day); a sector is marked short when its
+# observed time span is under 75% of a full sector or its cadence count is
+# below 60% of the nominal count.
+TESS_SECTOR_DAYS = 27.4
+TESS_CADENCES_PER_SECTOR = int(round(TESS_SECTOR_DAYS * 720))
+SHORT_SECTOR_SPAN_FRACTION = 0.75
+SHORT_CADENCE_FRACTION = 0.6
+
+
+def _default_search_config() -> dict[str, Any]:
+    """Baseline search settings used by the single-transit search."""
+    return {"window_days": float(WINDOW_DAYS), "n_iter": int(WINDOW_N_ITER),
+            "aperture": dict(LOCAL_DEPTH_KW), "pool_snr": float(POOL_SNR),
+            "detection_snr": float(DETECTION_SNR)}
+
+
+def _normalise_search_config(config_in: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Merge a partial search config with the baseline and fill the aperture."""
+    cfg = _default_search_config()
+    if config_in:
+        ap = dict(cfg["aperture"])
+        ap.update(config_in.get("aperture") or {})
+        cfg["aperture"] = ap
+        if config_in.get("window_days") is not None:
+            cfg["window_days"] = float(config_in["window_days"])
+        if config_in.get("n_iter") is not None:
+            cfg["n_iter"] = int(config_in["n_iter"])
+        if config_in.get("pool_snr") is not None:
+            cfg["pool_snr"] = float(config_in["pool_snr"])
+        if config_in.get("detection_snr") is not None:
+            cfg["detection_snr"] = float(config_in["detection_snr"])
+    return cfg
 BACKGROUND_DEPTH_FRACTION = 0.5
 
 # Reproducible 12-hour dip attenuation check: same sectors and positions, three
@@ -611,11 +645,14 @@ load_sector = _load_sector
 star_sector_files = _star_sector_files
 
 
-def _search_star(record: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int, int, int]:
-    """Search every cached sector of one star.
+def _search_star(
+    record: dict[str, Any], search_config: dict[str, Any] | None = None
+) -> tuple[list[dict[str, Any]], int, int, int, int]:
+    """Search every cached sector of one star with the active search config.
 
     Returns (refined events, n_sectors, n_raw_peaks, n_kept_peaks, n_cadences).
     """
+    cfg = _normalise_search_config(search_config)
     peaks: list[dict[str, Any]] = []
     sectors: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]] = {}
     n_cadences = 0
@@ -624,14 +661,16 @@ def _search_star(record: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int
         data = _load_sector(path)
         if data is None:
             continue
-        t, y = detrend_long(data["t"], data["flux"])
+        t, y = detrend_long(data["t"], data["flux"],
+                            window_days=float(cfg["window_days"]),
+                            n_iter=int(cfg["n_iter"]))
         if len(t) < 200:
             continue
         # _load_sector sorts by time and detrend_long keeps that order.
         resid = data["resid"]
         n_cadences += len(t)
         sectors[sector] = (t, y, resid, data["cent1"], data["cent2"])
-        for peak in _scan_sector(t, y, resid):
+        for peak in _scan_sector(t, y, resid, min_snr=float(cfg["pool_snr"])):
             peak["sector"] = sector
             peaks.append(peak)
     n_raw = len(peaks)
@@ -639,7 +678,8 @@ def _search_star(record: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int
     events: list[dict[str, Any]] = []
     for peak in chosen:
         t, y, resid, cent1, cent2 = sectors[peak["sector"]]
-        ev = _refine_duration_search(t, y, resid, cent1, cent2, peak["tc"], peak["sector"])
+        ev = _refine_duration_search(t, y, resid, cent1, cent2, peak["tc"], peak["sector"],
+                                     aperture_kw=cfg["aperture"])
         if ev is not None:
             ev["snr_mf"] = float(peak["snr_mf"])
             events.append(ev)
@@ -765,11 +805,13 @@ def _event_eb_like(ev: dict[str, Any]) -> bool:
     )
 
 
-def _clean_unmatched_events(events: list[dict[str, Any]], label: str) -> list[dict[str, Any]]:
+def _clean_unmatched_events(
+    events: list[dict[str, Any]], label: str, detection_snr: float = DETECTION_SNR
+) -> list[dict[str, Any]]:
     """Clean events not predicted by an existing ephemeris, capped and sorted in time."""
     clean = [
         e for e in events
-        if e["snr"] >= DETECTION_SNR and e.get("resid_ok") and not e.get("common_mode")
+        if e["snr"] >= detection_snr and e.get("resid_ok") and not e.get("common_mode")
         and not e.get("centroid_hard") and e.get("ephemeris_match") is None
     ]
     cap = MAX_PAIRS_KNOWN_STAR if label == "known_object" else MAX_PAIRS_PER_STAR
@@ -874,14 +916,16 @@ def _classify_event(record: dict[str, Any], ev: dict[str, Any]) -> None:
 # Long-period pairing
 # ---------------------------------------------------------------------------
 
-def _load_star_segments(tic: int) -> list[dict[str, Any]]:
+def _load_star_segments(tic: int, search_config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Load and detrend all cached sectors of a star as contiguous segments."""
+    cfg = _normalise_search_config(search_config)
     segments: list[dict[str, Any]] = []
     for sector, path in _star_sector_files(tic):
         data = _load_sector(path)
         if data is None:
             continue
-        t, y = detrend_long(data["t"], data["flux"])
+        t, y = detrend_long(data["t"], data["flux"],
+                            window_days=float(cfg["window_days"]), n_iter=int(cfg["n_iter"]))
         if len(t) < 200:
             continue
         breaks = np.where(np.diff(t) > GAP_DAYS)[0] + 1
@@ -895,8 +939,10 @@ def _load_star_segments(tic: int) -> list[dict[str, Any]]:
 def _epoch_at(
     segments: list[dict[str, Any]], tc: float, t14: float,
     min_coverage: float = MIN_COVERAGE,
+    aperture_kw: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Measure a predicted epoch if it is covered by data well enough."""
+    ap = dict(LOCAL_DEPTH_KW if aperture_kw is None else aperture_kw)
     for seg in segments:
         t = seg["t"]
         if tc < float(t[0]) - 0.5 * t14 or tc > float(t[-1]) + 0.5 * t14:
@@ -906,8 +952,7 @@ def _epoch_at(
         if hi - lo < 24:
             return {"covered": False}
         ts, ys = t[lo:hi], seg["y"][lo:hi]
-        meas = local_depth(ts, 1.0 + ys, tc, t14, in_frac=0.45, out_in=0.65, out_out=2.0,
-                           min_in=8, min_out=16)
+        meas = local_depth(ts, 1.0 + ys, tc, t14, **ap)
         if meas is None or meas["depth_err"] <= 0:
             return {"covered": False}
         cadence = float(np.median(np.diff(ts)))
@@ -929,6 +974,7 @@ def _epoch_at(
 def _eval_alias(
     a: dict[str, Any], b: dict[str, Any], n: int, period: float,
     segments: list[dict[str, Any]], d_mean: float, pair_err: float,
+    aperture_kw: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Test P = (tc_b - tc_a) / n at every predicted epoch inside data coverage."""
     t14 = 0.5 * (float(a["t14"]) + float(b["t14"]))
@@ -947,7 +993,7 @@ def _eval_alias(
             tc_pred = tc_a + k * period
             if abs(tc_pred - float(a["tc"])) < 0.15 or abs(tc_pred - float(b["tc"])) < 0.15:
                 continue
-            meas = _epoch_at([seg], tc_pred, t14)
+            meas = _epoch_at([seg], tc_pred, t14, aperture_kw=aperture_kw)
             if not meas.get("covered"):
                 continue
             n_covered += 1
@@ -998,13 +1044,17 @@ def _existing_period_match(record: dict[str, Any], period: float, tol: float = 0
 
 def _search_long_periods(
     record: dict[str, Any], events: list[dict[str, Any]], segments: list[dict[str, Any]],
+    search_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Pair clean events across sectors and test long periods."""
+    cfg = _normalise_search_config(search_config)
+    detection_snr = float(cfg["detection_snr"])
+    aperture_kw = cfg["aperture"]
     label = record.get("label") or ""
     # Events already predicted by an existing ephemeris carry no new timing
     # information: any long period built from them is an alias of the known
     # signal. Only events not matched to an existing ephemeris enter the pool.
-    clean = _clean_unmatched_events(events, label)
+    clean = _clean_unmatched_events(events, label, detection_snr=detection_snr)
     if len(clean) < 2 or not segments:
         return []
 
@@ -1026,7 +1076,8 @@ def _search_long_periods(
                 period = dt / n
                 if period < LONG_PERIOD_MIN_DAYS - 1e-9:
                     continue
-                res = _eval_alias(a, b, n, period, segments, float(d_mean), pair_err)
+                res = _eval_alias(a, b, n, period, segments, float(d_mean), pair_err,
+                                  aperture_kw=aperture_kw)
                 res.update({
                     "a": a, "b": b, "dt_days": dt, "depth_ppm": float(d_mean) * 1e6,
                     "pair_err_ppm": pair_err * 1e6,
@@ -1083,7 +1134,7 @@ def _search_long_periods(
             predicted.append(tc_pred)
         n_other = 0
         for ev in events:
-            if ev is a or ev is b or ev["snr"] < DETECTION_SNR:
+            if ev is a or ev is b or ev["snr"] < detection_snr:
                 continue
             tol = max(0.3, 1.5 * float(ev["t14"]))
             if not any(abs(float(ev["tc"]) - tp) <= tol for tp in predicted):
@@ -1337,6 +1388,8 @@ def _injection_recovery(
     window_days = float(cfg.get("window_days", WINDOW_DAYS))
     n_iter = int(cfg.get("n_iter", WINDOW_N_ITER))
     aperture = dict(cfg.get("aperture") or LOCAL_DEPTH_KW)
+    pool_snr = float(cfg.get("pool_snr", POOL_SNR))
+    detection_snr = float(cfg.get("detection_snr", DETECTION_SNR))
     if selected is None:
         selected = _pick_injection_sectors()
     cells: list[dict[str, Any]] = []
@@ -1367,7 +1420,7 @@ def _injection_recovery(
                     flat, _ = tess.flatten(t_all, flux_inj, window_days=config.DEFAULT_CONFIG.flatten_window_days)
                     resid = flat - 1.0
                     t, y = detrend_long(t_all, flux_inj, window_days=window_days, n_iter=n_iter)
-                    peaks = _scan_sector(t, y, resid)
+                    peaks = _scan_sector(t, y, resid, min_snr=pool_snr)
                     near = [p for p in peaks if abs(p["tc"] - tc) <= 0.5 * duration]
                     key = (duration, depth)
                     # Counted before any detection or refinement cut so a
@@ -1391,7 +1444,7 @@ def _injection_recovery(
                         ev is not None
                         and abs(ev["tc"] - tc) <= 0.5 * duration
                         and 0.5 * duration <= ev["t14"] <= 1.8 * duration
-                        and ev["snr"] >= DETECTION_SNR
+                        and ev["snr"] >= detection_snr
                     )
                     if ok and _background_consistent(t_base, y_base, ev, aperture_kw=aperture):
                         background_rows[key] += 1
@@ -1470,7 +1523,8 @@ def _injection_recovery(
         "depths_ppm": [d * 1e6 for d in INJECTION_DEPTHS],
         "search_config": {
             "window_days": window_days, "n_iter": n_iter,
-            "aperture": aperture,
+            "aperture": aperture, "pool_snr": pool_snr,
+            "detection_snr": detection_snr,
         },
         "cells": cells,
         "summary": summary,
@@ -1649,9 +1703,10 @@ def _data_integrity_checks() -> dict[str, Any]:
         "passed": bool(strong.get("passed") and background.get("passed")),
         "passed_scope": (
             "passed covers only strong_injection_probe and background_gate_probe; score "
-            "recompute, payload write guards, multi-sector dedupe and dashboard reload "
-            "determinism are checked in the tests and the phone-width browser test, not by "
-            "this flag."
+            "recompute, payload write guards, multi-sector dedupe, shared-payload equality, "
+            "interrupted-write rollback, sector coverage maps, off-target confirmation wording, "
+            "dashboard reload determinism and both browser tests are checked in the tests and "
+            "CI, not by this flag."
         ),
         "reload_check": (
             "The Python tests compare results/longsearch.json and web/public/data/longsearch.json "
@@ -1661,8 +1716,11 @@ def _data_integrity_checks() -> dict[str, Any]:
             "of every candidate field except the derived ranking fields. Before writing, the payload is "
             "checked against a snapshot of the candidate set, evidence fingerprints, events, counts and "
             "ranking taken from the search result, and internal counts must match the candidate and "
-            "event lists. The CI browser test (npm run test:phone) loads the ranking panel at 390x844, "
-            "compares every displayed score and range with the payload and checks for horizontal overflow."
+            "event lists. Shared payload files are written through one atomic pair helper and checked "
+            "byte for byte between results/ and web/public/data/ on every report and full run. The CI "
+            "browser tests load the ranking panel at 390x844 and both single-event viewer pages, compare "
+            "displayed scores, ranges, coverage maps, pixel verdicts and priorities with the payloads, "
+            "exercise hover readouts and chart toggles, and check for horizontal overflow."
         ),
         "not_tested": [
             "The strong-injection probe uses one real sector, one duration and one depth; "
@@ -1677,15 +1735,24 @@ def _data_integrity_checks() -> dict[str, Any]:
             "strongest peaks); a faint matching dip in another sector could be dropped before "
             "the check. The current candidate stars have 8, 8, 5 and 10 reported events.",
             "The payload write guard checks scores, ranges, reasons, evidence fingerprints, events "
-            "and counts inside one process, not a crash or disk failure during a write. It cannot "
-            "detect a candidate that was already missing before the guard snapshot was taken "
-            "(upstream search data loss). Multi-sector dedupe, missing-sector reporting and the "
-            "expected-sector helper are tested on synthetic rows because the canonical results "
-            "have no duplicate event and no missing expected sector; a flagged star's expected "
-            "extras come from extension.extra_sectors_expected.",
-            "The phone-width browser test checks the ranking panel layout and score range at "
-            "390x844, not every page or screen size; the viewer chart is checked by payload tests "
-            "and a manual desktop/phone browser view only, with no automated viewer browser test.",
+            "and counts inside one process. It cannot detect a candidate that was already missing "
+            "before the guard snapshot was taken (upstream search data loss). Atomic pair writes "
+            "roll back on a normal exception and never leave a half-written JSON file; a hard kill "
+            "between the two renames can leave one old and one new complete file, which the shared "
+            "payload check detects on the next report or full run. Multi-sector dedupe, missing-sector "
+            "reporting, coverage-map short/missing states and the expected-sector helper are tested on "
+            "synthetic rows because the canonical results have no duplicate event and no missing "
+            "expected sector; a flagged star's expected extras come from extension.extra_sectors_expected.",
+            "The phone-width browser test checks the ranking panel layout, score range and coverage chips "
+            "at 390x844; the viewer browser test checks both events at 1100 px wide, not every page or "
+            "screen size. The viewer chart is not checked at phone width in an automated test, and its "
+            "robust baseline is not tested against synthetic outlier curves.",
+            "Sector coverage thresholds are fixed definitions (under 75% of 27.4 days or under 60% of the "
+            "nominal 2-minute cadence count). They flag short data but do not measure science quality, "
+            "and a sector with a large gap can still pass if its total span and cadence count are high.",
+            "The second-look lower-threshold pass is validated on 10 pinned sectors and one injection grid. "
+            "Its accepted detection-threshold variant is not promoted to the canonical ranking; new dips "
+            "are follow-up targets only and are not checked with the single-event pixel test.",
             "The sensitivity pass uses 10 pinned cached sectors and one fixed injection grid, so "
             "it does not cover other noise levels or real transits of different shapes.",
         ],
@@ -1700,6 +1767,64 @@ def _star_sector_ranges(tic: int) -> dict[int, tuple[float, float]]:
         if data is not None and len(data["t"]):
             out[int(sector)] = (float(data["t"][0]), float(data["t"][-1]))
     return out
+
+
+def _coverage_map(tic: int, expected_sectors: list[int] | None = None) -> list[dict[str, Any]]:
+    """Sector-by-sector coverage for one candidate star.
+
+    Every expected sector and every cached sector is listed. Missing sectors
+    have ``present=False`` and ``missing=True``. A present sector is short when
+    its time span is below 75% of a 27.4-day sector or its finite cadence count
+    is below 60% of the nominal 2-minute count.
+    """
+    files = dict(_star_sector_files(int(tic)))
+    expected = {int(s) for s in (expected_sectors or []) if s is not None}
+    sectors = sorted(expected | set(files))
+    rows: list[dict[str, Any]] = []
+    for sector in sectors:
+        path = files.get(sector)
+        data = _load_sector(path) if path is not None else None
+        if data is None or len(data["t"]) == 0:
+            rows.append({
+                "sector": sector, "present": False, "missing": True, "short": False,
+                "n_cadences": 0, "span_days": 0.0, "start_btjd": None, "end_btjd": None,
+                "max_gap_days": None, "span_fraction": 0.0, "cadence_fraction": 0.0,
+                "short_reason": "missing",
+            })
+            continue
+        t = np.asarray(data["t"], dtype=float)
+        span = float(t[-1] - t[0]) if len(t) > 1 else 0.0
+        max_gap = float(np.max(np.diff(t))) if len(t) > 1 else 0.0
+        span_fraction = span / TESS_SECTOR_DAYS
+        cadence_fraction = len(t) / TESS_CADENCES_PER_SECTOR
+        reasons: list[str] = []
+        if span_fraction < SHORT_SECTOR_SPAN_FRACTION:
+            reasons.append("short_span")
+        if cadence_fraction < SHORT_CADENCE_FRACTION:
+            reasons.append("few_cadences")
+        rows.append({
+            "sector": sector, "present": True, "missing": False,
+            "short": bool(reasons), "short_reason": "+".join(reasons) or None,
+            "n_cadences": int(len(t)), "span_days": round(span, 3),
+            "start_btjd": round(float(t[0]), 4), "end_btjd": round(float(t[-1]), 4),
+            "max_gap_days": round(max_gap, 3),
+            "span_fraction": round(span_fraction, 4),
+            "cadence_fraction": round(cadence_fraction, 4),
+        })
+    return rows
+
+
+def _add_coverage_to_multi(multi: dict[str, Any], tic: int, expected_sectors: list[int]) -> None:
+    cov = _coverage_map(tic, expected_sectors)
+    multi["coverage_map"] = cov
+    multi["short_sectors"] = [r["sector"] for r in cov if r.get("short")]
+    multi["n_short_sectors"] = len(multi["short_sectors"])
+    missing = [r["sector"] for r in cov if r.get("missing")]
+    if missing != list(multi.get("missing_sectors") or []):
+        # The coverage map reads the same cache as the search ranges; keep the
+        # missing list consistent if a sector became unreadable.
+        multi["missing_sectors"] = missing
+        multi["n_missing_sectors"] = len(missing)
 
 
 SENSITIVITY_TARGET_DEPTHS_PPM = (300.0, 600.0, 1200.0)
@@ -2344,18 +2469,22 @@ def _public_event(ev: dict[str, Any]) -> dict[str, Any]:
 
 def _pair_star_events(
     records: dict[str, dict[str, Any]], events_by_id: dict[str, list[dict[str, Any]]],
+    search_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Run the long-period pairing for every star with at least two clean events."""
+    cfg = _normalise_search_config(search_config)
     out: list[dict[str, Any]] = []
     for oid in sorted(events_by_id):
         events = events_by_id[oid]
-        clean = _clean_unmatched_events(events, str(records[oid].get("label") or ""))
+        clean = _clean_unmatched_events(
+            events, str(records[oid].get("label") or ""), detection_snr=float(cfg["detection_snr"])
+        )
         if len(clean) < 2:
             continue
-        segments = _load_star_segments(int(records[oid]["tic"]))
+        segments = _load_star_segments(int(records[oid]["tic"]), search_config=cfg)
         if not segments:
             continue
-        cands = _search_long_periods(records[oid], events, segments)
+        cands = _search_long_periods(records[oid], events, segments, search_config=cfg)
         for cand in cands:
             out.append(cand)
     out.sort(key=lambda c: (
@@ -2438,24 +2567,23 @@ def _write_payload(
     text = json.dumps(json_clean(payload), indent=1)
     if limit is not None:
         dest = config.RESULTS_DIR / f"longsearch.limit{int(limit)}.json"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".tmp")
-        tmp.write_text(text)
-        tmp.replace(dest)
+        payloads.write_text_atomic(dest, text)
         return
-    for dest in (_results_path(), _web_path()):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".tmp")
-        tmp.write_text(text)
-        tmp.replace(dest)
+    payloads.write_pair_atomic(_results_path(), _web_path(), text)
 
 
 def run_longsearch(
     limit: int | None = None,
     force: bool = False,
     validate: bool = True,
+    search_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run the full single-transit and long-period search and export the JSON payload."""
+    """Run the full single-transit and long-period search and export the JSON payload.
+
+    With validation enabled, the sensitivity pass runs before the star scan and
+    its selected config (baseline unless a variant passes) drives detrending,
+    matched-filter threshold, local-depth aperture and pairing measurements.
+    """
     t_start = time.time()
     vetted_path = _vetted_path()
     if not vetted_path.exists():
@@ -2464,6 +2592,7 @@ def run_longsearch(
     if limit:
         records_all = records_all[: int(limit)]
     out_path = _results_path()
+    requested_config = _normalise_search_config(search_config) if search_config is not None else None
 
     if out_path.exists() and not force and limit is None:
         try:
@@ -2471,13 +2600,30 @@ def run_longsearch(
             has_validation = cached.get("validation") is not None
             current_scope = cached.get("scope", {}).get("n_stars") == len(records_all)
             current_range = cached.get("score_uncertainty_method") == SCORE_RANGE_NOTE
+            cached_config = (cached.get("settings") or {}).get("search_config")
+            config_ok = requested_config is None or cached_config == requested_config
             if (cached.get("method") and cached.get("events") is not None
-                    and current_scope and current_range
+                    and current_scope and current_range and config_ok
                     and (not validate or has_validation)):
+                if payloads.sync_pair(out_path, _web_path()):
+                    log.info("Synced dashboard copy of %s from canonical results", out_path)
                 log.info("Using existing %s; pass --force to rerun", out_path)
                 return cached
         except Exception:
             pass
+
+    pre_sensitivity: dict[str, Any] | None = None
+    if requested_config is not None:
+        active_config = requested_config
+    elif validate:
+        log.info("  running pre-search sensitivity pass to choose the search config")
+        pre_sensitivity = _sensitivity_pass()
+        active_config = _normalise_search_config(pre_sensitivity.get("selected_config"))
+    else:
+        active_config = _default_search_config()
+    log.info("  longsearch active config: window %.2f d, n_iter %d, aperture %s, pool SNR %.2f, detection SNR %.2f",
+             active_config["window_days"], active_config["n_iter"], active_config["aperture"],
+             active_config["pool_snr"], active_config["detection_snr"])
 
     records = {str(r["id"]): r for r in records_all}
     events_by_id: dict[str, list[dict[str, Any]]] = {}
@@ -2486,7 +2632,7 @@ def run_longsearch(
     stars_with_sectors = 0
     for i, rec in enumerate(records_all):
         oid = str(rec["id"])
-        evs, n_sec, raw, kept, cad = _search_star(rec)
+        evs, n_sec, raw, kept, cad = _search_star(rec, search_config=active_config)
         events_by_id[oid] = evs
         n_raw += raw
         n_kept += kept
@@ -2503,14 +2649,14 @@ def run_longsearch(
     for rec in records_all:
         oid = str(rec["id"])
         for ev in events_by_id.get(oid, []):
-            if ev["snr"] < DETECTION_SNR:
+            if ev["snr"] < float(active_config["detection_snr"]):
                 continue
             ev["ephemeris_match"] = _match_ephemeris(rec, ev["tc"], ev["t14"])
             _classify_event(rec, ev)
             reported.append(ev)
     reported.sort(key=lambda e: -e["snr"])
 
-    long_period_pairs = _pair_star_events(records, events_by_id)
+    long_period_pairs = _pair_star_events(records, events_by_id, search_config=active_config)
     t_search_end = time.time()
     new_long = [c for c in long_period_pairs if c["classification"] == "long_period_candidate"]
     new_single = [e for e in reported if e["classification"] == "single_transit_candidate"]
@@ -2530,6 +2676,7 @@ def run_longsearch(
         ev["multi_sector"] = _multi_sector_check_single(
             ev, events_by_id.get(str(ev["id"]), []), range_cache[tic], missing_sectors=missing
         )
+        _add_coverage_to_multi(ev["multi_sector"], tic, expected_cache.get(tic, []))
     for cand in long_period_pairs:
         tic = int(cand["tic"])
         if tic not in range_cache:
@@ -2538,6 +2685,7 @@ def run_longsearch(
         cand["multi_sector"] = _multi_sector_check_pair(
             cand, range_cache[tic], missing_sectors=missing
         )
+        _add_coverage_to_multi(cand["multi_sector"], tic, expected_cache.get(tic, []))
 
     class_counts = Counter(e["classification"] for e in reported)
     pair_class_counts = Counter(c["classification"] for c in long_period_pairs)
@@ -2552,7 +2700,8 @@ def run_longsearch(
     validation: dict[str, Any] | None = None
     if validate:
         log.info("  running injection-recovery validation on real sectors")
-        inj = _injection_recovery()
+        inj = _injection_recovery(search_cfg=active_config)
+        sens = pre_sensitivity if pre_sensitivity is not None else _sensitivity_pass(inj["summary"])
         validation = {
             "injection_recovery": inj,
             "existing_ephemeris": {
@@ -2581,7 +2730,8 @@ def run_longsearch(
                     "not predicted by an existing ephemeris."
                 ),
             },
-            "sensitivity_pass": _sensitivity_pass(inj["summary"]),
+            "sensitivity_pass": sens,
+            "search_config_used": active_config,
             "data_integrity": _data_integrity_checks(),
         }
 
@@ -2629,8 +2779,11 @@ def run_longsearch(
         "method": METHOD,
         "score_uncertainty_method": SCORE_RANGE_NOTE,
         "settings": {
-            "window_days": WINDOW_DAYS, "durations_hours": [d * 24.0 for d in DURATIONS],
-            "pool_snr": POOL_SNR, "detection_snr": DETECTION_SNR,
+            "search_config": active_config,
+            "window_days": float(active_config["window_days"]),
+            "durations_hours": [d * 24.0 for d in DURATIONS],
+            "pool_snr": float(active_config["pool_snr"]),
+            "detection_snr": float(active_config["detection_snr"]),
             "max_t14_hours": MAX_T14_DAYS * 24.0, "min_coverage": MIN_COVERAGE,
             "max_kept_peaks_per_star": MAX_KEEP_TOTAL,
             "coincidence_window_days": COINCIDENCE_WINDOW_DAYS,

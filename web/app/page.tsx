@@ -6,6 +6,7 @@ import {
   getLongSearch,
   getPixelCheck,
   getRecentPlanets,
+  getSecondLook,
   getSingleEventPixel,
   getSingleEventViewer,
   getSummary,
@@ -18,6 +19,8 @@ import { SignalCard } from "@/components/SignalCard";
 import { CandidateExplorer } from "@/components/CandidateExplorer";
 import { PixelCheckCard, PixelVerdictBadge } from "@/components/PixelCheck";
 import { MultiYearValidation } from "@/components/MultiYearValidation";
+import { SecondLookSection } from "@/components/SecondLook";
+import type { SectorCoverageRow } from "@/lib/types";
 import {
   LABEL_ORDER,
   aliasRelationLabel,
@@ -29,6 +32,78 @@ import {
   fmtUtcDateTime,
   labelMeta,
 } from "@/lib/format";
+
+function SectorCoverage({
+  candidateId,
+  rows,
+  eventSectors,
+  definingSectors,
+}: {
+  candidateId: string;
+  rows: SectorCoverageRow[];
+  eventSectors: number[];
+  definingSectors: number[];
+}) {
+  const missing = rows.filter((r) => r.missing);
+  const short = rows.filter((r) => r.short);
+  const present = rows.filter((r) => r.present);
+  return (
+    <div className="mt-3" data-testid={`ranking-coverage-${candidateId}`}>
+      <p className="text-[11px] leading-relaxed text-mist-400">
+        <span className="font-medium text-mist-200">Sector coverage:</span> {present.length} present, {missing.length}{" "}
+        missing, {short.length} short. A sector is missing when no searched light curve exists. A sector is short when its
+        span is under 75% of 27.4 days or it has under 60% of the expected 2-minute cadences.
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {rows.map((row) => {
+          const state = row.missing ? "missing" : row.short ? "short" : "covered";
+          const width = row.missing ? 100 : Math.max(6, Math.min(100, Math.round(row.span_fraction * 100)));
+          const isEvent = eventSectors.includes(row.sector);
+          const defines = definingSectors.includes(row.sector);
+          const tooltip = row.missing
+            ? `Sector ${row.sector}: missing (expected but no searched light curve)`
+            : `Sector ${row.sector}: ${row.present ? "present" : "missing"}; span ${fmtNum(row.span_days, 1)} d; ${row.n_cadences} cadences; max gap ${fmtNum(row.max_gap_days ?? 0, 1)} d; span fraction ${fmtNum(row.span_fraction, 2)}; cadence fraction ${fmtNum(row.cadence_fraction, 2)}${row.short_reason ? `; ${row.short_reason}` : ""}`;
+          return (
+            <div
+              key={row.sector}
+              data-testid={`coverage-chip-${candidateId}-s${row.sector}`}
+              data-coverage-state={state}
+              title={tooltip}
+              className={`min-w-[86px] max-w-full overflow-hidden rounded-lg border px-2 py-1.5 ${
+                state === "missing"
+                  ? "border-coral-400/50 bg-coral-400/10"
+                  : state === "short"
+                    ? "border-signal-400/50 bg-signal-400/10"
+                    : "border-mint-300/30 bg-night-950/60"
+              }`}
+            >
+              <div className="flex items-baseline justify-between gap-2 text-[10px] leading-none">
+                <span className="tnum font-semibold text-mist-100">S{row.sector}</span>
+                <span className={`tnum ${state === "missing" ? "text-coral-300" : state === "short" ? "text-signal-200" : "text-mist-400"}`}>
+                  {state === "missing" ? "missing" : state === "short" ? "short" : `${fmtNum(row.span_days, 1)} d`}
+                </span>
+              </div>
+              <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-mist-500/20">
+                <div
+                  className={`h-full rounded-full ${state === "missing" ? "bg-coral-300" : state === "short" ? "bg-signal-300" : "bg-mint-300"}`}
+                  style={{ width: `${width}%` }}
+                />
+              </div>
+              <p className="tnum mt-1 truncate text-[9.5px] text-mist-500">
+                {row.missing ? "not searched" : `${row.n_cadences.toLocaleString("en-US")} cad · gap ${fmtNum(row.max_gap_days ?? 0, 1)} d`}
+              </p>
+              {(isEvent || defines) && (
+                <p className={`text-[9.5px] ${defines ? "text-signal-200" : "text-mint-200"}`}>
+                  {defines ? "defines pair" : "event sector"}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function floorPct(rate: number | null | undefined, digits = 0): string {
   if (rate == null) return "—";
@@ -52,6 +127,7 @@ export default function HomePage() {
   const singleEventPixel = getSingleEventPixel();
   const longSearch = getLongSearch();
   const eventViewer = getSingleEventViewer();
+  const secondLook = getSecondLook();
   const longSearchAtt = longSearch?.validation?.injection_recovery.attenuation_check ?? null;
   const longSearchSensitivity = longSearch?.validation?.sensitivity_pass ?? null;
   const aliasSearch = getAliasSearch();
@@ -670,13 +746,13 @@ export default function HomePage() {
               )}
               <p className="mt-4 text-xs leading-relaxed text-mist-400">
                 One dip in Sector {cand.sector} that no existing ephemeris predicts. The standard 0.75-day residual
-                confirms the dip, the centroid agrees with the target, and{" "}
+                confirms the dip, {px?.verdict === "off_target"
+                  ? "but the single-event pixel check places the dimming source off target. This is not a planet confirmation: imaging must rule out the blend first, and radial-velocity monitoring is on hold until then."
+                  : "the centroid agrees with the target, and radial-velocity monitoring is still needed to tell a transit from a blend or a stellar event."}{" "}
                 {cand.n_coincident > 1
-                  ? `it shares its window with ${cand.n_coincident - 1} other flagged star${cand.n_coincident - 1 === 1 ? "" : "s"}, below the common-mode threshold of ${Number(longSearch.settings.coincidence_min_stars)}.`
-                  : `no other flagged star dims in the same window (common-mode threshold ${Number(longSearch.settings.coincidence_min_stars)}).`}{" "}
+                  ? `It shares its window with ${cand.n_coincident - 1} other flagged star${cand.n_coincident - 1 === 1 ? "" : "s"}, below the common-mode threshold of ${Number(longSearch.settings.coincidence_min_stars)}.`
+                  : `No other flagged star dims in the same window (common-mode threshold ${Number(longSearch.settings.coincidence_min_stars)}).`}{" "}
                 {cand.flags.length > 0 ? `Flags: ${cand.flags.join(", ")}. ` : "No warning flags. "}
-                An unmatched single dip is not a planet: radial-velocity monitoring is still needed to tell a
-                transit from a blend or a stellar event.
               </p>
               {px && (
                 <div className="mt-4 rounded-xl border hairline bg-night-950/50 p-4">
@@ -771,7 +847,8 @@ export default function HomePage() {
                 depth below half the pair mean) earns 3 points instead of 10. The range beside each point score comes
                 from plus or minus one sigma measurement uncertainty in those inputs; flags and counts stay fixed.
                 It is a transparent ranking aid, not a probability and not a planet confirmation. Scores do not use the
-                candidate label.
+                candidate label. Each row lists every expected and searched sector of that star; a missing or short
+                sector is marked so it cannot be hidden by the word "searched".
               </p>
               <div className="mt-4 space-y-3">
                 {longSearch.candidate_ranking.map((r) => {
@@ -785,6 +862,11 @@ export default function HomePage() {
                   const pxEvent = r.kind === "single_transit"
                     ? singleEventPixel?.candidates.find((p) => p.id === r.id && p.sector === r.sector) ?? null
                     : null;
+                  const coverageRows = ms?.coverage_map ?? [];
+                  const eventSectors = r.kind === "single_transit" && r.sector != null ? [r.sector] : [];
+                  const definingSectors = detail && "defining_events" in detail
+                    ? detail.defining_events.map((e) => e.sector)
+                    : [];
                   return (
                     <article
                       key={`${r.kind}-${r.id}-${r.sector ?? r.period_days ?? 0}`}
@@ -842,7 +924,8 @@ export default function HomePage() {
                             data-testid={`ranking-pixel-verdict-${r.id}`}
                           >
                             Single-event pixel check: {pxEvent.verdict.replace(/_/g, " ")}
-                            {pxEvent.offset_px != null ? ` (offset ${fmtNum(pxEvent.offset_px, 2)} px)` : ""} · not used in score
+                            {pxEvent.offset_px != null ? ` (offset ${fmtNum(pxEvent.offset_px, 2)} px)` : ""}
+                            {pxEvent.verdict === "off_target" ? " · not a planet confirmation" : ""} · not used in score
                           </span>
                         )}
                       </div>
@@ -864,6 +947,14 @@ export default function HomePage() {
                         <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
                           Rank factors: {r.rank_factors.join("; ")}
                         </p>
+                      )}
+                      {coverageRows.length > 0 && (
+                        <SectorCoverage
+                          candidateId={r.id}
+                          rows={coverageRows}
+                          eventSectors={eventSectors}
+                          definingSectors={definingSectors}
+                        />
                       )}
                       {ms && (
                         <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
@@ -936,6 +1027,8 @@ export default function HomePage() {
           )}
         </section>
       )}
+
+      {secondLook && <SecondLookSection payload={secondLook} />}
 
       {/* Global period-alias and harmonic search */}
       {aliasSearch && (

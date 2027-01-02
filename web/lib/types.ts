@@ -1073,7 +1073,25 @@ export type MultiSectorMatch = {
   flags?: string[];
 };
 
+export type SectorCoverageRow = {
+  sector: number;
+  present: boolean;
+  missing: boolean;
+  short: boolean;
+  short_reason?: string | null;
+  n_cadences: number;
+  span_days: number;
+  start_btjd: number | null;
+  end_btjd: number | null;
+  max_gap_days: number | null;
+  span_fraction: number;
+  cadence_fraction: number;
+};
+
 export type MultiSectorSingle = {
+  coverage_map?: SectorCoverageRow[];
+  short_sectors?: number[];
+  n_short_sectors?: number;
   sectors_searched: number[];
   missing_sectors?: number[];
   n_missing_sectors?: number;
@@ -1095,6 +1113,9 @@ export type MultiSectorSingle = {
 };
 
 export type MultiSectorPair = {
+  coverage_map?: SectorCoverageRow[];
+  short_sectors?: number[];
+  n_short_sectors?: number;
   sectors_searched: number[];
   missing_sectors?: number[];
   n_missing_sectors?: number;
@@ -1854,12 +1875,161 @@ export type EventViewerEvent = {
     binned_residual: { t: number[]; ppm: number[]; err_ppm: number[] };
   };
   pixel_check: EventViewerPixelSummary | null;
+  planet_confirmation?: boolean;
+  confirmation_status?: string;
   follow_up_plan: {
+    planet_confirmation?: boolean;
+    confirmation_status?: string;
+    confirmation_note?: string;
     priority_order: string[];
     order_note: string;
     pixel_centroid: EventViewerFollowUpStep;
     radial_velocity: EventViewerFollowUpStep;
     other: string[];
+  };
+};
+
+export type SecondLookVariant = {
+  name: string;
+  config: Record<string, unknown>;
+  summary: Array<{
+    depth_ppm: number;
+    n: number;
+    n_recovered: number;
+    n_background: number;
+    n_background_sites: number;
+    n_clean: number;
+  }>;
+  decision: string;
+  reason: string;
+  gain: number;
+};
+
+export type SecondLookRepeatEvent = {
+  sector: number;
+  tc_btjd: number;
+  duration_hours: number;
+  depth_ppm: number;
+  depth_err_ppm: number;
+  snr: number;
+  resid_snr: number | null;
+  resid_ok: boolean;
+  coverage: number;
+  centroid_hard: boolean;
+  common_mode: boolean;
+  n_coincident: number;
+  flags: string[];
+  classification: string | null;
+  snr_ok: boolean;
+  is_primary_event: boolean;
+  similar_to_primary: boolean;
+  repeat_candidate: boolean;
+};
+
+export type SecondLookRepeatCheck = {
+  id: string;
+  tic?: number;
+  error?: string;
+  primary_event?: {
+    sector: number;
+    tc_btjd: number;
+    duration_hours: number;
+    depth_ppm: number;
+    snr: number;
+  };
+  sectors_checked?: number[];
+  sector_coverage?: SectorCoverageRow[];
+  sector_reports?: Array<{ sector: number; present: boolean; n_peaks_scanned: number }>;
+  n_peaks_scanned?: number;
+  n_events_snr_ge_5?: number;
+  n_repeat_candidates?: number;
+  n_similar_sub_threshold?: number;
+  repeat_candidates?: SecondLookRepeatEvent[];
+  events?: SecondLookRepeatEvent[];
+  interpretation?: string;
+};
+
+export type SecondLookPayload = {
+  generated_at: string;
+  survey_name: string;
+  method: string;
+  planet_confirmation: boolean;
+  not_confirmed_note: string;
+  thresholds_validation: {
+    method: string;
+    grid: {
+      n_sectors: number;
+      sectors: Array<{ sector: number; tic: number }>;
+      positions_fraction: number[];
+      durations_hours: number[];
+      depths_ppm: number[];
+    };
+    baseline: Array<{
+      depth_ppm: number;
+      n: number;
+      n_recovered: number;
+      n_background: number;
+      n_background_sites: number;
+      n_clean: number;
+    }>;
+    variants: SecondLookVariant[];
+    accepted: string[];
+    selected: string | null;
+    selected_config: Record<string, unknown> | null;
+    diagnostic_config: Record<string, unknown>;
+    diagnostic_variant: string | null;
+    error: string | null;
+  };
+  repeat_checks: SecondLookRepeatCheck[];
+  unflagged_search: {
+    config: Record<string, unknown>;
+    status: string;
+    validation_passed: boolean;
+    promoted: boolean;
+    diagnostic_only: boolean;
+    promotion_rule: string;
+    note: string;
+    n_stars: number;
+    n_sectors_searched: number;
+    n_cadences: number;
+    n_raw_peaks: number;
+    n_kept_peaks: number;
+    n_refined_events: number;
+    n_events_at_detection: number;
+    n_new_events_vs_canonical: number;
+    n_new_single_transit_candidates: number;
+    n_new_long_period_candidates: number;
+    new_events: Array<{
+      id: string;
+      tic: number;
+      sector: number;
+      tc_btjd: number;
+      duration_hours: number;
+      depth_ppm: number;
+      snr: number;
+      resid_snr: number | null;
+      classification: string;
+      flags: string[];
+      diagnostic_only: boolean;
+      promoted: boolean;
+    }>;
+    new_events_truncated: number;
+    new_long_period_candidates: Array<Record<string, unknown>>;
+    new_long_period_candidates_truncated: number;
+    events_by_classification_at_detection: Record<string, number>;
+    new_events_by_classification: Record<string, number>;
+    long_period_by_classification: Record<string, number>;
+    runtime_s: number;
+  };
+  counts: {
+    n_repeat_targets_checked: number;
+    n_repeat_candidates: number;
+    n_repeat_similar_sub_threshold: number;
+    n_unflagged_stars: number;
+    n_unflagged_new_events: number;
+    n_unflagged_new_single_dips: number;
+    n_unflagged_new_long_period_pairs: number;
+    n_lower_threshold_variants_accepted: number;
   };
 };
 

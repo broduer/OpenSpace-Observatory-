@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-02T03:53:34Z",
+ "generated_at": "2027-01-02T04:18:52Z",
  "survey_name": "OSO-TESS-S109-v1",
  "method": "For every ranked single-transit candidate, cut the cached Sector light curve around the event, detrend it with the same long masked filter as the search, and also export the standard 0.75-day flattened residual. The dip band marks the fitted trapezoid duration. The pixel-centroid block copies the single-event TPF difference-image result. The follow-up plan lists the pixel-centroid check first and radial-velocity monitoring second, each with a priority and reason. Numbers are candidates, not confirmed planets.",
  "input_signature": {
@@ -7,7 +7,7 @@
    {
     "id": "OSO-273",
     "sector": 108,
-    "evidence_fingerprint": "3ff4d733031e608f",
+    "evidence_fingerprint": "199fb6d26a279331",
     "rank": 1,
     "score": 55.1,
     "score_low": 52.6,
@@ -26,7 +26,7 @@
    {
     "id": "OSO-045",
     "sector": 32,
-    "evidence_fingerprint": "d90e6811a3116d88",
+    "evidence_fingerprint": "854eb73f83600a50",
     "rank": 3,
     "score": 46.0,
     "score_low": 44.4,
@@ -36,7 +36,20 @@
     "pixel_offset_px": 0.05321480895054191,
     "pixel_flags": []
    }
-  ]
+  ],
+  "search_config": {
+   "window_days": 1.8,
+   "n_iter": 5,
+   "aperture": {
+    "in_frac": 0.45,
+    "out_in": 0.65,
+    "out_out": 2.0,
+    "min_in": 8,
+    "min_out": 16
+   },
+   "pool_snr": 3.5,
+   "detection_snr": 7.0
+  }
  },
  "not_confirmed_note": "These are single dips, not confirmed planets. A single event can come from noise, a blend, a stellar flare or a systematic. Pixel-centroid and radial-velocity follow-up are needed before any planet claim.",
  "score_uncertainty_method": "Score range uses plus or minus one sigma measurement uncertainty in local SNR and standard-residual SNR for single transits, and plus or minus one sigma depth and SNR uncertainty in extra epochs for pairs. Flags, centroid status, multi-sector counts and the candidate label stay fixed. The range is a ranking aid, not a probability.",
@@ -99,7 +112,39 @@
     "matching_sectors": [],
     "same_time_covered_sectors": [],
     "multi_sector_support": "single_sector",
-    "false_alarm_effect": "No clean matching dip appears in 1 other sector(s), but none covers this event time. Absence there does not lower the false-alarm rate for this one-off dip; the rate stays at the single-sector value."
+    "false_alarm_effect": "No clean matching dip appears in 1 other sector(s), but none covers this event time. Absence there does not lower the false-alarm rate for this one-off dip; the rate stays at the single-sector value.",
+    "coverage_map": [
+     {
+      "sector": 108,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 13710,
+      "span_days": 27.354,
+      "start_btjd": 4290.9888,
+      "end_btjd": 4318.3431,
+      "max_gap_days": 2.828,
+      "span_fraction": 0.9983,
+      "cadence_fraction": 0.695
+     },
+     {
+      "sector": 109,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 17096,
+      "span_days": 26.717,
+      "start_btjd": 4318.564,
+      "end_btjd": 4345.2806,
+      "max_gap_days": 0.549,
+      "span_fraction": 0.9751,
+      "cadence_fraction": 0.8666
+     }
+    ],
+    "short_sectors": [],
+    "n_short_sectors": 0
    },
    "window_half_days": 0.4,
    "light_curve": {
@@ -1088,7 +1133,12 @@
     "tpf_file": "tess2026250081459-s0108-0000000143205487-0310-s_tp.fits",
     "tpf_source": "download"
    },
+   "planet_confirmation": false,
+   "confirmation_status": "off_target_not_a_planet_confirmation",
    "follow_up_plan": {
+    "planet_confirmation": false,
+    "confirmation_status": "off_target_not_a_planet_confirmation",
+    "confirmation_note": "This candidate is off target in the pixel check and is not a planet confirmation. Do not describe it as a confirmed or likely planet; imaging must rule out the blend first.",
     "priority_order": [
      "pixel_centroid",
      "radial_velocity"
@@ -1096,7 +1146,7 @@
     "order_note": "The pixel-centroid result is off target, so resolve the blend with imaging first and do not spend radial-velocity time until that is settled.",
     "pixel_centroid": {
      "priority": "low (source appears off target; do not spend RV time before imaging)",
-     "reason": "The difference image places the dimming source off target (3.69 px, 10.2 sigma). Confirm the blend with imaging instead.",
+     "reason": "The difference image places the dimming source off target (3.69 px, 10.2 sigma). This candidate is not a planet confirmation; confirm the blend with imaging instead.",
      "actions": [
       "Review the stored single-epoch difference image and its control-epoch error.",
       "Look for a repeat dip at the same time in other sectors or in a re-observation.",
@@ -1191,7 +1241,98 @@
     "matching_sectors": [],
     "same_time_covered_sectors": [],
     "multi_sector_support": "single_sector",
-    "false_alarm_effect": "No clean unmatched matching dip appears in 5 other sector(s); a similar dip in Sector(s) 5 is already matched to an existing ephemeris and is not independent support. No other sector covers this event time, so the false-alarm rate stays at the single-sector value."
+    "false_alarm_effect": "No clean unmatched matching dip appears in 5 other sector(s); a similar dip in Sector(s) 5 is already matched to an existing ephemeris and is not independent support. No other sector covers this event time, so the false-alarm rate stays at the single-sector value.",
+    "coverage_map": [
+     {
+      "sector": 5,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 17394,
+      "span_days": 25.775,
+      "start_btjd": 1437.9917,
+      "end_btjd": 1463.7669,
+      "max_gap_days": 1.368,
+      "span_fraction": 0.9407,
+      "cadence_fraction": 0.8817
+     },
+     {
+      "sector": 6,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 14613,
+      "span_days": 21.772,
+      "start_btjd": 1468.2752,
+      "end_btjd": 1490.047,
+      "max_gap_days": 1.193,
+      "span_fraction": 0.7946,
+      "cadence_fraction": 0.7407
+     },
+     {
+      "sector": 32,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 17629,
+      "span_days": 25.91,
+      "start_btjd": 2174.2318,
+      "end_btjd": 2200.1415,
+      "max_gap_days": 1.394,
+      "span_fraction": 0.9456,
+      "cadence_fraction": 0.8936
+     },
+     {
+      "sector": 107,
+      "present": true,
+      "missing": false,
+      "short": false,
+      "short_reason": null,
+      "n_cadences": 13910,
+      "span_days": 25.593,
+      "start_btjd": 4265.1786,
+      "end_btjd": 4290.7716,
+      "max_gap_days": 3.899,
+      "span_fraction": 0.9341,
+      "cadence_fraction": 0.7051
+     },
+     {
+      "sector": 108,
+      "present": true,
+      "missing": false,
+      "short": true,
+      "short_reason": "few_cadences",
+      "n_cadences": 11631,
+      "span_days": 27.353,
+      "start_btjd": 4290.9911,
+      "end_btjd": 4318.3439,
+      "max_gap_days": 4.113,
+      "span_fraction": 0.9983,
+      "cadence_fraction": 0.5896
+     },
+     {
+      "sector": 109,
+      "present": true,
+      "missing": false,
+      "short": true,
+      "short_reason": "few_cadences",
+      "n_cadences": 10931,
+      "span_days": 26.716,
+      "start_btjd": 4318.5648,
+      "end_btjd": 4345.2812,
+      "max_gap_days": 5.4,
+      "span_fraction": 0.9751,
+      "cadence_fraction": 0.5541
+     }
+    ],
+    "short_sectors": [
+     108,
+     109
+    ],
+    "n_short_sectors": 2
    },
    "window_half_days": 0.4,
    "light_curve": {
@@ -3659,7 +3800,12 @@
     "tpf_file": "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
     "tpf_source": "cache"
    },
+   "planet_confirmation": false,
+   "confirmation_status": "not_a_planet_confirmation",
    "follow_up_plan": {
+    "planet_confirmation": false,
+    "confirmation_status": "not_a_planet_confirmation",
+    "confirmation_note": "This candidate is not a planet confirmation. It is a single dip that needs pixel-centroid and radial-velocity follow-up before any planet claim.",
     "priority_order": [
      "pixel_centroid",
      "radial_velocity"
