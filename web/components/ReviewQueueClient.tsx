@@ -6,7 +6,13 @@ import { checkPayload } from "@/lib/payloadVersion";
 import type { ReviewQueueEntry, ReviewQueuePayload } from "@/lib/types";
 import { fmtNum } from "@/lib/format";
 import { CommonModeMapCard } from "@/components/CommonModeMap";
-import { ALLOWED_PIXEL_VERDICTS, FALLBACK_GUARD, sanitizeQueue } from "@/lib/reviewQueue";
+import {
+  ALLOWED_PIXEL_VERDICTS,
+  FALLBACK_GUARD,
+  resolveReviewQueueFixture,
+  sanitizeQueue,
+  type ReviewQueueFixture,
+} from "@/lib/reviewQueue";
 import {
   TRIAGE_GUARD_TEXT,
   TRIAGE_STATUSES,
@@ -45,6 +51,22 @@ function pixelTone(entry: ReviewQueueEntry): string {
   return "border-hairline bg-night-950/40 text-mist-300";
 }
 
+function FixtureBanner({ fixture }: { fixture: ReviewQueueFixture }) {
+  return (
+    <div
+      role="note"
+      data-testid="review-fixture-banner"
+      className="rounded-xl border border-signal-400/40 bg-signal-400/10 px-4 py-3 text-sm leading-relaxed text-signal-100"
+    >
+      <p className="font-semibold">Served test fixture · not part of the canonical review queue</p>
+      <p className="mt-1 text-[12px] text-signal-100/85">
+        {fixture.label}. Derived from real canonical OSO-045 records. The canonical review queue
+        still has 0 single-transit candidates. Triage exports from this page use fixture data.
+      </p>
+    </div>
+  );
+}
+
 function GuardBanner({ text }: { text: string }) {
   return (
     <div
@@ -69,7 +91,15 @@ function PixelVerdictBadge({ entry, testId }: { entry: ReviewQueueEntry; testId:
   );
 }
 
-function ReviewEntryCard({ entry, triageStatus }: { entry: ReviewQueueEntry; triageStatus?: TriageStatus }) {
+function ReviewEntryCard({
+  entry,
+  triageStatus,
+  fixtureId,
+}: {
+  entry: ReviewQueueEntry;
+  triageStatus?: TriageStatus;
+  fixtureId?: string;
+}) {
   const map = entry.common_mode_map;
   return (
     <article
@@ -134,7 +164,7 @@ function ReviewEntryCard({ entry, triageStatus }: { entry: ReviewQueueEntry; tri
       </p>
 
       <Link
-        href={`/review/${encodeURIComponent(entry.key)}`}
+        href={`/review/${encodeURIComponent(entry.key)}${fixtureId ? `?fixture=${encodeURIComponent(fixtureId)}` : ""}`}
         data-testid={`review-link-${entry.key}`}
         className="mt-3 inline-flex rounded-lg border border-signal-400/50 bg-signal-400/10 px-3 py-1.5 text-xs font-semibold text-signal-100 transition hover:bg-signal-400/20"
       >
@@ -268,6 +298,8 @@ function ReviewDetail({
   entry,
   payload,
   triage,
+  fixtureId,
+  sourceHref,
   onStatus,
   onNote,
   onExportJson,
@@ -276,6 +308,8 @@ function ReviewDetail({
   entry: ReviewQueueEntry;
   payload: ReviewQueuePayload;
   triage: TriageState;
+  fixtureId?: string;
+  sourceHref: string;
   onStatus: (status: TriageStatus) => void;
   onNote: (note: string) => void;
   onExportJson: () => void;
@@ -286,12 +320,23 @@ function ReviewDetail({
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/review" className="text-xs font-semibold text-signal-300 hover:underline">
+        <Link
+          href={fixtureId ? `/review?fixture=${encodeURIComponent(fixtureId)}` : "/review"}
+          className="text-xs font-semibold text-signal-300 hover:underline"
+        >
           ← Review queue
         </Link>
         <Link href="/changes" className="text-xs text-mist-400 hover:underline">
           Changes &amp; hashes
         </Link>
+        <a
+          href={sourceHref}
+          download
+          data-testid="review-detail-source-json"
+          className="text-xs text-mist-400 hover:underline"
+        >
+          Download review_queue.json
+        </a>
       </div>
 
       <header className="panel rounded-2xl p-5 sm:p-6">
@@ -516,12 +561,17 @@ function ReviewDetail({
   );
 }
 
-export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
+export function ReviewQueueClient({ entryKey, fixture }: { entryKey?: string; fixture?: string }) {
   const [payload, setPayload] = useState<ReviewQueuePayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [triage, setTriage] = useState<TriageState>(() => defaultTriageState());
   const [triageLoaded, setTriageLoaded] = useState(false);
+  const fixtureInfo = resolveReviewQueueFixture(fixture);
+  const fixtureError = fixture && !fixtureInfo
+    ? `Unknown review queue fixture: ${String(fixture).slice(0, 64)}`
+    : null;
+  const sourceHref = fixtureInfo?.href ?? "/data/review_queue.json";
 
   useEffect(() => {
     setTriage(loadTriageState());
@@ -533,9 +583,20 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
 
   useEffect(() => {
     let active = true;
-    fetch("/data/review_queue.json", { cache: "no-store" })
+    setPayload(null);
+    setError(null);
+    setLoading(true);
+    if (fixtureError) {
+      setError(fixtureError);
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+    const fetchUrl = fixtureInfo?.href ?? "/data/review_queue.json";
+    fetch(fetchUrl, { cache: "no-store" })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status} while loading review_queue.json`);
+        if (!res.ok) throw new Error(`HTTP ${res.status} while loading ${fetchUrl}`);
         const parsed = await res.json();
         const checked = checkPayload("review_queue.json", parsed);
         if (!checked.ok) throw new Error(checked.error);
@@ -554,7 +615,7 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fixtureInfo, fixtureError]);
 
   const guardText = payload?.guard_text || FALLBACK_GUARD;
   const counts = payload?.counts;
@@ -570,6 +631,7 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
       return (
         <div className="mx-auto max-w-5xl px-5 pb-12 pt-6 sm:px-8" data-testid="review-detail">
           <div className="space-y-4">
+            {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
             <GuardBanner text={guardText} />
             <p className="text-sm text-mist-400" data-testid="review-loading">
               Loading candidate review page…
@@ -582,9 +644,10 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
       return (
         <div className="mx-auto max-w-5xl px-5 pb-12 pt-6 sm:px-8" data-testid="review-detail">
           <div className="space-y-4">
+            {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
             <GuardBanner text={guardText} />
             <p className="text-sm text-coral-300" data-testid="review-error">
-              Review queue unavailable: {error ?? "payload missing"}.
+              Review queue unavailable: {error ?? fixtureError ?? "payload missing"}.
             </p>
           </div>
         </div>
@@ -597,12 +660,16 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
       return (
         <div className="mx-auto max-w-5xl px-5 pb-12 pt-6 sm:px-8" data-testid="review-detail">
           <div className="space-y-4">
+            {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
             <GuardBanner text={guardText} />
             <h1 className="font-display text-3xl text-mist-50">Review entry not found</h1>
             <p className="text-sm text-mist-400">
               No entry with key <code className="break-all">{decodedKey}</code> is in this review queue.
             </p>
-            <Link href="/review" className="text-xs font-semibold text-signal-300 hover:underline">
+            <Link
+              href={fixtureInfo ? `/review?fixture=${encodeURIComponent(fixtureInfo.id)}` : "/review"}
+              className="text-xs font-semibold text-signal-300 hover:underline"
+            >
               ← Back to review queue
             </Link>
           </div>
@@ -623,11 +690,14 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
     return (
       <div className="mx-auto max-w-6xl px-5 pb-12 pt-6 sm:px-8" data-testid="review-detail">
         <div className="space-y-5">
+          {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
           <GuardBanner text={guardText} />
           <ReviewDetail
             entry={entry}
             payload={payload}
             triage={triage}
+            fixtureId={fixtureInfo?.id}
+            sourceHref={sourceHref}
             onStatus={(status) => setTriage((prev) => setTriageStatus(prev, entry.key, status))}
             onNote={(note) => setTriage((prev) => setTriageNote(prev, entry.key, note))}
             onExportJson={() => downloadText(
@@ -660,6 +730,7 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
       </div>
 
       <div className="mt-5 space-y-4">
+        {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
         <GuardBanner text={guardText} />
         {loading ? (
           <p className="text-sm text-mist-400" data-testid="review-loading">
@@ -714,7 +785,7 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
                 attached: {counts.n_maps_not_attached}.
               </p>
               <a
-                href="/data/review_queue.json"
+                href={sourceHref}
                 download
                 data-testid="review-export-json"
                 className="rounded-lg border border-signal-400/50 bg-signal-400/10 px-3 py-1.5 font-semibold text-signal-100 hover:bg-signal-400/20"
@@ -736,6 +807,7 @@ export function ReviewQueueClient({ entryKey }: { entryKey?: string }) {
                     key={entry.key}
                     entry={entry}
                     triageStatus={triage.entries[entry.key]?.status}
+                    fixtureId={fixtureInfo?.id}
                   />
                 ))}
               </div>

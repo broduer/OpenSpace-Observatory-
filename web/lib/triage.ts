@@ -153,6 +153,14 @@ export type TriageExportRow = {
   updated_at: string | null;
   pixel_verdict: string;
   pixel_status: string | null;
+  pixel_tpf_source: string | null;
+  pixel_tpf_file: string | null;
+  pixel_amplitude_ppm: number | null;
+  pixel_amplitude_err_ppm: number | null;
+  pixel_amplitude_snr: number | null;
+  pixel_offset_px: number | null;
+  pixel_offset_err_px: number | null;
+  pixel_offset_snr: number | null;
   pixel_planet_confirmation: false;
   promoted: false;
   planet_confirmation: false;
@@ -185,6 +193,21 @@ export function safeTriageKey(value: unknown): string | null {
 function safeTriageId(value: unknown): string {
   const text = String(value ?? "").trim();
   return SAFE_ID_RE.test(text) && !hasConfirmationClaim(text) ? text : "review-target";
+}
+
+function maybeFinite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function safeTpfSource(value: unknown): string | null {
+  if (value == null) return null;
+  const text = String(value).replace(/[^\x20-\x7e]/g, " ").trim().slice(0, 120);
+  return text && !hasConfirmationClaim(text) ? text : null;
+}
+
+function safeTpfFile(value: unknown): string | null {
+  const text = String(value ?? "").trim();
+  return text && KEY_RE.test(text) && !hasConfirmationClaim(text) ? text : null;
 }
 
 function sanitizeTimestamp(value: unknown): string | null {
@@ -302,6 +325,14 @@ export function buildTriageExport(
       updated_at: tr.updated_at,
       pixel_verdict: verdict,
       pixel_status: pixelStatus,
+      pixel_tpf_source: safeTpfSource(entry.pixel_check?.tpf_source),
+      pixel_tpf_file: safeTpfFile(entry.pixel_check?.tpf_file),
+      pixel_amplitude_ppm: maybeFinite(entry.pixel_check?.amplitude_ppm),
+      pixel_amplitude_err_ppm: maybeFinite(entry.pixel_check?.amplitude_err_ppm),
+      pixel_amplitude_snr: maybeFinite(entry.pixel_check?.amplitude_snr),
+      pixel_offset_px: maybeFinite(entry.pixel_check?.offset_px),
+      pixel_offset_err_px: maybeFinite(entry.pixel_check?.offset_err_px),
+      pixel_offset_snr: maybeFinite(entry.pixel_check?.offset_snr),
       pixel_planet_confirmation: false,
       promoted: false,
       planet_confirmation: false,
@@ -339,7 +370,10 @@ export function csvSafe(value: unknown): string {
 
 export const TRIAGE_CSV_FIELDS = [
   "key", "id", "sector", "status", "note", "updated_at", "pixel_verdict",
-  "pixel_status", "promoted", "planet_confirmation", "confirmation_status", "guard",
+  "pixel_status", "pixel_tpf_source", "pixel_tpf_file", "pixel_amplitude_ppm",
+  "pixel_amplitude_err_ppm", "pixel_amplitude_snr", "pixel_offset_px",
+  "pixel_offset_err_px", "pixel_offset_snr", "promoted", "planet_confirmation",
+  "confirmation_status", "guard",
 ] as const;
 
 function csvCell(value: unknown): string {

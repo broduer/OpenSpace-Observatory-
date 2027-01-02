@@ -237,6 +237,148 @@ try {
   check(reviewOverflow.documentWidth <= reviewOverflow.viewportWidth + 1,
     `review page scrolls sideways at 390 px: scrollWidth=${reviewOverflow.documentWidth}, innerWidth=${reviewOverflow.viewportWidth}`);
 
+  // Served real single-transit fixture (real OSO-045 Sector 32 records). No
+  // page.route mock is installed here. The page must load the fixture JSON and
+  // must not request the canonical review queue.
+  const fixtureKey = "OSO-045-32-2183.132";
+  const fixtureTpf = "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits";
+  const fixtureRequests = [];
+  const captureFixtureRequests = (request) => {
+    const url = request.url();
+    if (url.includes("/fixtures/") || url.includes("/data/review_queue.json")) fixtureRequests.push(url);
+  };
+  page.on("request", captureFixtureRequests);
+  await page.goto(`${baseUrl}/review?fixture=single-transit`, { waitUntil: "networkidle" });
+  const servedFixtureText = await page.locator("main").innerText();
+  const fixtureBanner = page.getByTestId("review-fixture-banner");
+  check(await fixtureBanner.isVisible(), "served fixture page has no fixture banner");
+  check((await fixtureBanner.innerText()).toLowerCase().includes("not part of the canonical review queue"),
+    "served fixture banner does not say it is separate from the canonical queue");
+  check(servedFixtureText.includes("real OSO-045"), "served fixture banner does not name the real OSO-045 source");
+  check((await page.locator('[data-testid^="review-triage-status-"]').count()) === 1,
+    "served fixture list should show one guarded entry");
+  const fixtureCard = page.getByTestId(`review-entry-${fixtureKey}`);
+  await fixtureCard.waitFor({ state: "visible" });
+  check((await fixtureCard.innerText()).toLowerCase().includes("on target"),
+    "served fixture list card does not show the on_target pixel verdict");
+  const fixtureExportHref = await page.getByTestId("review-export-json").getAttribute("href");
+  check(fixtureExportHref === "/fixtures/single_transit/review_queue.json",
+    `served fixture JSON export link is not the fixture URL: ${fixtureExportHref}`);
+  check(fixtureRequests.some((url) => url.includes("/fixtures/single_transit/review_queue.json")),
+    "served fixture list did not request the fixture JSON");
+  check(!fixtureRequests.some((url) => url.includes("/data/review_queue.json")),
+    "served fixture list requested the canonical review queue");
+  const servedFixtureFetch = await page.evaluate(async () => {
+    const res = await fetch("/fixtures/single_transit/review_queue.json");
+    return { ok: res.ok, status: res.status, body: await res.json() };
+  });
+  check(servedFixtureFetch.ok, `served fixture fetch failed: HTTP ${servedFixtureFetch.status}`);
+  check(servedFixtureFetch.body?.fixture?.canonical_queue === false,
+    "served fixture is not labeled non-canonical");
+  check(servedFixtureFetch.body?.entries?.[0]?.pixel_check?.tpf_source === "cache"
+    && servedFixtureFetch.body?.entries?.[0]?.pixel_check?.tpf_file === fixtureTpf,
+    "served fixture does not carry the real cached TPF fields");
+
+  await page.getByTestId(`review-link-${fixtureKey}`).click();
+  await page.getByTestId("review-detail").waitFor({ state: "visible" });
+  await page.getByTestId("review-pixel-verdict").waitFor({ state: "visible" });
+  check(page.url().includes(`/review/${fixtureKey}?fixture=single-transit`),
+    `served fixture detail URL lost the fixture parameter: ${page.url()}`);
+  check(await page.getByTestId("review-fixture-banner").isVisible(),
+    "served fixture detail has no fixture banner");
+  check(await page.getByTestId("review-guard").isVisible(), "served fixture detail lacks the guard");
+  const fixtureBadge = (await page.getByTestId("review-pixel-verdict").innerText()).toLowerCase();
+  check(fixtureBadge.includes("on target"), `served fixture pixel badge mismatch: ${fixtureBadge}`);
+  check((await page.getByTestId("review-pixel-verdict-heading").innerText()).toLowerCase().includes("on target"),
+    "served fixture detail heading does not show the pixel verdict");
+  check((await page.getByTestId("review-pixel-verdict-value").innerText()).trim() === "on_target",
+    "served fixture detail raw pixel verdict is not on_target");
+  const fixturePanel = (await page.getByTestId("review-pixel-panel").innerText());
+  check(fixturePanel.toLowerCase().includes("not a planet confirmation"),
+    "served fixture pixel panel lacks the guard");
+  check(fixturePanel.includes("3,333") && fixturePanel.includes("835"),
+    `served fixture pixel panel does not show the real amplitude: ${fixturePanel}`);
+  check(fixturePanel.includes("0.053") && fixturePanel.includes("0.65"),
+    `served fixture pixel panel does not show the real centroid offset: ${fixturePanel}`);
+  check(fixturePanel.includes("61 / 61"),
+    `served fixture pixel panel does not show 61 / 61 in-transit cadences: ${fixturePanel}`);
+  check((await page.getByTestId("review-tpf-source").innerText()).trim() === "cache",
+    "served fixture detail TPF source is not cache");
+  check((await page.getByTestId("review-tpf-file").innerText()).trim() === fixtureTpf,
+    "served fixture detail TPF file is not the real Sector 32 file");
+  check((await page.getByTestId("review-promoted").innerText()).trim() === "false",
+    "served fixture detail promoted flag is not false");
+  check((await page.getByTestId("review-planet-confirmation").innerText()).trim() === "false",
+    "served fixture detail planet_confirmation flag is not false");
+  const detailSourceHref = await page.getByTestId("review-detail-source-json").getAttribute("href");
+  check(detailSourceHref === "/fixtures/single_transit/review_queue.json",
+    `served fixture detail source JSON link is not the fixture URL: ${detailSourceHref}`);
+  check(fixtureRequests.some((url) => url.includes("/fixtures/single_transit/review_queue.json")),
+    "served fixture detail did not load fixture data");
+  check(!fixtureRequests.some((url) => url.includes("/data/review_queue.json")),
+    "served fixture detail requested the canonical review queue");
+  page.off("request", captureFixtureRequests);
+
+  const [fixtureJsonDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("triage-export-json").click(),
+  ]);
+  const fixtureJsonText = fs.readFileSync(await fixtureJsonDownload.path(), "utf8");
+  const fixtureExport = JSON.parse(fixtureJsonText);
+  const fixtureRow = fixtureExport.entries?.[0] ?? {};
+  check(fixtureExport.source_payload === "review_queue.json" && fixtureRow.key === fixtureKey,
+    "served fixture triage JSON export lost the source or entry key");
+  check(fixtureRow.pixel_verdict === "on_target" && fixtureRow.pixel_status === "ok",
+    "served fixture triage JSON export changed the pixel verdict or status");
+  check(fixtureRow.pixel_tpf_source === "cache" && fixtureRow.pixel_tpf_file === fixtureTpf,
+    "served fixture triage JSON export lost the TPF source or file");
+  check(Math.abs(fixtureRow.pixel_amplitude_ppm - 3332.8296440547806) < 0.01,
+    `served fixture triage JSON export amplitude mismatch: ${fixtureRow.pixel_amplitude_ppm}`);
+  check(Math.abs(fixtureRow.pixel_offset_px - 0.05321480895054191) < 1e-5,
+    `served fixture triage JSON export offset mismatch: ${fixtureRow.pixel_offset_px}`);
+  check(fixtureRow.promoted === false && fixtureRow.planet_confirmation === false
+    && fixtureExport.counts.n_planet_confirmations === 0,
+    "served fixture triage JSON export carries a confirmation flag or count");
+  check(fixtureExport.guard_text.toLowerCase().includes("never confirms")
+    && fixtureRow.guard === "not a planet confirmation",
+    "served fixture triage JSON export lost the guard text or row guard");
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(fixtureJsonText),
+    "served fixture triage JSON export contains a positive confirmation phrase");
+
+  const [fixtureCsvDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("triage-export-csv").click(),
+  ]);
+  const fixtureCsv = fs.readFileSync(await fixtureCsvDownload.path(), "utf8");
+  const fixtureCsvLines = fixtureCsv.trim().split(/\r?\n/);
+  const fixtureCsvHeader = fixtureCsvLines[0].split(",");
+  const fixtureCsvCells = fixtureCsvLines[1].split(",");
+  const fixtureCell = (name) => fixtureCsvCells[fixtureCsvHeader.indexOf(name)];
+  check(fixtureCsvHeader.includes("pixel_tpf_source") && fixtureCsvHeader.includes("pixel_tpf_file"),
+    "served fixture triage CSV header lacks TPF fields");
+  check(fixtureCell("pixel_verdict") === "on_target" && fixtureCell("pixel_status") === "ok",
+    "served fixture triage CSV changed the pixel verdict or status");
+  check(fixtureCell("pixel_tpf_source") === "cache" && fixtureCell("pixel_tpf_file") === fixtureTpf,
+    "served fixture triage CSV lost the TPF source or file");
+  check(fixtureCell("pixel_amplitude_ppm") === "3332.8296440547806"
+    && fixtureCell("pixel_offset_px") === "0.05321480895054191",
+    "served fixture triage CSV lost the pixel amplitude or offset");
+  check(fixtureCell("promoted") === "False" && fixtureCell("planet_confirmation") === "False",
+    "served fixture triage CSV carries a confirmation flag");
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(fixtureCsv),
+    "served fixture triage CSV contains a positive confirmation phrase");
+  const fixtureDetailText = await page.locator("main").innerText();
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(fixtureDetailText),
+    "served fixture detail contains a positive planet-confirmation phrase");
+  const fixtureOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(fixtureOverflow.documentWidth <= fixtureOverflow.viewportWidth + 1,
+    `served fixture detail scrolls sideways at 390 px: scrollWidth=${fixtureOverflow.documentWidth}, innerWidth=${fixtureOverflow.viewportWidth}`);
+
+  // Synthetic fallback and hostile-payload checks use a route mock because the
+  // canonical review queue has no single-transit candidate.
   // Route-mock a synthetic single-transit candidate so the whole guard path is
   // rendered even though the canonical run has no new candidate.
   const reviewKey = "OSO-999-108-4300.000";

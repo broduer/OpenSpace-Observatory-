@@ -12,6 +12,31 @@ export { ALLOWED_PIXEL_VERDICTS };
 export const FALLBACK_GUARD =
   "Not a planet confirmation. Every entry is a follow-up target only; promoted is false and planet_confirmation is false.";
 
+export type ReviewQueueFixture = {
+  id: string;
+  href: string;
+  label: string;
+  entryKey: string;
+};
+
+// Only named, repo-served fixtures can replace the canonical review queue.
+// A query string can never point the page at an arbitrary URL.
+export const REVIEW_QUEUE_FIXTURES: Record<string, ReviewQueueFixture> = {
+  "single-transit": {
+    id: "single-transit",
+    href: "/fixtures/single_transit/review_queue.json",
+    label: "Served fixture: real OSO-045 Sector 32 single-transit data",
+    entryKey: "OSO-045-32-2183.132",
+  },
+};
+
+export function resolveReviewQueueFixture(raw: unknown): ReviewQueueFixture | null {
+  if (typeof raw !== "string") return null;
+  return Object.prototype.hasOwnProperty.call(REVIEW_QUEUE_FIXTURES, raw)
+    ? REVIEW_QUEUE_FIXTURES[raw]
+    : null;
+}
+
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,64}$/;
 
 function obj(value: unknown): Record<string, unknown> {

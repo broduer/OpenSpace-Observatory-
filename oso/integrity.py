@@ -271,6 +271,21 @@ def _scan_csv_text(text: str, label: str) -> list[str]:
     return issues
 
 
+def served_fixture_exports() -> list[Path]:
+    """Return served review/triage fixture files under web/public/fixtures."""
+    root = config.ROOT / "web" / "public" / "fixtures"
+    if not root.is_dir():
+        return []
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for pattern in EXPORT_JSON_PATTERNS + EXPORT_CSV_PATTERNS:
+        for path in sorted(root.rglob(pattern)):
+            if path.is_file() and path.resolve() not in seen:
+                seen.add(path.resolve())
+                found.append(path)
+    return found
+
+
 def export_files(results_dir: Path, web_data_dir: Path) -> list[Path]:
     found: list[Path] = []
     for directory in (results_dir, web_data_dir):
@@ -334,7 +349,9 @@ def run_checks(
             results_dir, web_data_dir, shared_names=shared_names,
         ),
         "provenance_manifest": check_manifest(results_dir, web_data_dir),
-        "export_claims": scan_export_claims(results_dir, web_data_dir),
+        "export_claims": scan_export_claims(
+            results_dir, web_data_dir, extra_paths=served_fixture_exports(),
+        ),
     }
     errors = [problem for problems in checks.values() for problem in problems]
     return {

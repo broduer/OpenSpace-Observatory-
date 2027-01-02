@@ -46,6 +46,7 @@ GUARD_SHORT = "not a planet confirmation"
 NOTE_MAX_LENGTH = 1000
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,96}$")
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,64}$")
+SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,96}$")
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
@@ -61,6 +62,31 @@ def _safe_id(value: Any) -> str:
     if SAFE_ID_RE.fullmatch(text) and not text_has_confirmation_claim(text):
         return text
     return "review-target"
+
+
+def _maybe_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _safe_tpf_source(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = "".join(ch if 32 <= ord(ch) <= 126 else " " for ch in str(value)).strip()[:120]
+    if not text or text_has_confirmation_claim(text):
+        return None
+    return text
+
+
+def _safe_tpf_file(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not SAFE_TOKEN_RE.fullmatch(text) or text_has_confirmation_claim(text):
+        return None
+    return text
 
 
 def sanitize_timestamp(value: Any) -> str | None:
@@ -220,6 +246,14 @@ def entry_rows(queue: dict[str, Any], state: dict[str, Any]) -> list[dict[str, A
             "updated_at": tr["updated_at"],
             "pixel_verdict": verdict,
             "pixel_status": pixel_status,
+            "pixel_tpf_source": _safe_tpf_source(px.get("tpf_source")),
+            "pixel_tpf_file": _safe_tpf_file(px.get("tpf_file")),
+            "pixel_amplitude_ppm": _maybe_float(px.get("amplitude_ppm")),
+            "pixel_amplitude_err_ppm": _maybe_float(px.get("amplitude_err_ppm")),
+            "pixel_amplitude_snr": _maybe_float(px.get("amplitude_snr")),
+            "pixel_offset_px": _maybe_float(px.get("offset_px")),
+            "pixel_offset_err_px": _maybe_float(px.get("offset_err_px")),
+            "pixel_offset_snr": _maybe_float(px.get("offset_snr")),
             "pixel_planet_confirmation": False,
             "promoted": False,
             "planet_confirmation": False,
@@ -270,7 +304,10 @@ def csv_safe(value: Any) -> str:
 
 TRIAGE_CSV_FIELDS = (
     "key", "id", "sector", "status", "note", "updated_at", "pixel_verdict",
-    "pixel_status", "promoted", "planet_confirmation", "confirmation_status", "guard",
+    "pixel_status", "pixel_tpf_source", "pixel_tpf_file", "pixel_amplitude_ppm",
+    "pixel_amplitude_err_ppm", "pixel_amplitude_snr", "pixel_offset_px",
+    "pixel_offset_err_px", "pixel_offset_snr", "promoted", "planet_confirmation",
+    "confirmation_status", "guard",
 )
 
 

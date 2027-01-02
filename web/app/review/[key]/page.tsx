@@ -9,9 +9,13 @@ export const metadata: Metadata = {
 
 export default async function ReviewCandidatePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ key: string }>;
+  searchParams: Promise<{ fixture?: string | string[] }>;
 }) {
   const { key } = await params;
-  return <ReviewQueueClient entryKey={key} />;
+  const query = await searchParams;
+  const fixture = Array.isArray(query.fixture) ? query.fixture[0] : query.fixture;
+  return <ReviewQueueClient entryKey={key} fixture={fixture} />;
 }

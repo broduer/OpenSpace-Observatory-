@@ -203,6 +203,41 @@ const duplicateManifest = {
 };
 check("manifest duplicate file row fails clearly", !checkPayload("manifest.json", duplicateManifest).ok);
 
+// Served real single-transit fixture: schema, guard, TPF fields and exports.
+const servedFixture = JSON.parse(
+  fs.readFileSync(path.join(root, "public", "fixtures", "single_transit", "review_queue.json"), "utf8"),
+);
+const servedFixtureCheck = checkPayload("review_queue.json", servedFixture);
+check("served single-transit fixture passes review_queue schema", servedFixtureCheck.ok,
+  servedFixtureCheck.ok ? "" : servedFixtureCheck.error);
+const servedFixtureEntry = servedFixture.entries?.[0] ?? {};
+check("served single-transit fixture is labeled non-canonical and guarded",
+  servedFixture.fixture?.canonical_queue === false
+  && servedFixture.planet_confirmation === false
+  && servedFixture.counts?.n_planet_confirmations === 0
+  && servedFixtureEntry.key === "OSO-045-32-2183.132"
+  && servedFixtureEntry.pixel_check?.verdict === "on_target"
+  && servedFixtureEntry.pixel_check?.tpf_source === "cache"
+  && servedFixtureEntry.pixel_check?.tpf_file === "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits"
+  && inspectConfirmationClaims(servedFixture).length === 0);
+const servedFixtureExport = buildTriageExport(servedFixture, defaultTriageState(), "2027-01-02T12:00:00Z");
+const servedExportRow = servedFixtureExport.entries[0] ?? {};
+check("served fixture triage export carries the real pixel check",
+  servedExportRow.pixel_verdict === "on_target"
+  && servedExportRow.pixel_status === "ok"
+  && servedExportRow.pixel_tpf_source === "cache"
+  && servedExportRow.pixel_tpf_file === "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits"
+  && Math.abs((servedExportRow.pixel_amplitude_ppm ?? 0) - 3332.8296440547806) < 1e-6
+  && Math.abs((servedExportRow.pixel_offset_px ?? 0) - 0.05321480895054191) < 1e-6
+  && servedExportRow.promoted === false
+  && servedExportRow.planet_confirmation === false
+  && inspectConfirmationClaims(servedFixtureExport).length === 0);
+const servedFixtureCsv = triageCsvText(servedFixtureExport);
+check("served fixture triage CSV carries TPF fields and no claim",
+  servedFixtureCsv.includes("pixel_tpf_source") && servedFixtureCsv.includes("pixel_tpf_file")
+  && servedFixtureCsv.includes(",cache,tess2020324010417-s0032-0000000078055898-0200-s_tp.fits,")
+  && !hasConfirmationClaim(servedFixtureCsv.split("\n")[1] ?? ""));
+
 // Guarded triage state and export: every status, cleared note, immutable pixel verdict.
 const triageQueue = {
   schema_version: 1, generated_at: "2027-01-02T12:00:00Z", planet_confirmation: false,
@@ -219,7 +254,12 @@ const triageQueue = {
     sector: 1, tc_btjd: 2.5, duration_hours: 2.0, depth_ppm: 500, snr: 8,
     flags: [], classification: "single_transit_candidate", diagnostic_only: false,
     promoted: false, planet_confirmation: false, confirmation_status: "not_a_planet_confirmation",
-    pixel_check: { verdict: "on_target", status: "ok", planet_confirmation: false },
+    pixel_check: {
+      verdict: "on_target", status: "ok", planet_confirmation: false,
+      tpf_source: "cache", tpf_file: "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
+      amplitude_ppm: 3332.8, amplitude_err_ppm: 834.8, amplitude_snr: 3.99,
+      offset_px: 0.0532, offset_err_px: 0.0818, offset_snr: 0.65,
+    },
     common_mode_map: null, common_mode_map_key: null, common_mode_map_attached: false,
     common_mode_star_count: 0, common_mode_matches_n_coincident: null,
     follow_up_status: "review_queue_only_not_promoted", guard: "not a planet confirmation",
@@ -232,6 +272,8 @@ for (const status of TRIAGE_STATUSES) {
   const exp = buildTriageExport(triageQueue, state, "2027-01-02T12:00:00Z");
   check(`triage status ${status} exports with unchanged on_target pixel verdict`,
     exp.entries[0].status === status && exp.entries[0].pixel_verdict === "on_target"
+    && exp.entries[0].pixel_tpf_source === "cache"
+    && exp.entries[0].pixel_amplitude_ppm === 3332.8
     && exp.entries[0].promoted === false && exp.entries[0].planet_confirmation === false
     && exp.counts.n_planet_confirmations === 0);
 }
@@ -279,13 +321,18 @@ const hostileQueue = {
   generated_at: "Planet confirmed",
   entries: [{
     ...triageQueue.entries[0], id: "Planet confirmed", sector: "Planet confirmed",
-    pixel_check: { verdict: "on_target", status: "No doubt: this is a planet confirmation" },
+    pixel_check: {
+      verdict: "on_target", status: "No doubt: this is a planet confirmation",
+      tpf_source: "Planet confirmed", tpf_file: "Planet confirmed", amplitude_ppm: "Planet confirmed",
+    },
   }],
 };
 const hostileQueueExport = buildTriageExport(hostileQueue, defaultTriageState(), "2027-01-02T12:00:00Z");
 const hostileRow = hostileQueueExport.entries[0];
 check("hostile queue id/status/timestamp are sanitized in triage export",
   hostileRow.id === "review-target" && hostileRow.pixel_status === "guarded"
+  && hostileRow.pixel_tpf_source === null && hostileRow.pixel_tpf_file === null
+  && hostileRow.pixel_amplitude_ppm === null
   && hostileRow.sector === null && hostileQueueExport.source_queue_generated_at === null
   && hostileRow.pixel_verdict === "on_target"
   && inspectConfirmationClaims(hostileQueueExport).length === 0);

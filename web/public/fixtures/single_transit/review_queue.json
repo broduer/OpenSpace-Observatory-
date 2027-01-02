@@ -1,0 +1,97 @@
+{
+ "schema_version": 1,
+ "generated_at": "2027-01-02T12:00:00Z",
+ "source_payload": "fixture:canonical_oso045_records",
+ "source_generated_at": null,
+ "source_secondlook_sha256": null,
+ "planet_confirmation": false,
+ "not_confirmed_note": "All review-queue entries are unconfirmed follow-up targets. New dips are not added to the canonical ranking and are never shown as planet confirmations.",
+ "guard_text": "This queue is not a planet confirmation. No entry in this review queue is a planet confirmation. Every row is a follow-up target or a diagnostic dip. A pixel verdict, including on_target, never confirms a planet.",
+ "method": "Served test fixture built with reviewqueue.build_queue from real canonical OSO-045 records (longsearch.json, single_event_pixel.json, single_event_viewer.json). Not a canonical queue export and not a planet confirmation.",
+ "counts": {
+  "n_entries": 1,
+  "n_single_transit_candidates": 1,
+  "n_single_transit_candidates_pixel_checked": 1,
+  "n_pixel_checked": 1,
+  "n_pixel_not_applicable": 0,
+  "n_pixel_not_checked": 0,
+  "n_entries_with_common_mode_map": 0,
+  "n_common_mode_map_mismatches": 0,
+  "n_maps_not_attached": 1,
+  "n_entries_truncated_in_source": 0,
+  "n_planet_confirmations": 0
+ },
+ "entries": [
+  {
+   "key": "OSO-045-32-2183.132",
+   "id": "OSO-045",
+   "tic": 78055898,
+   "star_label": "inconsistent_signal",
+   "sector": 32,
+   "tc_btjd": 2183.1320734218584,
+   "duration_hours": 2.2562557390261357,
+   "t14_days": 0.09401065579275565,
+   "depth_ppm": 2443.9805142554283,
+   "depth_err_ppm": 348.4998912969758,
+   "snr": 7.012858756310999,
+   "resid_snr": 7.281181702460229,
+   "resid_ok": null,
+   "coverage": 1.0013341096850537,
+   "centroid_hard": null,
+   "common_mode": null,
+   "n_coincident": 1,
+   "flags": [
+    "v_shaped_mild"
+   ],
+   "classification": "single_transit_candidate",
+   "diagnostic_only": false,
+   "promoted": false,
+   "planet_confirmation": false,
+   "confirmation_status": "not_a_planet_confirmation",
+   "pixel_check": {
+    "verdict": "on_target",
+    "status": "ok",
+    "note": "Single-event pixel check; this candidate is not a planet confirmation.",
+    "planet_confirmation": false,
+    "amplitude_ppm": 3332.8296440547806,
+    "amplitude_err_ppm": 834.825898996659,
+    "amplitude_snr": 3.9922451472341285,
+    "offset_px": 0.05321480895054191,
+    "offset_err_px": 0.08179900766782854,
+    "offset_snr": 0.6505556787025821,
+    "pixel_scale_arcsec": 20.364333549498,
+    "in_transit_used": 61,
+    "in_transit_expected": 61,
+    "tpf_source": "cache",
+    "tpf_file": "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits"
+   },
+   "common_mode_map": null,
+   "common_mode_map_key": null,
+   "common_mode_map_attached": false,
+   "common_mode_star_count": 0,
+   "common_mode_matches_n_coincident": null,
+   "follow_up_status": "review_queue_only_not_promoted",
+   "guard": "not a planet confirmation"
+  }
+ ],
+ "unmatched_maps": [],
+ "fixture": {
+  "id": "single-transit",
+  "canonical_queue": false,
+  "note": "Served test fixture derived from real canonical OSO-045 Sector 32 records. It is not an entry in the canonical review queue.",
+  "source_target": "TIC 78055898 (OSO-045)",
+  "source_sector": 32,
+  "source_records": [
+   "results/longsearch.json",
+   "results/single_event_pixel.json",
+   "results/single_event_viewer.json"
+  ],
+  "source_sha256": {
+   "longsearch.json": "335d1d26d63a18479f628b4422ec3bbea911f92b29163038974ef817c260739b",
+   "single_event_pixel.json": "7e1441bac65291d76569f56b4409f42708d77f8db54c08d7197f07e7da696dfd",
+   "single_event_viewer.json": "36184bcbab02dff1a96372124f9f04917d186424a111a29253c85700b6fa5287"
+  },
+  "tpf_file": "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
+  "tpf_sha256": "0c762519d64508459d021b65428bfadf2ebd70edb13b8579ca8497249cdb1607"
+ }
+}

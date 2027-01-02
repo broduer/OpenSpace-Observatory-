@@ -10,6 +10,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -172,6 +173,139 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
             self.assertEqual(integrity.scan_export_claims(results_dir, web_dir), [])
             self.assertEqual(integrity._scan_csv_text(csv_text, "review_queue.csv"), [])
 
+    def test_real_spoc_tpf_cached_single_transit_path_offline(self):
+        fixtures = pathlib.Path(__file__).resolve().parent / "fixtures" / "tpf"
+        provenance = json.loads((fixtures / "provenance.json").read_text())
+        fname = provenance["filename"]
+        fixture_tpf = fixtures / fname
+        self.assertTrue(fixture_tpf.is_file(), fixture_tpf)
+        raw = fixture_tpf.read_bytes()
+        self.assertEqual(len(raw), provenance["bytes"])
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), provenance["sha256"])
+        self.assertEqual(provenance["tic"], 78055898)
+        self.assertEqual(provenance["sector"], 32)
+        self.assertEqual(provenance["cadence_seconds"], 120.0)
+        self.assertIn("stpubdata.s3", provenance["source_url"])
+        with fits.open(fixture_tpf, memmap=True) as hdul:
+            self.assertEqual(int(hdul[0].header["TICID"]), 78055898)
+            self.assertEqual(int(hdul[0].header["SECTOR"]), 32)
+            self.assertAlmostEqual(float(hdul[1].header["TIMEDEL"]) * 86400.0, 120.0, places=6)
+            self.assertEqual(len(hdul[1].data), 18730)
+            self.assertEqual(tuple(hdul[1].data["FLUX"].shape[1:]), (11, 11))
+        event = {
+            "id": "OSO-045", "tic": 78055898, "star_label": "inconsistent_signal",
+            "sector": 32, "tc_btjd": 2183.1320734218584,
+            "duration_hours": 2.2562557390261357, "t14_days": 0.09401065579275565,
+            "depth_ppm": 2443.9805142554283, "snr": 7.012858756310999,
+            "classification": "single_transit_candidate", "flags": ["v_shaped_mild"],
+            "promoted": True, "planet_confirmation": True,
+        }
+        unflagged = {"new_events": [event], "new_long_period_candidates": []}
+        with mock.patch.object(pixel, "RAW_DIR", fixtures), \
+             mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+            self.assertEqual(pixel._local_tpf(78055898, 32), fixture_tpf)
+            checked = secondlook._attach_new_event_pixel_checks(unflagged, validated=True)
+        row = checked["new_events"][0]
+        pc = row["pixel_check"]
+        self.assertEqual(pc["verdict"], "on_target")
+        self.assertEqual(pc["status"], "ok")
+        self.assertEqual(pc["tpf_source"], "cache")
+        self.assertEqual(pc["tpf_file"], fname)
+        self.assertAlmostEqual(pc["amplitude_ppm"], 3332.83, delta=80.0)
+        self.assertAlmostEqual(pc["amplitude_snr"], 3.992, delta=0.15)
+        self.assertAlmostEqual(pc["offset_px"], 0.0532, delta=0.02)
+        self.assertAlmostEqual(pc["offset_snr"], 0.651, delta=0.1)
+        self.assertIs(row["planet_confirmation"], False)
+        self.assertIs(row["promoted"], False)
+        self.assertEqual(row["confirmation_status"], "not_a_planet_confirmation")
+        self.assertIs(pc["planet_confirmation"], False)
+        self.assertIn("not a planet confirmation", pc["note"].lower())
+
+        payload = {
+            "generated_at": "2027-01-02T12:00:00Z",
+            "unflagged_search": checked,
+            "common_mode_maps": [],
+        }
+        source = json.dumps(payload).encode("utf-8")
+        queue = reviewqueue.build_queue(
+            payload, generated_at="2027-01-02T12:00:00Z",
+            source_sha256=hashlib.sha256(source).hexdigest(),
+        )
+        self.assertEqual(queue["entries"][0]["key"], "OSO-045-32-2183.132")
+        entry = queue["entries"][0]
+        self.assertEqual(entry["pixel_check"]["verdict"], "on_target")
+        self.assertEqual(entry["pixel_check"]["tpf_source"], "cache")
+        self.assertEqual(entry["pixel_check"]["tpf_file"], fname)
+        self.assertIs(entry["planet_confirmation"], False)
+        self.assertIs(entry["promoted"], False)
+        self.assertEqual(queue["counts"]["n_single_transit_candidates_pixel_checked"], 1)
+        self.assertEqual(queue["counts"]["n_planet_confirmations"], 0)
+        exported = triage.build_export(queue, triage.default_state(), generated_at="2027-01-02T12:00:00Z")
+        erow = exported["entries"][0]
+        self.assertEqual(erow["pixel_verdict"], "on_target")
+        self.assertEqual(erow["pixel_status"], "ok")
+        self.assertEqual(erow["pixel_tpf_source"], "cache")
+        self.assertEqual(erow["pixel_tpf_file"], fname)
+        self.assertAlmostEqual(erow["pixel_amplitude_ppm"], 3332.83, delta=80.0)
+        self.assertAlmostEqual(erow["pixel_offset_px"], 0.0532, delta=0.02)
+        self.assertIs(erow["promoted"], False)
+        self.assertIs(erow["planet_confirmation"], False)
+        self.assertEqual(exported["counts"]["n_planet_confirmations"], 0)
+        self.assertEqual(integrity.find_confirmation_claims(exported), [])
+        csv_text = triage.csv_text(exported)
+        csv_row = next(csv.DictReader(io.StringIO(csv_text)))
+        self.assertEqual(csv_row["pixel_verdict"], "on_target")
+        self.assertEqual(csv_row["pixel_tpf_source"], "cache")
+        self.assertEqual(csv_row["pixel_tpf_file"], fname)
+        self.assertEqual(integrity._scan_csv_text(csv_text, "review_triage.csv"), [])
+
+    def test_served_single_transit_fixture_is_labeled_guarded_and_scanned(self):
+        fixture_path = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "web" / "public" / "fixtures" / "single_transit" / "review_queue.json"
+        )
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        self.assertIs(fixture["fixture"]["canonical_queue"], False)
+        self.assertIsNone(fixture["source_secondlook_sha256"])
+        self.assertEqual(fixture["source_payload"], "fixture:canonical_oso045_records")
+        root = pathlib.Path(__file__).resolve().parents[1]
+        for name, digest in fixture["fixture"]["source_sha256"].items():
+            self.assertEqual(
+                hashlib.sha256((root / "results" / name).read_bytes()).hexdigest(), digest, name,
+            )
+        generator = root / "tests" / "fixtures" / "build_single_transit_fixture.py"
+        rebuilt = subprocess.run(
+            [sys.executable, str(generator), "--check"], capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+        self.assertEqual(fixture["counts"]["n_entries"], 1)
+        self.assertEqual(fixture["counts"]["n_single_transit_candidates"], 1)
+        self.assertEqual(fixture["counts"]["n_planet_confirmations"], 0)
+        entry = fixture["entries"][0]
+        self.assertEqual(entry["key"], "OSO-045-32-2183.132")
+        self.assertEqual(entry["tic"], 78055898)
+        self.assertEqual(entry["sector"], 32)
+        self.assertEqual(entry["pixel_check"]["verdict"], "on_target")
+        self.assertEqual(entry["pixel_check"]["tpf_source"], "cache")
+        self.assertEqual(
+            entry["pixel_check"]["tpf_file"],
+            "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
+        )
+        self.assertIs(entry["promoted"], False)
+        self.assertIs(entry["planet_confirmation"], False)
+        self.assertEqual(integrity.find_confirmation_claims(fixture), [])
+        served = integrity.served_fixture_exports()
+        self.assertIn(fixture_path.resolve(), [path.resolve() for path in served])
+        self.assertEqual(integrity.scan_export_claims(extra_paths=served), [])
+        rows = list(csv.DictReader(io.StringIO(reviewqueue.entries_csv_text(fixture))))
+        self.assertEqual(rows[0]["pixel_verdict"], "on_target")
+        self.assertIn("tess2020324010417-s0032-0000000078055898-0200-s_tp.fits", rows[0]["pixel_check_json"])
+        with tempfile.TemporaryDirectory() as td:
+            bad = pathlib.Path(td) / "review_queue.json"
+            bad.write_text(json.dumps({**fixture, "note": "Planet confirmed"}), encoding="utf-8")
+            issues = integrity.scan_export_claims(extra_paths=[bad])
+            self.assertTrue(any("positive confirmation claim" in issue for issue in issues), issues)
+
 
 class TestGuardedTriage(unittest.TestCase):
     def test_each_status_never_changes_pixel_verdict_or_confirmation(self):
@@ -183,6 +317,7 @@ class TestGuardedTriage(unittest.TestCase):
             row = exported["entries"][0]
             self.assertEqual(row["status"], status)
             self.assertEqual(row["pixel_verdict"], "on_target")
+            self.assertEqual(row["pixel_tpf_source"], "cache")
             self.assertIs(row["promoted"], False)
             self.assertIs(row["planet_confirmation"], False)
             self.assertIs(row["pixel_planet_confirmation"], False)
@@ -244,6 +379,9 @@ class TestGuardedTriage(unittest.TestCase):
                 "pixel_check": {
                     "verdict": "on_target",
                     "status": "No doubt: this is a planet confirmation",
+                    "tpf_source": "Planet confirmed",
+                    "tpf_file": "Planet confirmed",
+                    "amplitude_ppm": "Planet confirmed",
                 },
             }],
         }
@@ -253,6 +391,9 @@ class TestGuardedTriage(unittest.TestCase):
         hostile_row = hostile_export["entries"][0]
         self.assertEqual(hostile_row["id"], "review-target")
         self.assertEqual(hostile_row["pixel_status"], "guarded")
+        self.assertIsNone(hostile_row["pixel_tpf_source"])
+        self.assertIsNone(hostile_row["pixel_tpf_file"])
+        self.assertIsNone(hostile_row["pixel_amplitude_ppm"])
         self.assertIsNone(hostile_row["sector"])
         self.assertIsNone(hostile_export["source_queue_generated_at"])
         self.assertEqual(hostile_row["pixel_verdict"], "on_target")

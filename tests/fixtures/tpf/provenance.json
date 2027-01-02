@@ -1,0 +1,23 @@
+{
+  "fixture": "TESS SPOC 2-minute target pixel file for OSO-045 (TIC 78055898), Sector 32",
+  "filename": "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
+  "target": "TIC 78055898 (OSO-045)",
+  "tic": 78055898,
+  "sector": 32,
+  "camera": 3,
+  "ccd": 1,
+  "cadence": "2-minute (120 s; TIMEDEL = 0.001388888888888889 d)",
+  "cadence_seconds": 120.0,
+  "rows": 18730,
+  "pixel_stamp": "11x11",
+  "tstart_btjd": 2174.231061094604,
+  "tstop_btjd": 2200.226959775925,
+  "source_url": "https://stpubdata.s3.us-east-1.amazonaws.com/tess/public/tid/s0032/0000/0000/7805/5898/tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
+  "mast_url": "https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:TESS/product/tess2020324010417-s0032-0000000078055898-0200-s_tp.fits",
+  "source": "MAST public TESS S3 bucket, unmodified SPOC target pixel file",
+  "fetched": "2027-01-02",
+  "fetch_note": "Copied once from the local cache populated by the OSO-045 pixel-event check. The object was checked with an HTTP HEAD request on 2027-01-02: HTTP 200, Content-Length 45889920, ETag 86311c77926679b3d8b958bb38f0afc5 (MD5 of this file). Tests read this file with network access disabled.",
+  "bytes": 45889920,
+  "sha256": "0c762519d64508459d021b65428bfadf2ebd70edb13b8579ca8497249cdb1607",
+  "md5": "86311c77926679b3d8b958bb38f0afc5"
+}

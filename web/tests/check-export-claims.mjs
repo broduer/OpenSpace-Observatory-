@@ -81,27 +81,31 @@ export function inspectCsv(text, label, issues) {
   });
 }
 
-function exportFiles(dir) {
-  if (!fs.existsSync(dir)) return [];
+const EXPORT_NAME_RE = /^review_(?:queue|triage).*\.(?:json|csv)$/;
+
+function exportFiles(dir, recursive = false) {
+  if (!dir || !fs.existsSync(dir)) return [];
   const out = [];
   for (const name of fs.readdirSync(dir).sort()) {
-    if (
-      /^review_queue.*\.json$/.test(name) ||
-      /^review_triage.*\.json$/.test(name) ||
-      /^review_queue.*\.csv$/.test(name) ||
-      /^review_triage.*\.csv$/.test(name)
-    ) {
-      const full = path.join(dir, name);
-      if (fs.statSync(full).isFile()) out.push(full);
+    const full = path.join(dir, name);
+    const stat = fs.statSync(full);
+    if (stat.isDirectory()) {
+      if (recursive) out.push(...exportFiles(full, true));
+    } else if (stat.isFile() && EXPORT_NAME_RE.test(name)) {
+      out.push(full);
     }
   }
   return out;
 }
 
-export function scanExportClaims({ resultsDir, webDir }) {
+export function scanExportClaims({ resultsDir, webDir, fixturesDir = null }) {
   const seen = new Set();
   const issues = [];
-  for (const file of [...exportFiles(resultsDir), ...exportFiles(webDir)]) {
+  for (const file of [
+    ...exportFiles(resultsDir),
+    ...exportFiles(webDir),
+    ...exportFiles(fixturesDir, true),
+  ]) {
     const real = fs.realpathSync(file);
     const key = `${file}:${real}`;
     if (seen.has(key)) continue;
@@ -128,16 +132,18 @@ if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   let resultsDir = path.join(root, "results");
   let webDir = path.join(root, "web", "public", "data");
+  let fixturesDir = path.join(root, "web", "public", "fixtures");
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--results-dir" && args[i + 1]) resultsDir = path.resolve(args[++i]);
     else if (args[i] === "--web-dir" && args[i + 1]) webDir = path.resolve(args[++i]);
+    else if (args[i] === "--fixtures-dir" && args[i + 1]) fixturesDir = path.resolve(args[++i]);
   }
-  const issues = scanExportClaims({ resultsDir, webDir });
+  const issues = scanExportClaims({ resultsDir, webDir, fixturesDir });
   if (issues.length) {
     console.error("Export claim scan failed:");
     for (const issue of issues) console.error(`  - ${issue}`);
     process.exit(1);
   }
-  console.log("Export claim scan passed: no confirmation claims or formula-leading CSV cells in review/triage exports.");
+  console.log("Export claim scan passed: no confirmation claims or formula-leading CSV cells in review/triage exports or served fixtures.");
 }
