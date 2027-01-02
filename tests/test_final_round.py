@@ -7,6 +7,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -355,6 +356,123 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
                     )
                     self.assertFalse((web_dir / "single_event_pixel.json").exists())
                     self.assertEqual(http_get.call_count, 0)
+
+    def test_tpf_without_sidecar_is_backfilled_once_and_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+            sidecar = pixel.tpf_checksum_path(tpf)
+            self.assertFalse(sidecar.exists())
+            expected = hashlib.sha256(tpf.read_bytes()).hexdigest()
+            with mock.patch.object(pixel, "_sha256_file", wraps=pixel._sha256_file) as sha, \
+                 mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                data = pixel.read_tpf(tpf)
+            self.assertGreater(data["n_clean"], 0)
+            self.assertEqual(sha.call_count, 1)
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {fname}\n")
+            self.assertEqual(pixel.verify_tpf_checksum(tpf), expected)
+
+            fname2 = "tess2026000000000-s0001-0000000000000043-0001-s_tp.fits"
+            tpf2 = raw / fname2
+            _write_synthetic_tpf(tpf2, depth=0.003, t0=2.5, n_days=6.0, seed=2)
+            sidecar2 = pixel.tpf_checksum_path(tpf2)
+            self.assertFalse(sidecar2.exists())
+            expected2 = hashlib.sha256(tpf2.read_bytes()).hexdigest()
+            with mock.patch.object(pixel, "_sha256_file", wraps=pixel._sha256_file) as sha:
+                result = pixel.backfill_tpf_checksums(raw)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["checked"], 2)
+            self.assertEqual(result["created"], 1)
+            self.assertEqual(result["verified"], 1)
+            self.assertEqual(result["failed"], 0)
+            self.assertEqual(sha.call_count, 2)
+            self.assertEqual(sidecar2.read_text(encoding="utf-8"), f"{expected2}  {fname2}\n")
+            with mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                self.assertGreater(pixel.read_tpf(tpf2)["n_clean"], 0)
+
+    def test_tpf_wrong_sidecar_hash_still_fails_without_network(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+            good = hashlib.sha256(tpf.read_bytes()).hexdigest()
+            wrong = ("0" if good[0] != "0" else "1") + good[1:]
+            sidecar = pixel.tpf_checksum_path(tpf)
+            sidecar.write_text(f"{wrong}  {fname}\n", encoding="utf-8")
+            before_bytes = tpf.read_bytes()
+            before_sidecar = sidecar.read_text(encoding="utf-8")
+            event = {
+                "id": "OSO-050", "tic": 42, "sector": 1, "tc_btjd": 2.5,
+                "duration_hours": 4.8, "t14_days": 0.2,
+            }
+            with mock.patch.object(pixel, "RAW_DIR", raw), \
+                 mock.patch.object(pixel, "http_get", side_effect=AssertionError("network fallback attempted")) as http_get:
+                with self.assertRaises(ValueError) as ctx:
+                    pixel.read_tpf(tpf)
+                self.assertIn("checksum mismatch", str(ctx.exception).lower())
+                checked = pixel.check_single_event(event, n_controls=80)
+            self.assertEqual(http_get.call_count, 0)
+            self.assertEqual(checked["status"], "error")
+            self.assertIn("checksum mismatch", checked["error"].lower())
+            self.assertEqual(checked["sectors"][0]["tpf_source"], "error")
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), before_sidecar)
+            self.assertEqual(tpf.read_bytes(), before_bytes)
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), [fname, sidecar.name])
+
+    def test_readonly_cache_does_not_corrupt_and_fails_clearly(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+            before_bytes = tpf.read_bytes()
+            before_names = sorted(p.name for p in raw.iterdir())
+            os.chmod(raw, 0o555)
+            try:
+                result = pixel.backfill_tpf_checksums(raw)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["checked"], 1)
+                self.assertEqual(result["created"], 0)
+                self.assertEqual(result["failed"], 1)
+                self.assertIn("not writable", result["errors"][0]["error"].lower())
+                with self.assertRaises(ValueError) as ctx:
+                    pixel.read_tpf(tpf)
+                self.assertIn("not writable", str(ctx.exception).lower())
+                self.assertEqual(sorted(p.name for p in raw.iterdir()), before_names)
+                self.assertEqual(tpf.read_bytes(), before_bytes)
+            finally:
+                os.chmod(raw, 0o755)
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), before_names)
+            self.assertEqual(tpf.read_bytes(), before_bytes)
+
+            result = pixel.backfill_tpf_checksums(raw)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["created"], 1)
+            sidecar = pixel.tpf_checksum_path(tpf)
+            sidecar_before = sidecar.read_bytes()
+            os.chmod(raw, 0o555)
+            try:
+                data = pixel.read_tpf(tpf)
+            finally:
+                os.chmod(raw, 0o755)
+            self.assertGreater(data["n_clean"], 0)
+            self.assertEqual(sidecar.read_bytes(), sidecar_before)
+            self.assertEqual(tpf.read_bytes(), before_bytes)
+
+    def test_backfill_reports_missing_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = pathlib.Path(td) / "missing"
+            result = pixel.backfill_tpf_checksums(missing)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["checked"], 0)
+            self.assertEqual(result["failed"], 1)
+            self.assertIn("does not exist", result["errors"][0]["error"].lower())
 
     def test_served_single_transit_fixture_is_labeled_guarded_and_scanned(self):
         fixture_path = (

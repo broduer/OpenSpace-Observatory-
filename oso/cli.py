@@ -311,6 +311,22 @@ def cmd_pixel_event(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_tpf_checksums(args: argparse.Namespace) -> None:
+    result = pixel.backfill_tpf_checksums(args.dir)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        log.info(
+            "TPF checksums in %s: %d checked, %d created, %d verified, %d failed",
+            result["directory"], result["checked"], result["created"],
+            result["verified"], result["failed"],
+        )
+        for failure in result["errors"]:
+            log.error("%s: %s", failure["file"], failure["error"])
+    if not result["ok"]:
+        raise SystemExit(1)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="oso", description="OpenSpace Observatory exoplanet search pipeline")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -471,6 +487,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--export-csv", default=None, help="write guarded triage export CSV to this path")
     p.set_defaults(func=cmd_triage)
 
+    p = sub.add_parser(
+        "tpf-checksums",
+        help="backfill or verify SHA-256 sidecars for every cached TPF",
+    )
+    p.add_argument("--dir", default=None, help="TPF cache directory (default: data/cache/pixel/raw)")
+    p.add_argument("--json", action="store_true", help="print JSON instead of text")
+    p.set_defaults(func=cmd_tpf_checksums)
+
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
@@ -507,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0
-    if args.command in ("changes", "rollback", "integrity", "triage", "manifest"):
+    if args.command in ("changes", "rollback", "integrity", "triage", "manifest", "tpf-checksums"):
         args.func(args)
         return 0
     args.func(args)

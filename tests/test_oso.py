@@ -1264,6 +1264,8 @@ class TestPixelCheck(unittest.TestCase):
                 data["POS_CORR1"][bad] = np.nan
                 data["POS_CORR2"][bad] = np.nan
                 hdul.flush()
+            # The test rewrote its synthetic TPF on purpose, so refresh its sidecar.
+            pixel.write_tpf_checksum(path)
             tpf = pixel.read_tpf(path)
             self.assertEqual(tpf["n_clean"], base_clean - 3)
             sec = pixel.measure_sector(

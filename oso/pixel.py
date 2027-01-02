@@ -148,7 +148,7 @@ def list_tpf_products(tic: int, sector: int, timeout: float = 20.0) -> list[dict
 
 
 def tpf_checksum_path(path: Path) -> Path:
-    """Return the optional SHA-256 sidecar path for a cached TPF."""
+    """Return the required SHA-256 sidecar path for a cached TPF."""
     path = Path(path)
     return path.with_name(path.name + TPF_CHECKSUM_SUFFIX)
 
@@ -161,35 +161,94 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_tpf_checksum(path: Path) -> Path:
-    """Write a SHA-256 sidecar for a cached TPF after the file is complete."""
-    path = Path(path)
+def _write_sidecar_digest(path: Path, digest: str) -> Path:
     sidecar = tpf_checksum_path(path)
-    text = f"{_sha256_file(path)}  {path.name}\n"
     tmp = sidecar.with_name(sidecar.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(sidecar)
+    try:
+        tmp.write_text(f"{digest}  {path.name}\n", encoding="utf-8")
+        tmp.replace(sidecar)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
     return sidecar
 
 
-def verify_tpf_checksum(path: Path) -> None:
-    """Check a cached TPF against its SHA-256 sidecar when the sidecar exists."""
+def write_tpf_checksum(path: Path) -> Path:
+    """Hash a cached TPF once and write its SHA-256 sidecar atomically."""
+    path = Path(path)
+    digest = _sha256_file(path)
+    return _write_sidecar_digest(path, digest)
+
+
+def verify_tpf_checksum(path: Path, *, backfill: bool = True) -> str:
+    """Verify a cached TPF on read and backfill a missing sidecar once.
+
+    A sidecar mismatch always fails. If an old cache entry has no sidecar, the
+    file is hashed once and its sidecar is written atomically; a read-only cache
+    with no sidecar fails clearly without changing any file.
+    """
     path = Path(path)
     sidecar = tpf_checksum_path(path)
-    if not sidecar.exists():
-        return
-    try:
-        parts = sidecar.read_text(encoding="utf-8").split()
-    except OSError as exc:
-        raise ValueError(f"cached TPF checksum file unreadable for {path.name}: {exc}") from exc
-    expected = parts[0].lower() if parts else ""
-    if not _SHA256_RE.fullmatch(expected):
-        raise ValueError(f"cached TPF checksum file is invalid for {path.name}")
+    if sidecar.exists():
+        try:
+            parts = sidecar.read_text(encoding="utf-8").split()
+        except OSError as exc:
+            raise ValueError(f"cached TPF checksum file unreadable for {path.name}: {exc}") from exc
+        expected = parts[0].lower() if parts else ""
+        if not _SHA256_RE.fullmatch(expected):
+            raise ValueError(f"cached TPF checksum file is invalid for {path.name}")
+        actual = _sha256_file(path)
+        if actual != expected:
+            raise ValueError(
+                f"cached TPF checksum mismatch for {path.name}: expected {expected}, got {actual}"
+            )
+        return actual
     actual = _sha256_file(path)
-    if actual != expected:
+    if not backfill:
+        raise ValueError(f"cached TPF {path.name} has no checksum sidecar")
+    try:
+        _write_sidecar_digest(path, actual)
+    except OSError as exc:
         raise ValueError(
-            f"cached TPF checksum mismatch for {path.name}: expected {expected}, got {actual}"
-        )
+            f"cached TPF {path.name} has no checksum sidecar and the cache is read-only or not writable: {exc}"
+        ) from exc
+    return actual
+
+
+def backfill_tpf_checksums(directory: Path | str | None = None) -> dict[str, Any]:
+    """Read each cached TPF once and create or verify its SHA-256 sidecar."""
+    target = Path(directory) if directory is not None else RAW_DIR
+    result: dict[str, Any] = {
+        "directory": str(target),
+        "checked": 0,
+        "created": 0,
+        "verified": 0,
+        "failed": 0,
+        "errors": [],
+        "ok": True,
+    }
+    if not target.is_dir():
+        result["failed"] = 1
+        result["errors"].append({"file": str(target), "error": "TPF cache directory does not exist"})
+        result["ok"] = False
+        return result
+    for path in sorted(target.glob("*-s_tp.fits")):
+        result["checked"] += 1
+        had_sidecar = tpf_checksum_path(path).exists()
+        try:
+            verify_tpf_checksum(path, backfill=True)
+        except (OSError, ValueError) as exc:
+            result["failed"] += 1
+            result["errors"].append({"file": path.name, "error": str(exc)})
+            continue
+        if had_sidecar:
+            result["verified"] += 1
+        else:
+            result["created"] += 1
+    result["ok"] = result["failed"] == 0
+    return result
 
 
 def _write_cached_tpf(path: Path, blob: bytes) -> None:
