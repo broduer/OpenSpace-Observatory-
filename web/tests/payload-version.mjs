@@ -1,8 +1,10 @@
 // Node test for payload schema/version checks. Run with `npm run test:payloads`.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PAYLOAD_RULES, checkPayload, checkPayloadText } from "../lib/payloadVersion.ts";
+import { HISTORY_HASHED_PAYLOADS, PAYLOAD_RULES, checkPayload, checkPayloadText } from "../lib/payloadVersion.ts";
+import { comparePayloadHashes } from "../lib/historyAlert.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = path.join(root, "public", "data");
@@ -65,7 +67,7 @@ const oldSecondlook = {
   counts: { n_repeat_targets_checked: 2 },
 };
 const oldRes = checkPayload("secondlook.json", oldSecondlook);
-check("old secondlook v1 fails with clear message", !oldRes.ok && /schema v1/.test(oldRes.error) && /v2/.test(oldRes.error), oldRes.ok ? "unexpected pass" : oldRes.error);
+check("old secondlook v1 fails with clear message", !oldRes.ok && /schema v1/.test(oldRes.error) && /v3/.test(oldRes.error), oldRes.ok ? "unexpected pass" : oldRes.error);
 check("old secondlook error names missing fields", !oldRes.ok && oldRes.missing.includes("extended_validation") && oldRes.missing.includes("common_mode_maps"));
 
 // Explicit old schema_version too.
@@ -76,8 +78,8 @@ check("explicit schema_version 1 secondlook fails", !oldExplicit.ok && /schema v
 const futureViewer = checkPayload("single_event_viewer.json", { ...legacyViewer, schema_version: 99 });
 check("newer viewer schema fails clearly", !futureViewer.ok && /newer than this dashboard supports/.test(futureViewer.error));
 
-// Missing required keys in v2 secondlook must fail clearly.
-const completeSecondlook = {
+// Older v2 secondlook (no wider extended grid) must fail clearly, not show stale numbers.
+const v2Secondlook = {
   schema_version: 2,
   thresholds_validation: {},
   extended_validation: {},
@@ -86,16 +88,75 @@ const completeSecondlook = {
   common_mode_maps: [],
   counts: {},
 };
-check("complete v2 secondlook passes", checkPayload("secondlook.json", completeSecondlook).ok);
+const v2Res = checkPayload("secondlook.json", v2Secondlook);
+check("secondlook v2 fails with clear message", !v2Res.ok && /schema v2/.test(v2Res.error) && /v3/.test(v2Res.error), v2Res.ok ? "unexpected pass" : v2Res.error);
+
+// Missing required keys in v3 secondlook must fail clearly.
+const completeSecondlook = { ...v2Secondlook, schema_version: 3 };
+check("complete v3 secondlook passes", checkPayload("secondlook.json", completeSecondlook).ok);
 const missingCounts = { ...completeSecondlook };
 delete missingCounts.counts;
 const missingRes = checkPayload("secondlook.json", missingCounts);
-check("v2 secondlook missing counts fails clearly", !missingRes.ok && /missing required fields: counts/.test(missingRes.error));
+check("v3 secondlook missing counts fails clearly", !missingRes.ok && /missing required fields: counts/.test(missingRes.error));
 
 // Wrong-type keys must fail clearly.
 const badArrays = { ...completeSecondlook, common_mode_maps: {}, repeat_checks: "none" };
 const badArraysRes = checkPayload("secondlook.json", badArrays);
-check("v2 secondlook wrong key types fail clearly", !badArraysRes.ok && badArraysRes.missing.includes("repeat_checks[]") && badArraysRes.missing.includes("common_mode_maps[]"));
+check("v3 secondlook wrong key types fail clearly", !badArraysRes.ok && badArraysRes.missing.includes("repeat_checks[]") && badArraysRes.missing.includes("common_mode_maps[]"));
+
+// Review queue schema checks.
+const goodQueue = {
+  schema_version: 1,
+  counts: { n_planet_confirmations: 0 },
+  guard_text: "This queue is not a planet confirmation.",
+  entries: [],
+};
+check("review_queue v1 passes", checkPayload("review_queue.json", goodQueue).ok);
+const badQueue = { ...goodQueue, entries: {} };
+delete badQueue.guard_text;
+const badQueueRes = checkPayload("review_queue.json", badQueue);
+check("review_queue missing guard and entries array fails clearly", !badQueueRes.ok && badQueueRes.missing.includes("guard_text") && badQueueRes.missing.includes("entries[]"));
+const oldQueue = checkPayload("review_queue.json", { ...goodQueue, schema_version: 0 });
+check("review_queue invalid schema_version fails", !oldQueue.ok && /invalid schema_version/.test(oldQueue.error));
+
+// History alert: a payload hash change without a new snapshot must trigger.
+check("history-hashed payload list includes review_queue.json", HISTORY_HASHED_PAYLOADS.includes("review_queue.json"));
+check("history-hashed payload list excludes run_history.json", !HISTORY_HASHED_PAYLOADS.includes("run_history.json"));
+const same = comparePayloadHashes(
+  { "secondlook.json": { sha256: "aaa", bytes: 10 }, "review_queue.json": { sha256: "bbb", bytes: 20 } },
+  { "secondlook.json": { sha256: "aaa", bytes: 10 }, "review_queue.json": { sha256: "bbb", bytes: 20 } },
+);
+check("matching payload hashes are in sync", same.in_sync && same.changed_payloads.length === 0);
+const changed = comparePayloadHashes(
+  { "secondlook.json": { sha256: "aaa", bytes: 10 }, "review_queue.json": { sha256: "bbb", bytes: 20 } },
+  { "secondlook.json": { sha256: "ddd", bytes: 11 }, "review_queue.json": { sha256: "bbb", bytes: 20 } },
+);
+check("changed payload hash without snapshot triggers alert",
+  !changed.in_sync && changed.changed_payloads.length === 1 && changed.changed_payloads[0] === "secondlook.json"
+  && changed.issues[0].includes("secondlook.json") && changed.issues[0].includes("ddd"));
+const noSnapshot = comparePayloadHashes(null, { "summary.json": { sha256: "ccc", bytes: 5 } }, false);
+check("missing snapshot triggers alert for visible payloads",
+  !noSnapshot.in_sync && noSnapshot.changed_payloads.includes("summary.json"));
+const missingOnDisk = comparePayloadHashes(
+  { "targets.json": { sha256: "eee", bytes: 7 } }, {},
+);
+check("missing on-disk payload triggers alert", !missingOnDisk.in_sync && missingOnDisk.changed_payloads.includes("targets.json"));
+
+// Canonical dashboard copies must match the newest run-history snapshot.
+const canonicalHistory = JSON.parse(fs.readFileSync(path.join(dataDir, "run_history.json"), "utf8"));
+const latestSnapshot = canonicalHistory.runs?.[canonicalHistory.runs.length - 1];
+const currentHashes = {};
+for (const name of HISTORY_HASHED_PAYLOADS) {
+  const full = path.join(dataDir, name);
+  if (!fs.existsSync(full)) continue;
+  const raw = fs.readFileSync(full);
+  currentHashes[name] = { sha256: crypto.createHash("sha256").update(raw).digest("hex"), bytes: raw.length };
+}
+const canonicalCompare = comparePayloadHashes(latestSnapshot?.payload_hashes, currentHashes, Boolean(latestSnapshot));
+check("canonical dashboard payloads match latest run-history snapshot", canonicalCompare.in_sync,
+  canonicalCompare.issues.join("; "));
+check("canonical latest snapshot includes review_queue.json",
+  Boolean(latestSnapshot?.payload_hashes?.["review_queue.json"]?.sha256));
 
 // Malformed JSON returns a clear parse message.
 const badJson = checkPayloadText("secondlook.json", "{not json");

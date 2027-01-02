@@ -43,12 +43,16 @@ export const PAYLOAD_RULES: Record<string, PayloadRule> = {
     minVersion: 1, currentVersion: 1, root: "object",
     requiredKeys: ["count"], requiredArrayKeys: ["planets"],
   },
+  "review_queue.json": {
+    minVersion: 1, currentVersion: 1, root: "object",
+    requiredKeys: ["counts", "guard_text"], requiredArrayKeys: ["entries"],
+  },
   "run_history.json": {
     minVersion: 1, currentVersion: 1, root: "object",
     requiredArrayKeys: ["runs"],
   },
   "secondlook.json": {
-    minVersion: 2, currentVersion: 2, root: "object",
+    minVersion: 3, currentVersion: 3, root: "object",
     requiredKeys: ["counts"],
     requiredObjectKeys: ["thresholds_validation", "extended_validation", "unflagged_search"],
     requiredArrayKeys: ["repeat_checks", "common_mode_maps"],
@@ -165,6 +169,25 @@ export function checkPayload(name: string, parsed: unknown): PayloadCheck {
   }
   return { ok: true, data: parsed, version, legacy: info.legacy, note: null };
 }
+
+// Shared payloads hashed for run-history consistency checks (excludes the history file itself).
+export const HISTORY_HASHED_PAYLOADS = [
+  "aliassearch.json",
+  "candidates.csv",
+  "candidates.json",
+  "dossiers.json",
+  "longsearch.json",
+  "pixel_check.json",
+  "recent_planets.json",
+  "review_queue.json",
+  "secondlook.json",
+  "single_event_pixel.json",
+  "single_event_viewer.json",
+  "summary.json",
+  "survey_targets_results.csv",
+  "targets.json",
+  "validation.json",
+];
 
 export function checkPayloadText(name: string, text: string): PayloadCheck {
   let parsed: unknown;

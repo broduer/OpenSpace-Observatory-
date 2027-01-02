@@ -296,17 +296,36 @@ class TestSecondLookRound(unittest.TestCase):
 
     def test_extended_grid_and_run_accept_reject_fallback(self):
         grid = extended.extended_grid()
-        self.assertEqual(len(grid["selected"]), 16)
-        self.assertEqual(len(grid["rows"]), 16)
+        self.assertEqual(len(grid["selected"]), 18)
+        self.assertEqual(len(grid["rows"]), 18)
         self.assertEqual([round(d * 24, 2) for d in grid["durations"]], [1.92, 2.88, 4.08, 6.0, 7.92, 12.0])
         self.assertEqual([round(d * 1e6) for d in grid["depths"]], [150, 300, 600, 1200, 2400])
+        self.assertEqual(len(grid["positions"]), 4)
         self.assertEqual(
             len(grid["selected"]) * len(grid["positions"]) * len(grid["durations"]) * len(grid["depths"]),
-            1440,
+            2160,
         )
         tiers = {r["noise_tier"] for r in grid["rows"]}
         self.assertEqual(tiers, {"quiet", "medium", "noisy"})
         self.assertTrue(all(r["noise_ppm"] and r["noise_ppm"] > 0 for r in grid["rows"]))
+        pinned = [r for r in grid["rows"] if r.get("source") == "pinned"]
+        random_rows = [r for r in grid["rows"] if r.get("source") == "random"]
+        self.assertEqual((len(pinned), len(random_rows)), (10, 8))
+        draw = grid["sector_draw"]
+        self.assertEqual(draw["seed"], extended.EXTENDED_RANDOM_SEED)
+        self.assertEqual(draw["population_size"], len(draw["population"]))
+        self.assertEqual(len(draw["drawn_keys"]), 8)
+        self.assertFalse(set(draw["drawn_keys"]) & set(draw["exclude_keys"]))
+        # The recorded draw reproduces the same row set on its own.
+        self.assertEqual(extended.redraw_random_keys(draw), draw["drawn_keys"])
+        self.assertEqual(extended.redraw_random_keys(draw), draw["drawn_keys"])
+        grid_again = extended.extended_grid()
+        self.assertEqual(grid_again["sector_draw"]["drawn_keys"], draw["drawn_keys"])
+        noisy_keys = [r["key"] for r in grid["rows"] if r["noise_tier"] == "noisy"]
+        self.assertEqual(len(noisy_keys), 6)
+        self.assertEqual(grid["noisy_stress_keys"], noisy_keys)
+        self.assertEqual(len(grid["noisy_stress_positions"]), 6)
+        self.assertEqual([round(d * 1e6) for d in grid["noisy_stress_depths"]], [150, 300, 600])
 
         fake_grid = {
             "selected": [(5, 1, pathlib.Path("fake")), (6, 2, pathlib.Path("fake"))],
@@ -336,7 +355,9 @@ class TestSecondLookRound(unittest.TestCase):
                 if FakePool.mode == "error":
                     raise RuntimeError("extended pool down")
                 out = []
-                for name, cfg, selected, durations, depths, positions in args:
+                for (name, cfg, selected, durations, depths, positions,
+                     stress_selected, stress_positions, stress_depths) in args:
+                    FakePool.seen_args = args
                     variant = name != "baseline"
                     summary = []
                     cells = []
@@ -364,8 +385,28 @@ class TestSecondLookRound(unittest.TestCase):
                                             "n_background_sites": 1, "n_clean": 0},
                                 },
                             })
-                    full = {"summary": summary, "cells": cells, "n_sectors": 2, "method": "fake"}
-                    slim = {"summary": summary, "n_sectors": 2, "method": "fake"}
+                    stress = None
+                    if stress_selected:
+                        stress_summary = []
+                        for depth in stress_depths:
+                            rec = 1 if variant and round(depth * 1e6) == 300 else 0
+                            stress_summary.append({
+                                "depth_ppm": depth * 1e6, "n": 12, "n_recovered": rec,
+                                "n_background": 0, "n_background_sites": 1,
+                                "rate": rec / 12, "n_clean": rec, "clean_rate": rec / 12,
+                            })
+                        stress = {
+                            "summary": stress_summary, "n_sectors": len(stress_selected),
+                            "sectors": [], "method": "fake stress",
+                            "positions_fraction": list(stress_positions),
+                            "durations_hours": [round(float(d) * 24.0, 2) for d in durations],
+                            "depths_ppm": [float(d) * 1e6 for d in stress_depths],
+                            "n_injections": sum(r["n"] for r in stress_summary), "runtime_s": 0.0,
+                        }
+                    full = {"summary": summary, "cells": cells, "n_sectors": 2, "method": "fake",
+                            "noisy_stress": stress}
+                    slim = {"summary": summary, "n_sectors": 2, "method": "fake",
+                            "noisy_stress": stress}
                     out.append((name, cfg, full, slim))
                 return out
 
@@ -384,6 +425,15 @@ class TestSecondLookRound(unittest.TestCase):
         self.assertEqual(len(ok["variant"]["by_duration"]), 2)
         self.assertFalse(rejected["accepted"])
         self.assertIn("background", rejected["comparison"]["reason"])
+        self.assertEqual(ok["grid"]["noisy_stress"]["n_sectors"], 1)
+        self.assertEqual(ok["grid"]["noisy_stress"]["positions_fraction"], list(extended.NOISY_STRESS_POSITIONS))
+        self.assertEqual(ok["grid"]["noisy_stress"]["depths_ppm"], [150.0, 300.0, 600.0])
+        self.assertEqual(ok["variant"]["noisy_stress"]["n_sectors"], 1)
+        self.assertEqual(ok["variant"]["noisy_stress"]["depths_ppm"], [150.0, 300.0, 600.0])
+        self.assertEqual(ok["baseline"]["noisy_stress"]["n_sectors"], 1)
+        # Stress args pass only noisy-sector rows, at 6 positions and 3 depths.
+        self.assertTrue(all(len(a[6]) == 1 and len(a[7]) == 6 and len(a[8]) == 3
+                            for a in FakePool.seen_args))
         self.assertFalse(failed["accepted"])
         self.assertIn("extended pool down", failed["error"])
         skipped = extended.run_extended_validation(base_cfg, None, None, grid=fake_grid)
@@ -569,8 +619,26 @@ class TestRunHistoryAndAssets(unittest.TestCase):
         idx = secondlook_changes[-1]
         after = runs[idx]["counts"]
         self.assertEqual(after.get("secondlook.n_common_mode_maps"), 12)
-        self.assertEqual(after.get("secondlook.n_extended_validation_sectors"), 16)
+        self.assertEqual(after.get("secondlook.n_extended_validation_sectors"), 18)
+        self.assertEqual(after.get("secondlook.n_extended_validation_variants_tested"), 6)
+        self.assertEqual(after.get("secondlook.n_extended_noisy_stress_sectors"), 6)
         self.assertEqual(runs[idx]["ranking"], runs[idx - 1]["ranking"])
+        self.assertIn("review_queue.json", runs[idx]["payload_hashes"])
+        self.assertIn("review_queue.json", runs[idx - 1]["payload_hashes"])
+        secondlook = json.loads((config.RESULTS_DIR / "secondlook.json").read_text())
+        draw = runs[idx]["extended_sector_draw"]
+        source_draw = secondlook["extended_validation"]["grid"]["sector_draw"]
+        self.assertEqual(draw["seed"], extended.EXTENDED_RANDOM_SEED)
+        self.assertEqual(draw["drawn_keys"], source_draw["drawn_keys"])
+        self.assertEqual(extended.redraw_random_keys(draw), draw["drawn_keys"])
+        self.assertEqual(draw["drawn_keys"], [r["key"] for r in draw["drawn"]])
+        self.assertEqual({r["key"] for r in draw["population"]},
+                         {r["key"] for r in source_draw["population"]})
+        self.assertEqual(draw["population_sha256"], source_draw["population_sha256"])
+        self.assertEqual(draw["n_random_sectors"], 8)
+        self.assertTrue(changes.history_in_sync(config.RESULTS_DIR)[0])
+        self.assertEqual(runs[-1]["payload_hashes"]["review_queue.json"]["sha256"],
+                         hashlib.sha256((config.RESULTS_DIR / "review_queue.json").read_bytes()).hexdigest())
 
     def test_docs_browser_ci_and_payload_assets(self):
         root = pathlib.Path(__file__).resolve().parents[1]
@@ -579,20 +647,24 @@ class TestRunHistoryAndAssets(unittest.TestCase):
         methods_page = " ".join((root / "web/app/methods/page.tsx").read_text().split())
         for phrase in (
             "versioned pair folder", "current` pointer", "rollback_pair", "hard kill",
-            "cross-star common-mode map", "extended validation", "16 real cached sectors",
+            "cross-star common-mode map", "extended validation", "18 real cached sectors",
             "schema_version", "payload-error-banner", "run history", "what changed",
-            "failure screenshot", "could not be tested",
+            "failure screenshot", "could not be tested", "review_queue.json", "oso rollback",
+            "oso changes", "history alert", "random-sector draw", "noisy-tier stress",
+            "rejected variant", "not a planet confirmation",
         ):
             self.assertIn(phrase.lower(), docs.lower(), f"docs/METHODS.md missing: {phrase}")
         for phrase in (
             "versioned pair folder", "cross-star common-mode map", "extended validation",
             "run history", "failure screenshot", "what changed", "schema",
-            "What could not be tested",
+            "What could not be tested", "review queue", "oso rollback", "oso changes",
+            "history alert", "random-sector draw", "not a planet confirmation",
         ):
             self.assertIn(phrase.lower(), readme.lower(), f"README.md missing: {phrase}")
         for phrase in (
             "versioned pair folder", "common-mode map", "extended validation",
-            "run history", "payload-error-banner", "could not test",
+            "run history", "payload-error-banner", "could not test", "review queue",
+            "rollback", "history alert", "not a planet confirmation",
         ):
             self.assertIn(phrase.lower(), methods_page.lower(), f"methods page missing: {phrase}")
         package = json.loads((root / "web/package.json").read_text())
@@ -600,6 +672,11 @@ class TestRunHistoryAndAssets(unittest.TestCase):
         self.assertTrue((root / "web/tests/helpers.mjs").exists())
         self.assertTrue((root / "web/lib/payloadVersion.ts").exists())
         self.assertTrue((root / "web/app/changes/page.tsx").exists())
+        self.assertTrue((root / "web/app/review/page.tsx").exists())
+        self.assertTrue((root / "web/app/review/[key]/page.tsx").exists())
+        self.assertTrue((root / "web/components/ReviewQueueClient.tsx").exists())
+        self.assertTrue((root / "web/components/CommonModeMap.tsx").exists())
+        self.assertTrue((root / "web/lib/historyAlert.ts").exists())
         helper = (root / "web/tests/helpers.mjs").read_text()
         self.assertIn("captureFailureScreenshot", helper)
         self.assertIn("fullPage: true", helper)
@@ -617,12 +694,31 @@ class TestRunHistoryAndAssets(unittest.TestCase):
         layout = (root / "web/app/layout.tsx").read_text()
         self.assertIn("payload-error-banner", layout)
         self.assertIn('role="alert"', layout)
+        self.assertIn("history-alert", layout)
+        self.assertIn("getHistoryAlert", layout)
         data_ts = (root / "web/lib/data.ts").read_text()
         self.assertIn("checkPayload", data_ts)
         self.assertIn("getPayloadHealth", data_ts)
+        self.assertIn("getHistoryAlert", data_ts)
+        self.assertIn("getReviewQueue", data_ts)
+        self.assertIn("comparePayloadHashes", data_ts)
+        payload_ts = (root / "web/lib/payloadVersion.ts").read_text()
+        self.assertIn("review_queue.json", payload_ts)
+        self.assertIn("HISTORY_HASHED_PAYLOADS", payload_ts)
+        self.assertIn("minVersion: 3", payload_ts)
+        self.assertTrue((root / "web/lib/reviewQueue.ts").exists())
+        review_tsx = (root / "web/components/ReviewQueueClient.tsx").read_text() \
+            + (root / "web/lib/reviewQueue.ts").read_text()
+        for phrase in ("review-guard", "review-pixel-verdict", "review-pixel-panel",
+                       "review-promoted", "review-planet-confirmation", "review-common-mode-map",
+                       "not a planet confirmation", "planet_confirmation: false"):
+            self.assertIn(phrase, review_tsx)
+        header_tsx = (root / "web/components/SiteHeader.tsx").read_text()
+        self.assertIn('href: "/review"', header_tsx)
         second_tsx = (root / "web/components/SecondLook.tsx").read_text()
         for phrase in ("secondlook-common-mode-maps", "secondlook-extended-validation",
-                       "secondlook-pixel-", "not a planet confirmation", "Pixel verdict"):
+                       "secondlook-pixel-", "not a planet confirmation", "Pixel verdict",
+                       "secondlook-rejected-passing", "secondlook-sector-draw", "secondlook-noisy-stress"):
             self.assertIn(phrase, second_tsx)
         changes_tsx = (root / "web/app/changes/page.tsx").read_text()
         for phrase in ("changes-ranking", "changes-counts", "changes-hashes", "payload_hashes"):
@@ -631,7 +727,9 @@ class TestRunHistoryAndAssets(unittest.TestCase):
         self.assertIn("turbopack", next_config)
         self.assertIn("root", next_config)
         phone_test_text = (root / "web/tests/ranking-phone.mjs").read_text()
-        for phrase in ("common-mode-map-", "secondlook-extended-validation", "secondlook-pixel-"):
+        for phrase in ("common-mode-map-", "secondlook-extended-validation", "secondlook-pixel-",
+                       "review-guard", "review-pixel-verdict", "review-promoted",
+                       "review-planet-confirmation", "review-common-mode-map"):
             self.assertIn(phrase, phone_test_text)
 
 

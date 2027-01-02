@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Instrument_Serif, Manrope } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
-import { getPayloadHealth } from "@/lib/data";
+import { getHistoryAlert, getPayloadHealth } from "@/lib/data";
+
+export const dynamic = "force-dynamic";
 
 const display = Instrument_Serif({
   subsets: ["latin"],
@@ -31,6 +34,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const payloadHealth = getPayloadHealth();
+  const historyAlert = getHistoryAlert();
   return (
     <html lang="en" className={`${display.variable} ${body.variable}`}>
       <body className="min-h-screen antialiased">
@@ -57,6 +61,26 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <li key={err.name}>{err.error}</li>
                   ))}
                 </ul>
+              </div>
+            </div>
+          ) : null}
+          {historyAlert.changed_payloads.length > 0 ? (
+            <div
+              role="alert"
+              data-testid="history-alert"
+              className="history-alert mx-auto max-w-7xl px-5 pt-4 sm:px-8"
+            >
+              <div className="rounded-lg border border-amber-400/40 bg-amber-950/60 px-4 py-3 text-sm text-amber-100">
+                <p className="font-semibold">
+                  Payload hash changed without a run-history snapshot:{" "}
+                  {historyAlert.changed_payloads.join(", ")}.
+                </p>
+                <p className="mt-1 text-xs text-amber-100/80 break-words">
+                  The visible payload bytes do not match the newest snapshot recorded in{" "}
+                  <code>run_history.json</code>. Run <code>oso changes --record</code> after a verified
+                  pipeline result so the dashboard and history stay in step.{" "}
+                  <Link href="/changes" className="underline underline-offset-2">View changes</Link>.
+                </p>
               </div>
             </div>
           ) : null}

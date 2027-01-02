@@ -173,6 +173,10 @@ try {
   const changesText = await page.locator("main").innerText();
   check(changesText.includes("What changed since last run"), "changes page heading is missing");
   check(!(await page.getByTestId("payload-error-banner").count()), "changes page shows a payload error banner");
+  check(!(await page.getByTestId("history-alert").count()),
+    "history alert is shown although canonical payload hashes match the newest history snapshot");
+  check((await page.getByTestId("changes-all-hashes").count()) > 0,
+    "changes page has no full payload-hash list");
   const changesMeta = page.getByTestId("changes-meta");
   check((await changesMeta.count()) > 0, "changes page has no run-history snapshot cards");
   const changesOverflow = await page.evaluate(() => ({
@@ -184,9 +188,161 @@ try {
   check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(changesText),
     "changes page contains a positive planet-confirmation phrase");
 
+  // Guarded review queue page (canonical payload has zero queued entries this run).
+  await page.goto(`${baseUrl}/review`, { waitUntil: "networkidle" });
+  check(!(await page.getByTestId("payload-error-banner").count()), "review page shows a payload error banner");
+  check(!(await page.getByTestId("history-alert").count()),
+    "history alert is shown on /review although canonical payload hashes match the newest history snapshot");
+  const reviewGuard = page.getByTestId("review-guard");
+  check(await reviewGuard.isVisible(), "review page does not show the not-a-confirmation guard");
+  check((await reviewGuard.innerText()).toLowerCase().includes("not a planet confirmation"),
+    "review guard does not state it is not a planet confirmation");
+  const reviewCounts = page.getByTestId("review-counts");
+  check(await reviewCounts.isVisible(), "review page has no queue counts");
+  const reviewExport = page.getByTestId("review-export-json");
+  check(await reviewExport.isVisible(), "review page has no JSON export link");
+  const canonicalQueueRes = await page.evaluate(async () => {
+    const res = await fetch("/data/review_queue.json");
+    return { ok: res.ok, body: await res.json() };
+  });
+  check(canonicalQueueRes.ok, "review_queue.json fetch failed");
+  const canonicalQueue = canonicalQueueRes.body;
+  check(canonicalQueue.planet_confirmation === false && canonicalQueue.counts.n_planet_confirmations === 0,
+    "canonical review queue must report zero planet confirmations");
+  const reviewText = await page.locator("main").innerText();
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(reviewText),
+    "review queue page contains a positive planet-confirmation phrase");
+  const reviewOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(reviewOverflow.documentWidth <= reviewOverflow.viewportWidth + 1,
+    `review page scrolls sideways at 390 px: scrollWidth=${reviewOverflow.documentWidth}, innerWidth=${reviewOverflow.viewportWidth}`);
+
+  // Route-mock a synthetic single-transit candidate so the whole guard path is
+  // rendered even though the canonical run has no new candidate.
+  const reviewKey = "OSO-999-108-4300.000";
+  const syntheticMap = {
+    key: reviewKey, id: "OSO-999", kind: "new_lower_threshold_dip", tic: 999,
+    sector: 108, tc_btjd: 4300.0, depth_ppm: 520.0, snr: 7.7,
+    n_coincident: 1, n_stars_mapped: 1, matches_n_coincident: true,
+    window_days: 2.4, min_stars: 3, max_depth_fraction: 0.25,
+    pool: "unflagged_secondlook_refined_events", summary: "Synthetic cross-star map",
+    stars: [{ id: "OSO-999", tic: 999, sector: 108, tc_btjd: 4300.0, offset_hours: 0.0,
+      depth_ppm: 520.0, snr: 7.7, event_origin: "unflagged_secondlook_refined_event", is_target: true }],
+  };
+  const syntheticEntry = {
+    key: reviewKey, id: "OSO-999", tic: 999, star_label: "inconsistent_signal",
+    sector: 108, tc_btjd: 4300.0, duration_hours: 2.4, t14_days: 0.1,
+    depth_ppm: 520.0, depth_err_ppm: 80.0, snr: 7.7, resid_snr: 1.1, resid_ok: true,
+    coverage: 0.9, centroid_hard: false, common_mode: true, n_coincident: 1,
+    flags: ["new_event"], classification: "single_transit_candidate", diagnostic_only: false,
+    promoted: false, planet_confirmation: false, confirmation_status: "not_a_planet_confirmation",
+    pixel_check: { verdict: "on_target", status: "ok", amplitude_ppm: 430.0,
+      amplitude_err_ppm: 120.0, amplitude_snr: 3.6, offset_px: 0.12, offset_err_px: 0.08,
+      offset_snr: 0.7, pixel_scale_arcsec: 21.0, in_transit_used: 22, in_transit_expected: 23,
+      error: null, planet_confirmation: false, note: "Single-event pixel check; not a planet confirmation." },
+    common_mode_map: syntheticMap, common_mode_map_key: reviewKey,
+    common_mode_map_attached: true, common_mode_star_count: 1,
+    common_mode_matches_n_coincident: true, follow_up_status: "review_queue_only_not_promoted",
+    guard: "not a planet confirmation",
+  };
+  const syntheticQueue = {
+    schema_version: 1, generated_at: "2027-01-02T12:00:00Z",
+    planet_confirmation: false, not_confirmed_note: "Not a planet confirmation.",
+    guard_text: "This queue is not a planet confirmation. No entry is a planet confirmation.",
+    counts: { n_entries: 1, n_single_transit_candidates: 1,
+      n_single_transit_candidates_pixel_checked: 1, n_pixel_checked: 1,
+      n_pixel_not_applicable: 0, n_pixel_not_checked: 0,
+      n_entries_with_common_mode_map: 1, n_common_mode_map_mismatches: 0,
+      n_maps_not_attached: 0, n_entries_truncated_in_source: 0, n_planet_confirmations: 0 },
+    entries: [syntheticEntry], unmatched_maps: [],
+  };
+  const hostileQueue = JSON.parse(JSON.stringify(syntheticQueue));
+  hostileQueue.entries[0].promoted = true;
+  hostileQueue.entries[0].id = "Planet confirmed";
+  hostileQueue.entries[0].star_label = "Planet confirmed";
+  hostileQueue.entries[0].pixel_check.amplitude_ppm = "Planet confirmed";
+  hostileQueue.entries[0].common_mode_map.id = "Planet confirmed";
+  hostileQueue.entries[0].common_mode_map.summary = "Planet confirmed";
+  hostileQueue.entries[0].common_mode_map.pool = "confirmed as a planet";
+  hostileQueue.entries[0].common_mode_map.stars[0].id = "Planet confirmed";
+  hostileQueue.entries[0].common_mode_map.stars[0].event_origin = "planet confirmed";
+  hostileQueue.entries[0].planet_confirmation = true;
+  hostileQueue.entries[0].confirmation_status = "confirmed_planet";
+  hostileQueue.entries[0].classification = "planet confirmed";
+  hostileQueue.entries[0].pixel_check.verdict = "planet_confirmed";
+  hostileQueue.entries[0].pixel_check.planet_confirmation = true;
+  hostileQueue.entries[0].pixel_check.note = "Planet confirmed; confirmed as a planet.";
+  hostileQueue.entries[0].flags = ["confirmed_planet"];
+  hostileQueue.entries[0].guard = "planet confirmed";
+  hostileQueue.guard_text = "Planet confirmed.";
+  hostileQueue.planet_confirmation = true;
+  hostileQueue.counts.n_planet_confirmations = 3;
+  let reviewMode = "normal";
+  await page.route("**/data/review_queue.json", async (route) => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify(reviewMode === "normal" ? syntheticQueue : hostileQueue),
+    });
+  });
+  await page.goto(`${baseUrl}/review`, { waitUntil: "networkidle" });
+  const entryCard = page.getByTestId(`review-entry-${reviewKey}`);
+  await entryCard.waitFor({ state: "visible" });
+  const entryText = (await entryCard.innerText()).toLowerCase();
+  check(entryText.includes("on target"), "synthetic candidate list card does not show the pixel verdict");
+  check(entryText.includes("not a planet confirmation"), "synthetic candidate list card lacks the guard");
+  await page.getByTestId(`review-link-${reviewKey}`).click();
+  await page.getByTestId("review-detail").waitFor({ state: "visible" });
+  await page.getByTestId("review-pixel-verdict").waitFor({ state: "visible" });
+  check(await page.getByTestId("review-guard").isVisible(), "candidate review page lacks the guard");
+  const pixelBadge = (await page.getByTestId("review-pixel-verdict").innerText()).toLowerCase();
+  check(pixelBadge.includes("on target"), `candidate review page pixel verdict mismatch: ${pixelBadge}`);
+  check((await page.getByTestId("review-pixel-verdict-heading").innerText()).toLowerCase().includes("on target"),
+    "candidate review page heading does not show the pixel verdict");
+  check((await page.getByTestId("review-pixel-panel").innerText()).toLowerCase().includes("not a planet confirmation"),
+    "pixel verdict panel lacks the not-a-confirmation guard");
+  check((await page.getByTestId("review-promoted").innerText()).trim() === "false",
+    "candidate review page promoted flag is not false");
+  check((await page.getByTestId("review-planet-confirmation").innerText()).trim() === "false",
+    "candidate review page planet_confirmation flag is not false");
+  check((await page.getByTestId("review-common-mode-map").innerText()).length > 0,
+    "candidate review page has no common-mode map block");
+  check(await page.getByTestId(`review-map-${reviewKey}`).isVisible(),
+    "candidate review page did not render the attached common-mode map");
+  const detailText = await page.locator("main").innerText();
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(detailText),
+    "candidate review page contains a positive planet-confirmation phrase");
+  const detailOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(detailOverflow.documentWidth <= detailOverflow.viewportWidth + 1,
+    `candidate review page scrolls sideways at 390 px: scrollWidth=${detailOverflow.documentWidth}, innerWidth=${detailOverflow.viewportWidth}`);
+  // A malformed hostile payload still cannot render a confirmation.
+  reviewMode = "hostile";
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByTestId("review-pixel-verdict").waitFor({ state: "visible" });
+  check((await page.getByTestId("review-promoted").innerText()).trim() === "false",
+    "hostile review payload rendered promoted true");
+  check((await page.getByTestId("review-planet-confirmation").innerText()).trim() === "false",
+    "hostile review payload rendered planet_confirmation true");
+  const hostileBadge = (await page.getByTestId("review-pixel-verdict").innerText()).toLowerCase();
+  check(hostileBadge.includes("inconclusive") && !hostileBadge.includes("planet confirmed"),
+    `hostile review payload rendered an unguarded pixel verdict: ${hostileBadge}`);
+  const hostileText = await page.locator("main").innerText();
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(hostileText),
+    "hostile review payload rendered a positive planet-confirmation phrase");
+  check((await page.getByTestId("review-guard").innerText()).toLowerCase().includes("not a planet confirmation"),
+    "hostile review payload dropped the guard");
+  check(!/planet confirmed|confirmed as a planet/i.test(hostileText),
+    "hostile review payload rendered a hostile id, label or map string");
+  check(/review-target|review target|follow_up_target|follow up target/i.test(hostileText),
+    "hostile review payload did not fall back to a safe id");
+
   check(pageErrors.length === 0, `page errors: ${pageErrors.join("; ")}`);
 
-  console.log(`phone ranking test passed: ${ranking.length} candidates at ${WIDTH}x${HEIGHT}, no horizontal overflow; changes page checked`);
+  console.log(`phone ranking test passed: ${ranking.length} candidates at ${WIDTH}x${HEIGHT}, no horizontal overflow; changes and review pages checked`);
   });
   await context.close();
 } finally {

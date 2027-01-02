@@ -8,6 +8,7 @@ const NAV = [
   { href: "/followup", label: "Follow-up", match: "/followup" },
   { href: "/#field", label: "Field map", match: "/#field" },
   { href: "/worlds", label: "New worlds", match: "/worlds" },
+  { href: "/review", label: "Review", match: "/review" },
   { href: "/changes", label: "Changes", match: "/changes" },
   { href: "/methods", label: "Method", match: "/methods" },
 ];

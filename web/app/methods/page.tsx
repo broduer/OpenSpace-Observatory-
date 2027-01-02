@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getSecondLook, getSingleEventPixel, getSummary, getValidation } from "@/lib/data";
+import { getAliasSearch, getDossiers, getLongSearch, getPixelCheck, getReviewQueue, getSecondLook, getSingleEventPixel, getSummary, getValidation } from "@/lib/data";
 import { PixelCheckCard, PixelVerdictBadge } from "@/components/PixelCheck";
 import { MultiYearValidation } from "@/components/MultiYearValidation";
 import {
@@ -120,6 +120,7 @@ export default function MethodsPage() {
   const pixelCandidates = pixelCheck?.candidates ?? [];
   const longSearch = getLongSearch();
   const secondLook = getSecondLook();
+  const reviewQueue = getReviewQueue();
   const aliasSearch = getAliasSearch();
   const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
   const aliasUnresolved = aliasSearch?.stars.filter((s) => s.outcome === "unresolved") ?? [];
@@ -720,28 +721,47 @@ export default function MethodsPage() {
                     This round: pair writes use a versioned pair folder and one `current` pointer, tested with a
                     hard kill between copies and at the pointer switch, rollback, legacy migration and mismatch
                     repair (untested: real power loss, non-atomic filesystems, a Windows checkout without symlink
-                    permission and two racing writers). Cross-star common-mode maps:{" "}
+                    permission and two racing writers). `oso rollback &lt;payload&gt;` switches one payload pair back
+                    one version, verifies the pair, appends a run history snapshot for the rolled-back state, and
+                    restores the old pair if any step fails; `run_history.json` is append-only and cannot be rolled
+                    back. `oso changes` prints the SHA-256 hash of every payload, what changed since the previous
+                    snapshot, and an out-of-step warning; the dashboard layout shows a history alert when a payload
+                    hash differs from the newest snapshot. Cross-star common-mode maps:{" "}
                     {secondLook.common_mode_maps.length} maps (10 new lower-threshold dips and 2 excluded similar
                     dips), all matching the reported coincidence count; a count match does not prove a physical
-                    common source. Extended validation: {secondLook.extended_validation.grid.n_sectors} real
-                    sectors, {secondLook.extended_validation.grid.durations_hours.length} durations and{" "}
-                    {secondLook.extended_validation.grid.depths_ppm.length} depths ({" "}
-                    {fmtNum(secondLook.extended_validation.grid.n_injections_per_config)} injections per config),
-                    accepted: {secondLook.extended_validation.accepted ? "yes" : "no"} ({" "}
-                    {secondLook.extended_validation.comparison.decision}: {" "}
-                    {secondLook.extended_validation.comparison.reason}); extra sectors are hand-picked, only
-                    baseline and the selected variant run, and recovery is low in the noisy tier and at 150 ppm.
-                    Every new event has
-                    `planet_confirmation: false`, `promoted: false` and a pixel verdict: single-transit
-                    candidates run the single-event pixel check, other events show `not_applicable`. The real
-                    pixel path for a new single-transit candidate was mocked because none was found. Payload schema
-                    checks (`web/lib/payloadVersion.ts`) make an old or malformed payload fail with a clear
+                    common source. Review queue: `review_queue.json` exports{" "}
+                    {reviewQueue?.counts.n_entries ?? 0} new dip(s), {" "}
+                    {reviewQueue?.counts.n_single_transit_candidates ?? 0} single-transit candidate(s), with{" "}
+                    {reviewQueue?.counts.n_entries_with_common_mode_map ?? 0} attached common-mode map(s); every row
+                    forces `promoted: false`, `planet_confirmation: false`, a guard, and a pixel verdict block.
+                    Widened extended validation: {secondLook.extended_validation.grid.n_sectors} real cached sectors
+                    (10 pinned plus {secondLook.extended_validation.grid.n_random_sectors ?? "random"} drawn with
+                    fixed seed {secondLook.extended_validation.grid.sector_draw?.seed ?? "—"}),{" "}
+                    {secondLook.extended_validation.grid.positions_fraction.length} positions, {" "}
+                    {secondLook.extended_validation.grid.durations_hours.length} durations, {" "}
+                    {secondLook.extended_validation.grid.depths_ppm.length} depths and{" "}
+                    {secondLook.extended_validation.grid.n_variants_tested ?? "all"} variants (baseline, selected and
+                    rejected), plus a noisy-tier stress pass over{" "}
+                    {secondLook.extended_validation.grid.noisy_stress?.n_sectors ?? 0} noisy sectors at{" "}
+                    {secondLook.extended_validation.grid.noisy_stress?.positions_fraction?.length ?? 0} positions and{" "}
+                    {secondLook.extended_validation.grid.noisy_stress?.depths_ppm?.join("/") ?? "150/300/600"} ppm.
+                    The pinned grid alone selects the variant; rejected variants passing the wider grid:{" "}
+                    {(secondLook.extended_validation.rejected_variants_passing_extended ?? []).join(", ") || "none"}.
+                    Accepted: {secondLook.extended_validation.accepted ? "yes" : "no"} ({" "}
+                    {secondLook.extended_validation.comparison.decision}:{" "}
+                    {secondLook.extended_validation.comparison.reason}). The draw (seed, population SHA-256, drawn
+                    keys and rows) is stored in the payload and in each run history snapshot so the same row set can
+                    be redrawn. Every new event has `planet_confirmation: false`, `promoted: false` and a pixel
+                    verdict: single-transit candidates run the single-event pixel check and open a separate guarded
+                    review page (`/review`, `/review/[key]`) that always shows the pixel verdict and the
+                    not-a-confirmation guard; other events show `not_applicable`. The real TPF pixel path for a new
+                    single-transit candidate was mocked in tests because this run found none. The review page was
+                    checked in a browser with a route-mocked candidate and a malformed confirmation payload. Payload
+                    schema checks (`web/lib/payloadVersion.ts`) make an old or malformed payload fail with a clear
                     `payload-error-banner` instead of showing a wrong number; only top-level keys are checked, and
-                    old secondlook payloads must be regenerated. `oso/changes.py` records run history for the
-                    "what changed since last run" page (ranking, counts, payload hashes; 20 runs kept); the page
-                    compares the two newest snapshots, and browser checks only confirm it loads at phone width.
-                    Browser tests save a full-page failure screenshot to `web/test-results/`, uploaded by CI with
-                    the server log; GitHub Actions itself was not run here.
+                    old secondlook payloads (v2 and older) must be regenerated to v3. Browser tests save a
+                    full-page failure screenshot to `web/test-results/`, uploaded by CI with the server log; GitHub
+                    Actions itself was not run here.
                   </p>
                 )}
                 {lsIntegrity && (
@@ -759,12 +779,14 @@ export default function MethodsPage() {
                   checks the ranking panel layout, coverage chips, score range and the `/changes` page, and
                   `npm run test:viewer` checks both viewer pages in desktop Chromium, but no other browsers or very
                   small screens; the pinned lower-threshold validation covers 10 pinned sectors and its injection
-                  grid, while extended validation covers 16 real cached sectors, 6 durations and 5 depths selected
-                  by hand, with low recovery in the noisy tier and at 150 ppm; the unflagged re-search covers only
-                  the 193 unflagged survey stars in Sectors 108–109, the new-candidate pixel path was tested with a
-                  mocked checker because no new single-transit candidate was found, the payload-error banner was
-                  not viewed against a corrupt payload in a browser, and the CI screenshot upload was checked by
-                  workflow content only.
+                  grid, while widened extended validation covers 18 real cached sectors (10 pinned plus 8 drawn with
+                  a fixed seed, recorded for redraw), 4 positions, 6 durations and 5 depths, all pinned variants
+                  (including rejected ones) and a noisy-tier stress pass, with low recovery expected in the noisy
+                  tier and at 150 ppm; the flagged and unflagged candidate pixel path was tested with a mocked
+                  checker because no new single-transit candidate was found, rollback was tested with simulated
+                  failures but not a real disk fault, the review page was tested in Chromium with a mocked queue
+                  payload, the payload-error banner was not viewed against a corrupt payload in a browser, and the
+                  CI screenshot upload was checked by workflow content only.
                 </p>
               </div>
             </div>

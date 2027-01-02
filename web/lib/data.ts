@@ -1,6 +1,8 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { PAYLOAD_RULES, checkPayload } from "./payloadVersion";
+import { HISTORY_HASHED_PAYLOADS, PAYLOAD_RULES, checkPayload } from "./payloadVersion";
+import { comparePayloadHashes } from "./historyAlert";
 import type {
   AliasSearchPayload,
   Candidate,
@@ -12,6 +14,7 @@ import type {
   PixelCandidate,
   PixelCheckPayload,
   RecentPlanetsPayload,
+  ReviewQueuePayload,
   RunHistoryPayload,
   SecondLookPayload,
   SingleEventPixelPayload,
@@ -25,43 +28,61 @@ function dataPath(name: string): string {
 }
 
 export type PayloadHealthError = { name: string; error: string };
-const payloadErrors: PayloadHealthError[] = [];
-const checkedNames = new Set<string>();
-const cache = new Map<string, unknown>();
+const payloadErrors = new Map<string, PayloadHealthError>();
+const cache = new Map<string, { stamp: string; data: unknown; error?: PayloadHealthError }>();
 
 function loadValidatedPayload(name: string): unknown | null {
-  if (checkedNames.has(name)) {
-    return cache.has(`payload:${name}`) ? cache.get(`payload:${name}`) : null;
-  }
-  checkedNames.add(name);
+  const file = dataPath(name);
+  let stamp: string;
   try {
-    const raw = fs.readFileSync(dataPath(name), "utf8");
+    const stat = fs.statSync(file);
+    stamp = `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    cache.delete(name);
+    payloadErrors.set(name, {
+      name,
+      error: `${name} is missing or cannot be read from public/data. Run the pipeline to generate it.`,
+    });
+    return null;
+  }
+  const hit = cache.get(name);
+  if (hit && hit.stamp === stamp) {
+    if (hit.error) payloadErrors.set(name, hit.error);
+    else payloadErrors.delete(name);
+    return hit.data;
+  }
+  try {
+    const raw = fs.readFileSync(file, "utf8");
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch (err) {
-      payloadErrors.push({
+      const error = {
         name,
         error: `${name} is not valid JSON (${err instanceof Error ? err.message : String(err)}). Re-run the pipeline or rebuild the dashboard.`,
-      });
-      cache.set(`payload:${name}`, null);
+      };
+      payloadErrors.set(name, error);
+      cache.set(name, { stamp, data: null, error });
       return null;
     }
     const check = checkPayload(name, parsed);
     if (!check.ok) {
-      payloadErrors.push({ name, error: check.error });
+      const error = { name, error: check.error };
+      payloadErrors.set(name, error);
       console.error(`[payload] ${check.error}`);
-      cache.set(`payload:${name}`, null);
+      cache.set(name, { stamp, data: null, error });
       return null;
     }
-    cache.set(`payload:${name}`, check.data);
+    payloadErrors.delete(name);
+    cache.set(name, { stamp, data: check.data });
     return check.data;
   } catch {
-    payloadErrors.push({
+    const error = {
       name,
       error: `${name} is missing or cannot be read from public/data. Run the pipeline to generate it.`,
-    });
-    cache.set(`payload:${name}`, null);
+    };
+    payloadErrors.set(name, error);
+    cache.set(name, { stamp, data: null, error });
     return null;
   }
 }
@@ -70,12 +91,16 @@ function readJson<T>(name: string): T | null {
   return loadValidatedPayload(name) as T | null;
 }
 
-// Validated payloads are cached once per server process under `payload:<name>`.
-// Restart the dev server (or rebuild) after a pipeline run.
+// Validated payloads are cached by file mtime and size, so a force-dynamic
+// request sees a pipeline run without a server restart; changes invalidate.
 
 export function getPayloadHealth(): { errors: PayloadHealthError[]; checked: string[] } {
-  for (const name of Object.keys(PAYLOAD_RULES)) loadValidatedPayload(name);
-  return { errors: [...payloadErrors], checked: Object.keys(PAYLOAD_RULES) };
+  const names = Object.keys(PAYLOAD_RULES);
+  for (const name of names) loadValidatedPayload(name);
+  return {
+    errors: names.map((name) => payloadErrors.get(name)).filter((e): e is PayloadHealthError => Boolean(e)),
+    checked: names,
+  };
 }
 
 export function getSummary(): Summary | null {
@@ -128,6 +153,75 @@ export function getDossiers(): DossierPayload | null {
 
 export function getRunHistory(): RunHistoryPayload | null {
   return readJson<RunHistoryPayload>("run_history.json");
+}
+
+export function getReviewQueue(): ReviewQueuePayload | null {
+  return readJson<ReviewQueuePayload>("review_queue.json");
+}
+
+export type HistoryAlert = {
+  in_sync: boolean;
+  issues: string[];
+  changed_payloads: string[];
+  latest_recorded_at: string | null;
+};
+
+const hashCache = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+
+function visiblePayloadHashes(): Record<string, { sha256: string; bytes: number }> {
+  const out: Record<string, { sha256: string; bytes: number }> = {};
+  for (const name of HISTORY_HASHED_PAYLOADS) {
+    const full = dataPath(name);
+    try {
+      const stat = fs.statSync(full);
+      if (!stat.isFile()) continue;
+      let cached = hashCache.get(full);
+      if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
+        const raw = fs.readFileSync(full);
+        cached = {
+          mtimeMs: stat.mtimeMs,
+          size: raw.length,
+          sha256: crypto.createHash("sha256").update(raw).digest("hex"),
+        };
+        hashCache.set(full, cached);
+      }
+      out[name] = { sha256: cached.sha256, bytes: cached.size };
+    } catch {
+      // A missing payload is reported by the payload health check, not here.
+    }
+  }
+  return out;
+}
+
+// Compare the visible dashboard payload bytes with the newest recorded history
+// snapshot. Re-read run_history.json and stat each payload on every call so a
+// payload changed on disk without a new snapshot raises the dashboard alert
+// without a server restart. Hashes are cached by mtime and size.
+export function getHistoryAlert(): HistoryAlert {
+  let history: RunHistoryPayload | null = null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(dataPath("run_history.json"), "utf8"));
+    const check = checkPayload("run_history.json", parsed);
+    if (check.ok) history = check.data as RunHistoryPayload;
+  } catch {
+    history = null;
+  }
+  const current = visiblePayloadHashes();
+  if (!history) {
+    return {
+      in_sync: false,
+      issues: ["run_history.json is missing or invalid, so no history snapshot matches the visible payloads"],
+      changed_payloads: Object.keys(current).sort(),
+      latest_recorded_at: null,
+    };
+  }
+  const runs = history.runs ?? [];
+  const latest = runs.length ? runs[runs.length - 1] : null;
+  const comparison = comparePayloadHashes(latest?.payload_hashes, current, Boolean(latest));
+  return {
+    ...comparison,
+    latest_recorded_at: latest?.recorded_at ?? null,
+  };
 }
 
 export function getPixelCandidate(id: string): PixelCandidate | null {

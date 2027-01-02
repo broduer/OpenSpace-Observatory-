@@ -33,12 +33,12 @@ from typing import Any
 
 import numpy as np
 
-from . import commonmode, config, extended, longsearch, payloads, pixel
+from . import commonmode, config, extended, longsearch, payloads, pixel, reviewqueue
 from .utils import json_clean, utc_now_iso
 
 log = logging.getLogger("oso")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 METHOD = (
     "Second-look pass on ranked single events. Repeat check: scan Sectors 108 and 109 "
     "for OSO-273 and OSO-045 with the same detrending, matched filter and multi-duration "
@@ -46,7 +46,12 @@ METHOD = (
     "with the primary event. Lower-threshold search: test lower pool and detection SNR "
     "variants on the same 10 pinned sectors and injection grid; accept only variants that "
     "do not raise background coincidences or background sites at any depth, do not lower "
-    "300-600-1200 ppm recovery, and raise recovery at one of those depths. Search the 193 "
+    "300-600-1200 ppm recovery, and raise recovery at one of those depths. Retest the "
+    "baseline, the selected variant and every rejected variant on a wider extended grid: "
+    "18 real cached sectors (10 pinned plus 8 drawn at random with a fixed seed), 4 positions, "
+    "6 durations and 5 depths, plus a noisy-tier stress pass at 6 positions and depths "
+    "150/300/600 ppm. The pinned grid alone selects the variant; any rejected variant that "
+    "passes the extended grid is reported plainly and stays rejected. Search the 193 "
     "unflagged stars with the selected validated variant; if none passes, run the mildest "
     "lower-threshold variant as diagnostic-only output that is never promoted. All rows "
     "are dips or follow-up targets, never planet confirmations."
@@ -565,9 +570,14 @@ def _input_signature(long_payload: dict[str, Any]) -> dict[str, Any]:
         "repeat_dedupe_days": REPEAT_DEDUPE_DAYS,
         "repeat_target_ids": list(REPEAT_TARGET_IDS),
         "schema_version": SCHEMA_VERSION,
-        "extended_sectors": list(extended.EXTRA_VALIDATION_SECTORS),
+        "extended_seed": extended.EXTENDED_RANDOM_SEED,
+        "extended_random_sectors": extended.EXTENDED_RANDOM_SECTOR_COUNT,
         "extended_durations": list(extended.EXTRA_VALIDATION_DURATIONS),
         "extended_depths": list(extended.EXTENDED_DEPTHS),
+        "extended_positions": list(extended.EXTENDED_POSITIONS),
+        "extended_noisy_stress_positions": list(extended.NOISY_STRESS_POSITIONS),
+        "extended_noisy_stress_depths": list(extended.NOISY_STRESS_DEPTHS),
+        "extended_rejected_variants_tested": True,
         "coincidence_window_days": longsearch.COINCIDENCE_WINDOW_DAYS,
         "coincidence_min_stars": longsearch.COINCIDENCE_MIN_STARS,
         "coincidence_max_depth": longsearch.COINCIDENCE_MAX_DEPTH,
@@ -594,6 +604,14 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
                     and cached.get("method") == METHOD
                     and cached.get("input_signature") == signature):
                 payloads.sync_pair(out_path, _web_path())
+                queue_results = config.RESULTS_DIR / reviewqueue.PAYLOAD_NAME
+                queue_web = config.WEB_DATA_DIR / reviewqueue.PAYLOAD_NAME
+                if reviewqueue.queue_matches_secondlook(out_path, queue_results):
+                    payloads.sync_pair(queue_results, queue_web)
+                else:
+                    reviewqueue.write_from_secondlook_file(
+                        out_path, generated_at=cached.get("generated_at")
+                    )
                 log.info("Using existing %s; pass --force to rerun", out_path)
                 return cached
         except Exception:
@@ -610,7 +628,8 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
     validation = _validate_lower_thresholds(base_cfg, baseline_summary)
     log.info("  secondlook: extended validation of the selected threshold on more sectors and durations")
     extended_validation = extended.run_extended_validation(
-        base_cfg, validation["selected"], validation["selected_config"]
+        base_cfg, validation["selected"], validation["selected_config"],
+        variants=validation["variants"],
     )
     pinned_selected = validation["selected"] is not None
     validated = bool(pinned_selected and extended_validation.get("accepted"))
@@ -652,11 +671,14 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
             )
     else:
         unflagged["status"] = "validated_lower_threshold_not_promoted"
+        ext_grid = extended_validation.get("grid") or {}
         unflagged["note"] = (
             f"Variant {validation['selected']} passed the 10-sector pinned grid and the extended "
-            f"validation ({extended_validation.get('grid', {}).get('n_sectors', 0)} sectors, "
-            "6 durations, 5 depths). New dips are reported as follow-up targets and are not added "
-            "to the canonical ranking."
+            f"validation ({ext_grid.get('n_sectors', 0)} sectors, "
+            f"{len(ext_grid.get('positions_fraction') or [])} positions, "
+            f"{len(ext_grid.get('durations_hours') or [])} durations, "
+            f"{len(ext_grid.get('depths_ppm') or [])} depths). New dips are reported as "
+            "follow-up targets and are not added to the canonical ranking."
         )
     log.info("  secondlook: repeat checks for %s", ", ".join(REPEAT_TARGET_IDS))
     repeat_checks: list[dict[str, Any]] = []
@@ -694,6 +716,15 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
         )),
         "n_extended_validation_sectors": int(extended_validation.get("grid", {}).get("n_sectors") or 0),
         "n_extended_validation_accepted": 1 if extended_validation.get("accepted") else 0,
+        "n_extended_validation_variants_tested": int(
+            extended_validation.get("grid", {}).get("n_variants_tested") or 0
+        ),
+        "n_extended_validation_rejected_passing": len(
+            extended_validation.get("rejected_variants_passing_extended") or []
+        ),
+        "n_extended_noisy_stress_sectors": int(
+            (extended_validation.get("grid", {}).get("noisy_stress") or {}).get("n_sectors") or 0
+        ),
     }
     payload = json_clean({
         "schema_version": SCHEMA_VERSION,
@@ -720,6 +751,10 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
         log.info("Limited secondlook written to %s (canonical results untouched)", dest)
         return payload
     payloads.write_pair_atomic(out_path, _web_path(), text)
+    reviewqueue.write_queue(
+        payload, generated_at=payload["generated_at"],
+        source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    )
     log.info(
         "Secondlook wrote %d repeat checks and unflagged search (%s): %s",
         counts["n_repeat_targets_checked"], unflagged["status"], counts,

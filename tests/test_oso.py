@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import pathlib
@@ -5820,7 +5821,7 @@ class TestDataIntegrity(unittest.TestCase):
         self.assertEqual(path.read_bytes(), web_path.read_bytes())
         p = json.loads(path.read_text())
         self.assertIn("secondlook.json", payloads.SHARED_PAYLOAD_NAMES)
-        self.assertEqual(p["schema_version"], 2)
+        self.assertEqual(p["schema_version"], 3)
         self.assertFalse(p["planet_confirmation"])
         self.assertIn("planet confirmation", p["not_confirmed_note"].lower())
         self.assertIn("none is a planet confirmation", p["not_confirmed_note"].lower())
@@ -5867,10 +5868,42 @@ class TestDataIntegrity(unittest.TestCase):
         self.assertTrue(ext["accepted"])
         self.assertEqual(ext["selected"], "det_6.75")
         self.assertIsNone(ext["error"])
-        self.assertEqual(ext["grid"]["n_sectors"], 16)
+        self.assertEqual(ext["grid"]["n_sectors"], 18)
+        self.assertEqual(ext["grid"]["n_pinned_sectors"], 10)
+        self.assertEqual(ext["grid"]["n_random_sectors"], 8)
+        self.assertEqual(len(ext["grid"]["positions_fraction"]), 4)
         self.assertEqual(ext["grid"]["durations_hours"], [1.92, 2.88, 4.08, 6.0, 7.92, 12.0])
         self.assertEqual(ext["grid"]["depths_ppm"], [150.0, 300.0, 600.0, 1200.0, 2400.0])
-        self.assertEqual(ext["grid"]["n_injections_per_config"], 1440)
+        self.assertEqual(ext["grid"]["n_injections_per_config"], 2160)
+        self.assertEqual(ext["grid"]["n_variants_tested"], 6)
+        draw = ext["grid"]["sector_draw"]
+        self.assertEqual(draw["seed"], extended.EXTENDED_RANDOM_SEED)
+        self.assertEqual(len(draw["drawn_keys"]), 8)
+        self.assertGreater(len(draw["population"]), 8)
+        self.assertEqual(len({r["key"] for r in draw["population"]}), len(draw["population"]))
+        self.assertFalse(set(draw["exclude_keys"]) & set(draw["drawn_keys"]))
+        self.assertEqual(extended.redraw_random_keys(draw), draw["drawn_keys"])
+        self.assertEqual({r["key"] for r in ext["grid"]["sectors"]
+                          if r["source"] == "random"}, set(draw["drawn_keys"]))
+        stress = ext["grid"]["noisy_stress"]
+        self.assertEqual(stress["n_sectors"], 6)
+        self.assertEqual(len(stress["positions_fraction"]), 6)
+        self.assertEqual(stress["depths_ppm"], [150.0, 300.0, 600.0])
+        self.assertEqual(stress["n_injections_per_config"], 648)
+        self.assertIn("is the only variant accepted on both grids", ext["rejected_variant_note"])
+        self.assertEqual(ext["rejected_variants_passing_extended"], [])
+        self.assertEqual(len(ext["rejected_variants"]), 4)
+        self.assertEqual(len(ext["variants"]), 5)
+        self.assertEqual({v["name"] for v in ext["variants"]} - {"det_6.75"},
+                         {v["name"] for v in ext["rejected_variants"]})
+        self.assertEqual(len(ext["baseline"]["summary"]), 5)
+        self.assertEqual(len(ext["baseline"]["noisy_stress"]["summary"]), 3)
+        for v in ext["variants"] + [ext["baseline"]]:
+            self.assertIn("noisy_stress", v)
+            self.assertEqual(len(v["noisy_stress"]["summary"]), 3)
+            self.assertEqual(len(v["summary"]), 5)
+            self.assertEqual(len(v["by_noise_tier"]), 15)
+            self.assertEqual(len(v["by_duration"]), 6)
         tiers = {r["noise_tier"] for r in ext["grid"]["sectors"]}
         self.assertEqual(tiers, {"quiet", "medium", "noisy"})
         self.assertTrue(all(r["noise_ppm"] and r["noise_ppm"] > 300 for r in ext["grid"]["sectors"]))
@@ -5883,8 +5916,12 @@ class TestDataIntegrity(unittest.TestCase):
         self.assertEqual(unflagged["status"], "validated_lower_threshold_not_promoted")
         self.assertTrue(unflagged["extended_validation_passed"])
         self.assertEqual(unflagged["n_new_single_dips_pixel_checked"], 0)
-        self.assertEqual(p["counts"]["n_extended_validation_sectors"], 16)
+        self.assertEqual(p["counts"]["n_extended_validation_sectors"], 18)
         self.assertEqual(p["counts"]["n_extended_validation_accepted"], 1)
+        self.assertEqual(p["counts"]["n_extended_validation_variants_tested"], 6)
+        self.assertEqual(p["counts"]["n_extended_noisy_stress_sectors"], 6)
+        self.assertEqual(p["counts"]["n_extended_validation_rejected_passing"],
+                         len(ext["rejected_variants_passing_extended"]))
         self.assertEqual(p["counts"]["n_new_single_dips_pixel_checked"], 0)
         maps = p["common_mode_maps"]
         self.assertEqual(len(maps), 12)
@@ -5924,6 +5961,37 @@ class TestDataIntegrity(unittest.TestCase):
         self.assertTrue(any(e["common_mode"] and e["similar_to_primary"] for e in checks["OSO-273"]["events"]))
         self.assertEqual(p["counts"]["n_repeat_targets_checked"], 2)
         self.assertEqual(p["counts"]["n_lower_threshold_variants_accepted"], 1)
+        # Guarded review queue export: every new dip with its map and pixel guard.
+        q_path = config.RESULTS_DIR / "review_queue.json"
+        q_web = config.WEB_DATA_DIR / "review_queue.json"
+        self.assertTrue(q_path.exists() and q_web.exists())
+        self.assertEqual(q_path.read_bytes(), q_web.read_bytes())
+        self.assertTrue(q_path.is_symlink() and q_web.is_symlink())
+        q = json.loads(q_path.read_text())
+        self.assertEqual(q["schema_version"], 1)
+        self.assertIs(q["planet_confirmation"], False)
+        self.assertIn("not a planet confirmation", q["guard_text"].lower())
+        self.assertEqual(q["counts"]["n_entries"], len(unflagged["new_events"]))
+        self.assertEqual(q["counts"]["n_planet_confirmations"], 0)
+        self.assertEqual(q["counts"]["n_entries_with_common_mode_map"], len(unflagged["new_events"]))
+        self.assertEqual(q["counts"]["n_common_mode_map_mismatches"], 0)
+        self.assertEqual(q["counts"]["n_single_transit_candidates"], 0)
+        self.assertEqual(q["source_secondlook_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        for entry in q["entries"]:
+            self.assertIs(entry["promoted"], False)
+            self.assertIs(entry["planet_confirmation"], False)
+            self.assertIs(entry["pixel_check"]["planet_confirmation"], False)
+            self.assertEqual(entry["guard"], "not a planet confirmation")
+            self.assertEqual(entry["follow_up_status"], "review_queue_only_not_promoted")
+            self.assertTrue(entry["common_mode_map_attached"])
+            self.assertIs(entry["common_mode_matches_n_coincident"], True)
+            self.assertIsNotNone(entry["common_mode_map"])
+            self.assertEqual(entry["pixel_check"]["verdict"], "not_applicable")
+        q_text = q_path.read_text().lower()
+        for phrase in ("planet is confirmed", "confirmed as a planet", "planet confirmed",
+                       "confirmed planet candidate", "confirmed as an exoplanet"):
+            self.assertNotIn(phrase, q_text)
+        self.assertTrue(changes.history_in_sync(config.RESULTS_DIR)[0])
 
     def test_coverage_map_flags_missing_and_short_sectors(self):
         with tempfile.TemporaryDirectory() as td:

@@ -30,6 +30,7 @@ SHARED_PAYLOAD_NAMES = (
     "longsearch.json",
     "pixel_check.json",
     "recent_planets.json",
+    "review_queue.json",
     "run_history.json",
     "secondlook.json",
     "single_event_pixel.json",
@@ -264,6 +265,28 @@ def write_pair_atomic(results_path: Path, web_path: Path, text: str) -> None:
         raise
 
 
+def activate_pair_version(results_path: Path, web_path: Path | None, version: str) -> None:
+    """Switch one pair to a named complete version (used by rollback and recovery)."""
+    results_path = Path(results_path)
+    pair_root = _pair_root(results_path)
+    version_dir = pair_root / str(version)
+    if not (version_dir / "results" / results_path.name).is_file() or not (
+        version_dir / "web" / results_path.name
+    ).is_file():
+        raise ValueError(f"Payload pair version {version} is incomplete for {results_path.name}")
+    meta_path = version_dir / "pair.json"
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        raw = (version_dir / "results" / results_path.name).read_bytes()
+        if meta.get("sha256") and meta["sha256"] != hashlib.sha256(raw).hexdigest():
+            raise ValueError(f"Payload pair version {version} checksum mismatch for {results_path.name}")
+    if web_path is not None:
+        r_target, w_target = _link_targets(results_path, Path(web_path), pair_root)
+        _install_link(results_path, r_target)
+        _install_link(Path(web_path), w_target)
+    _set_pointer(pair_root, str(version))
+
+
 def rollback_pair(results_path: Path, web_path: Path | None = None) -> str:
     """Switch the pair pointer back to the previous complete version."""
     results_path = Path(results_path)
@@ -279,11 +302,7 @@ def rollback_pair(results_path: Path, web_path: Path | None = None) -> str:
     previous = meta.get("previous")
     if not previous or not (pair_root / previous / "results").is_dir():
         raise ValueError(f"No previous payload pair is available for {results_path.name}")
-    if web_path is not None:
-        r_target, w_target = _link_targets(results_path, Path(web_path), pair_root)
-        _install_link(results_path, r_target)
-        _install_link(Path(web_path), w_target)
-    _set_pointer(pair_root, str(previous))
+    activate_pair_version(results_path, web_path, str(previous))
     return str(previous)
 
 

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
+from pathlib import Path
 
-from . import aliassearch, changes, config, dossiers, eventviewer, extension, longsearch, payloads, pixel, pipeline, report, secondlook, validate
+from . import aliassearch, changes, config, dossiers, eventviewer, extension, longsearch, payloads, pixel, pipeline, report, reviewqueue, secondlook, validate
 
 log = logging.getLogger("oso")
 
@@ -166,6 +168,48 @@ def cmd_pixel(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_changes(args: argparse.Namespace) -> None:
+    if getattr(args, "record", False):
+        payloads.verify_shared_payloads()
+        changes.record_run(force=getattr(args, "force", False))
+    if getattr(args, "json", False):
+        print(json.dumps(changes.changes_data(), indent=2, sort_keys=True))
+    else:
+        print(changes.format_changes())
+
+
+def cmd_rollback(args: argparse.Namespace) -> None:
+    try:
+        info = changes.rollback_payload(args.payload)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    log.info(
+        "Rolled back %s from pair version %s to %s; run history now has %d snapshot(s)",
+        info["payload"], info["from_version"], info["to_version"], info["history_runs"],
+    )
+
+
+def cmd_reviewqueue(args: argparse.Namespace) -> None:
+    source = Path(args.source) if args.source else (config.RESULTS_DIR / "secondlook.json")
+    try:
+        raw = source.read_bytes()
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Cannot read secondlook payload {source}: {exc}") from exc
+    import hashlib
+    queue = reviewqueue.build_queue(
+        payload, generated_at=payload.get("generated_at"),
+        source_sha256=hashlib.sha256(raw).hexdigest(),
+    )
+    if args.csv:
+        payloads.write_text_atomic(Path(args.csv), reviewqueue.entries_csv_text(queue))
+        log.info("Review queue CSV written to %s (%d rows)", args.csv, queue["counts"]["n_entries"])
+    reviewqueue.write_queue(
+        payload, generated_at=payload.get("generated_at"),
+        source_sha256=hashlib.sha256(raw).hexdigest(),
+    )
+
+
 def cmd_pixel_event(args: argparse.Namespace) -> None:
     t0 = time.time()
     try:
@@ -285,6 +329,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="recompute even if results/secondlook.json exists")
     p.set_defaults(func=cmd_secondlook)
 
+    p = sub.add_parser(
+        "changes",
+        help="show what changed since the last run with the SHA-256 hash of each payload",
+    )
+    p.add_argument("--json", action="store_true", help="print JSON instead of text")
+    p.add_argument(
+        "--record", action="store_true",
+        help="append a run-history snapshot for the current visible payloads",
+    )
+    p.add_argument("--force", action="store_true", help="with --record, append even if nothing changed")
+    p.set_defaults(func=cmd_changes)
+
+    p = sub.add_parser(
+        "rollback",
+        help="roll one shared payload pair back one version and keep run history in step",
+    )
+    p.add_argument("payload", help="shared payload file name, for example secondlook.json")
+    p.set_defaults(func=cmd_rollback)
+
+    p = sub.add_parser(
+        "reviewqueue",
+        help="export the guarded review queue of new dips with their common-mode maps",
+    )
+    p.add_argument("--from", dest="source", default=None,
+                   help="secondlook.json path (default: results/secondlook.json)")
+    p.add_argument("--csv", default=None, help="also write a CSV export to this path")
+    p.set_defaults(func=cmd_reviewqueue)
+
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
@@ -320,6 +392,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(str(exc)) from exc
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
+        return 0
+    if args.command in ("changes", "rollback"):
+        args.func(args)
         return 0
     args.func(args)
     try:

@@ -1,5 +1,11 @@
-import type { SecondLookCommonModeMap, SecondLookPayload } from "@/lib/types";
+import Link from "next/link";
+import type { SecondLookPayload } from "@/lib/types";
 import { fmtNum } from "@/lib/format";
+import { CommonModeMapCard } from "@/components/CommonModeMap";
+
+const ALLOWED_PIXEL_VERDICTS = new Set([
+  "on_target", "off_target", "inconclusive", "no_data", "not_checked", "not_applicable",
+]);
 
 function pixelVerdictText(verdict: string | undefined, status?: string | null): string {
   if (!verdict || verdict === "not_applicable") {
@@ -8,107 +14,28 @@ function pixelVerdictText(verdict: string | undefined, status?: string | null): 
       : "not applicable — not a single-transit candidate";
   }
   if (verdict === "not_checked") return "not checked";
+  if (!ALLOWED_PIXEL_VERDICTS.has(verdict)) return "inconclusive";
   return verdict.replace(/_/g, " ");
 }
 
-function CommonModeMapCard({ map }: { map: SecondLookCommonModeMap }) {
-  const maxAbs = Math.max(12, ...map.stars.map((s) => Math.abs(Number(s.offset_hours) || 0)));
-  const label = map.kind === "excluded_similar_dip" ? "Excluded similar dip" : "New lower-threshold dip";
-  return (
-    <article
-      className="min-w-0 rounded-xl border hairline bg-night-950/50 p-4"
-      data-testid={`common-mode-map-${map.key}`}
-      data-matches={map.matches_n_coincident ? "true" : "false"}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="font-display text-lg text-mist-50">
-          {map.id} · Sector {map.sector} · BJD {fmtNum(map.tc_btjd, 3)}
-        </h4>
-        <span
-          className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
-            map.matches_n_coincident
-              ? "border-mint-300/40 bg-mint-300/10 text-mint-200"
-              : "border-coral-400/40 bg-coral-400/10 text-coral-200"
-          }`}
-        >
-          {map.n_stars_mapped} star{map.n_stars_mapped === 1 ? "" : "s"} mapped / {map.n_coincident} coincident
-        </span>
-      </div>
-      <p className="mt-1 text-[11px] text-mist-400">
-        {label} · {fmtNum(map.depth_ppm, 0)} ppm · SNR {fmtNum(map.snr, 2)} · ±{fmtNum(map.window_days, 1)} d window ·
-        common-mode threshold {map.min_stars} stars
-      </p>
-      <svg
-        viewBox="0 0 480 76"
-        className="mt-3 h-auto w-full"
-        role="img"
-        aria-label={`Cross-star offsets in hours for ${map.id} in Sector ${map.sector}: ${map.n_stars_mapped} stars within the window`}
-      >
-        <line x1="20" y1="64" x2="460" y2="64" stroke="#94a3b8" strokeOpacity="0.35" strokeWidth="1" />
-        <line x1="240" y1="6" x2="240" y2="64" stroke="#FFB454" strokeOpacity="0.6" strokeWidth="1" strokeDasharray="3 3" />
-        {map.stars.map((s, idx) => {
-          const x = 20 + ((Number(s.offset_hours) + maxAbs) / (2 * maxAbs)) * 440;
-          const y = 12 + ((idx * 11) % 44);
-          return (
-            <circle
-              key={`${s.id}-${s.tc_btjd}-${idx}`}
-              cx={x}
-              cy={y}
-              r={s.is_target ? 5 : 3.5}
-              fill={s.is_target ? "#FFB454" : "#7ADBE8"}
-              fillOpacity={s.is_target ? 0.95 : 0.8}
-            >
-              <title>
-                {`${s.id} · ${fmtNum(s.offset_hours, 2)} h · ${fmtNum(s.depth_ppm, 0)} ppm · SNR ${fmtNum(s.snr, 2)}${s.is_target ? " · target dip" : ""}`}
-              </title>
-            </circle>
-          );
-        })}
-        <text x="20" y="74" fontSize="9" fill="#94a3b8">-{fmtNum(maxAbs, 1)} h</text>
-        <text x="240" y="74" fontSize="9" fill="#FFB454" textAnchor="middle">0 h</text>
-        <text x="460" y="74" fontSize="9" fill="#94a3b8" textAnchor="end">+{fmtNum(maxAbs, 1)} h</text>
-      </svg>
-      <p className="text-[10.5px] leading-relaxed text-mist-500">{map.summary}</p>
-      <details className="mt-2">
-        <summary className="cursor-pointer text-[11px] text-mist-300">
-          Mapped stars ({map.stars.length}) and pool
-        </summary>
-        <p className="mt-1 break-all text-[10.5px] text-mist-500">Pool: {map.pool}</p>
-        <div className="mt-1 overflow-x-auto thin-scroll">
-          <table className="w-full min-w-[26rem] text-left text-[11px]">
-            <thead className="text-mist-400">
-              <tr>
-                <th className="py-1 pr-2">Star</th>
-                <th className="py-1 pr-2">Offset (h)</th>
-                <th className="py-1 pr-2">Depth (ppm)</th>
-                <th className="py-1 pr-2">SNR</th>
-                <th className="py-1 pr-2">Origin</th>
-              </tr>
-            </thead>
-            <tbody>
-              {map.stars.map((s, idx) => (
-                <tr key={`${s.id}-${s.tc_btjd}-${idx}`} className="border-t hairline text-mist-300">
-                  <td className="py-1 pr-2 tnum text-mist-100">
-                    {s.id}
-                    {s.is_target ? " (target)" : ""}
-                  </td>
-                  <td className="py-1 pr-2 tnum">{fmtNum(s.offset_hours, 2)}</td>
-                  <td className="py-1 pr-2 tnum">{fmtNum(s.depth_ppm, 0)}</td>
-                  <td className="py-1 pr-2 tnum">{fmtNum(s.snr, 2)}</td>
-                  <td className="py-1 pr-2 text-[10px] text-mist-500">{s.event_origin.replace(/_/g, " ")}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
-    </article>
-  );
+function safeClassLabel(value: unknown): string {
+  const text = String(value ?? "unknown").replace(/_/g, " ");
+  return /\bconfirmed\b|planet confirmed/i.test(text) ? "follow up target" : text;
 }
 
 export function SecondLookSection({ payload }: { payload: SecondLookPayload }) {
   const validation = payload.thresholds_validation;
   const unflagged = payload.unflagged_search;
+  const ext = payload.extended_validation;
+  const extGrid = ext.grid;
+  const draw = extGrid.sector_draw;
+  const noisy = extGrid.noisy_stress ?? null;
+  const noisyResult = ext.variant?.noisy_stress ?? null;
+  const noisySummary = (noisy?.summary ?? noisyResult?.summary ?? []) as Array<{
+    depth_ppm: number; n: number; n_recovered: number; rate: number | null; n_background: number;
+  }>;
+  const rejectedVariants = ext.rejected_variants ?? (ext.variants ?? []).filter((v) => v.decision !== "accepted" || v.pinned_decision === "rejected");
+  const rejectedPassing = ext.rejected_variants_passing_extended ?? [];
   const cfg = unflagged.config as { detection_snr?: number; pool_snr?: number };
   return (
     <section
@@ -129,10 +56,16 @@ export function SecondLookSection({ payload }: { payload: SecondLookPayload }) {
           with lower thresholds. Lower thresholds are tested
           first on the same 10 pinned sectors and injection grid. A variant is kept only if background
           coincidences and background sites do not rise at any tested depth, 300–1200 ppm recovery does not
-          fall, and recovery rises at one of those depths. The selected variant is then re-tested on 16 real
-          sectors spanning quiet to noisy scatter, 6 durations (1.92–12 h) and 5 depths (150–2400 ppm). The
-          two excluded similar dips and every new lower-threshold dip also get a cross-star common-mode map.
-          No row on this page is a planet confirmation.
+          fall, and recovery rises at one of those depths. The baseline, the selected variant and every rejected
+          variant are then re-tested on {extGrid.n_sectors} real cached sectors (10 pinned plus{" "}
+          {extGrid.n_random_sectors ?? "random"} drawn with fixed seed {draw?.seed ?? "recorded"}),{" "}
+          {extGrid.positions_fraction.length} positions, {extGrid.durations_hours.length} durations and{" "}
+          {extGrid.depths_ppm.length} depths (150–2400 ppm), plus a noisy-tier stress pass at{" "}
+          {noisy?.positions_fraction?.length ?? 6} positions and {noisy?.depths_ppm?.join("/") ?? "150/300/600"} ppm.
+          The pinned grid alone selects the variant; a rejected variant that passes the wider grid is reported
+          plainly and stays rejected. The two excluded similar dips and every new lower-threshold dip also get
+          a cross-star common-mode map. No row on this page is a planet confirmation. The guarded follow-up
+          queue is on the <Link href="/review" className="text-signal-300 underline underline-offset-2">review page</Link>.
         </p>
       </div>
 
@@ -268,17 +201,68 @@ export function SecondLookSection({ payload }: { payload: SecondLookPayload }) {
                   : "Not passed: extended check failed or did not run"}
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
-                {payload.extended_validation.grid.n_sectors} sectors (quiet, medium and noisy residual scatter) ·{" "}
-                {payload.extended_validation.grid.durations_hours.map((d) => fmtNum(d, 2)).join(", ")} h ·{" "}
-                {payload.extended_validation.grid.depths_ppm.map((d) => fmtNum(d, 0)).join(", ")} ppm ·{" "}
-                {fmtNum(payload.extended_validation.grid.n_injections_per_config)} injections per config.
+                {extGrid.n_sectors} sectors ({extGrid.n_pinned_sectors ?? 10} pinned +{" "}
+                {extGrid.n_random_sectors ?? "random"} drawn with fixed seed {draw?.seed ?? "—"}; quiet, medium and
+                noisy residual scatter) · {extGrid.positions_fraction.length} positions ·{" "}
+                {extGrid.durations_hours.map((d) => fmtNum(d, 2)).join(", ")} h ·{" "}
+                {extGrid.depths_ppm.map((d) => fmtNum(d, 0)).join(", ")} ppm ·{" "}
+                {fmtNum(extGrid.n_injections_per_config)} injections per config ·{" "}
+                {extGrid.n_variants_tested ?? "all"} variants tested (baseline, selected and rejected).
               </p>
+              {draw ? (
+                <p className="mt-1 break-words text-[10.5px] leading-relaxed text-mist-500" data-testid="secondlook-sector-draw">
+                  Random draw: seed {draw.seed}, algorithm {draw.algorithm}, population {" "}
+                  {draw.population_size} sectors (sha256 {draw.population_sha256.slice(0, 12)}…). Drawn:{" "}
+                  {(draw.drawn ?? []).map((d) => `S${d.sector}/TIC${d.tic}`).join(", ") || draw.drawn_keys.join(", ")}.
+                  The seed and drawn keys are stored in the run record and in each history snapshot to reproduce the
+                  same row set.
+                </p>
+              ) : null}
               <p className="mt-1 text-[11px] leading-relaxed text-mist-400">
-                Decision: {payload.extended_validation.comparison.decision} · gain{" "}
-                {payload.extended_validation.comparison.gain} recovery(s). {payload.extended_validation.comparison.reason}
+                Pinned-grid decision on the selected variant: {ext.comparison.decision} · gain{" "}
+                {ext.comparison.gain} recovery(s). {ext.comparison.reason}
               </p>
-              {payload.extended_validation.error ? (
-                <p className="mt-1 text-[11px] text-coral-300">{payload.extended_validation.error}</p>
+              {rejectedPassing.length > 0 ? (
+                <p
+                  className="mt-1 rounded-lg border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-[11px] leading-relaxed text-amber-100"
+                  data-testid="secondlook-rejected-passing"
+                >
+                  Rejected variant(s) that pass this wider extended grid: {rejectedPassing.join(", ")}. They stay
+                  rejected because the pinned selection grid decides the threshold; this is a reported diagnostic
+                  only.
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] leading-relaxed text-mist-400" data-testid="secondlook-rejected-passing">
+                  No rejected variant passes the wider extended grid.
+                </p>
+              )}
+              {rejectedVariants.length > 0 ? (
+                <div className="mt-2 space-y-1" data-testid="secondlook-rejected-variants">
+                  {rejectedVariants.map((v) => (
+                    <p key={v.name} className="break-words text-[10.5px] leading-relaxed text-mist-500">
+                      <span className="tnum text-mist-300">{v.name}</span>: {v.decision} on wider grid · gain{" "}
+                      {v.extended_gain} · {v.reason}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+              {noisy ? (
+                <div className="mt-2" data-testid="secondlook-noisy-stress">
+                  <p className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-mist-500">
+                    Noisy-tier stress pass · {noisy.n_sectors ?? "noisy"} sectors ·{" "}
+                    {noisy.positions_fraction?.length ?? 0} positions ·{" "}
+                    {fmtNum(noisy.n_injections_per_config ?? 0)} injections per config
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-mist-300">
+                    {noisySummary
+                      .map((r) => `${fmtNum(r.depth_ppm, 0)} ppm ${r.n_recovered}/${r.n} (${r.rate == null ? "—" : `${fmtNum(r.rate * 100, 1)}%`})`)
+                      .join(" · ")}
+                    . Background coincidences: {noisySummary.map((r) => `${fmtNum(r.depth_ppm, 0)}: ${r.n_background}`).join(" · ")}.
+                  </p>
+                </div>
+              ) : null}
+              {ext.error ? (
+                <p className="mt-1 text-[11px] text-coral-300">{ext.error}</p>
               ) : null}
               {payload.extended_validation.baseline && payload.extended_validation.variant ? (
                 <div className="mt-2 overflow-x-auto thin-scroll">
@@ -401,7 +385,7 @@ export function SecondLookSection({ payload }: { payload: SecondLookPayload }) {
                       <td className="px-2 py-1.5 tnum">
                         {fmtNum(e.snr, 2)} / {fmtNum(e.resid_snr, 2)}
                       </td>
-                      <td className="px-2 py-1.5">{String(e.classification).replace(/_/g, " ")}</td>
+                      <td className="px-2 py-1.5">{safeClassLabel(e.classification)}</td>
                       <td className="px-2 py-1.5" data-testid={`secondlook-pixel-${e.id}-${e.sector}-${e.tc_btjd}`}>
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${

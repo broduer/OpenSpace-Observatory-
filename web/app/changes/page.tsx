@@ -320,9 +320,9 @@ export default function ChangesPage() {
                   Latest snapshot hashes {Object.keys(latest.payload_hashes).length} shared payloads.
                 </p>
                 <ul className="mt-2 space-y-1 text-xs text-mist-200">
-                  {Object.entries(latest.payload_hashes).map(([name, info]) => (
+                  {Object.entries(latest.payload_hashes).sort(([a], [b]) => a.localeCompare(b)).map(([name, info]) => (
                     <li key={name} className="break-all font-mono">
-                      {name}: {shortHash(info.sha256)} · {fmt(info.bytes)} bytes
+                      {name}: {info.sha256} · {fmt(info.bytes)} bytes
                     </li>
                   ))}
                 </ul>
@@ -364,6 +364,19 @@ export default function ChangesPage() {
                     </table>
                   </div>
                 )}
+                <details className="card mt-4 p-4" data-testid="changes-all-hashes">
+                  <summary className="cursor-pointer text-sm font-semibold text-mist-100">
+                    All {Object.keys(latest.payload_hashes).length} payload hashes in the latest snapshot
+                  </summary>
+                  <ul className="mt-2 space-y-1 text-xs text-mist-200">
+                    {Object.entries(latest.payload_hashes).sort(([a], [b]) => a.localeCompare(b)).map(([name, info]) => (
+                      <li key={name} className="break-all font-mono">
+                        {name}:{" "}
+                        <span data-testid={`changes-hash-${name}`}>{info.sha256}</span> · {fmt(info.bytes)} bytes
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </>
             )}
           </section>
