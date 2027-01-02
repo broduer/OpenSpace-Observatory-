@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { withFailureScreenshot } from "./helpers.mjs";
 
 const baseUrl = process.env.BASE_URL || "http://127.0.0.1:3000";
 
@@ -11,11 +12,14 @@ function ppm(value) {
 }
 
 const browser = await chromium.launch();
+let testPage = null;
 try {
   const context = await browser.newContext({ viewport: { width: 1100, height: 1000 } });
   const page = await context.newPage();
+  testPage = page;
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));
+  await withFailureScreenshot("viewer", () => testPage, async () => {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   const data = await page.evaluate(async () => {
     const [viewerRes, pixelRes] = await Promise.all([
@@ -191,6 +195,7 @@ try {
     check(pageErrors.length === 0, `${id} page errors: ${pageErrors.join("; ")}`);
     console.log(`${id} viewer passed: hover readout, curve and zoom toggles, scatter, overlay, pixel verdict ${px.verdict}, follow-up priorities`);
   }
+  });
   await context.close();
 } finally {
   await browser.close();

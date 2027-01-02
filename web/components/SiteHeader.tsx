@@ -8,6 +8,7 @@ const NAV = [
   { href: "/followup", label: "Follow-up", match: "/followup" },
   { href: "/#field", label: "Field map", match: "/#field" },
   { href: "/worlds", label: "New worlds", match: "/worlds" },
+  { href: "/changes", label: "Changes", match: "/changes" },
   { href: "/methods", label: "Method", match: "/methods" },
 ];
 
@@ -32,7 +33,7 @@ export function SiteHeader() {
             OpenSpace <span className="italic text-mist-300 group-hover:text-mist-100">Observatory</span>
           </span>
         </Link>
-        <nav aria-label="Main" className="flex w-full items-center justify-between text-xs sm:ml-auto sm:w-auto sm:justify-end sm:gap-2 sm:text-[0.84rem]">
+        <nav aria-label="Main" className="flex w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-[0.7rem] sm:ml-auto sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-1 sm:text-[0.84rem]">
           {NAV.map((item) => {
             const active = item.match.startsWith("/") && !item.match.includes("#") && pathname.startsWith(item.match);
             return (

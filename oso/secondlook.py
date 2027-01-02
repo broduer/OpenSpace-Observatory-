@@ -33,11 +33,12 @@ from typing import Any
 
 import numpy as np
 
-from . import config, longsearch, payloads
+from . import commonmode, config, extended, longsearch, payloads, pixel
 from .utils import json_clean, utc_now_iso
 
 log = logging.getLogger("oso")
 
+SCHEMA_VERSION = 2
 METHOD = (
     "Second-look pass on ranked single events. Repeat check: scan Sectors 108 and 109 "
     "for OSO-273 and OSO-045 with the same detrending, matched filter and multi-duration "
@@ -413,13 +414,34 @@ def _scan_unflagged(
         row = longsearch._public_event(ev)
         row["diagnostic_only"] = not validated
         row["promoted"] = False
+        row["planet_confirmation"] = False
+        row["confirmation_status"] = "not_a_planet_confirmation"
+        if row.get("classification") == "single_transit_candidate":
+            row["pixel_check"] = {
+                "verdict": "not_checked", "status": "pending",
+                "note": "Pixel-event check pending; no event here is a planet confirmation.",
+            }
+        else:
+            row["pixel_check"] = {
+                "verdict": "not_applicable", "status": "not_a_single_transit_candidate",
+                "note": "No pixel-event check: this event is not a single-transit candidate.",
+            }
         public_new.append(row)
     public_pairs: list[dict[str, Any]] = []
     for cand in new_pairs[:DIAGNOSTIC_MAX_PAIRS]:
         row = json_clean(cand)
         row["diagnostic_only"] = not validated
         row["promoted"] = False
+        row["planet_confirmation"] = False
+        row["confirmation_status"] = "not_a_planet_confirmation"
+        row["pixel_check"] = {
+            "verdict": "not_applicable", "status": "not_a_single_transit_event",
+            "note": "No pixel-event check: new long-period pairs are not a single-transit event.",
+        }
         public_pairs.append(row)
+    common_mode_maps = commonmode.unflagged_maps(
+        events_by_id, records, new_events[:DIAGNOSTIC_MAX_EVENTS]
+    )
     return json_clean({
         "method": (
             "Every unflagged survey star (193 stars, 386 cached Sectors 108 and 109) is searched "
@@ -442,6 +464,7 @@ def _scan_unflagged(
         "n_new_single_transit_candidates": len(single_new),
         "n_new_long_period_candidates": len(new_pairs),
         "new_events": public_new,
+        "common_mode_maps": common_mode_maps,
         "new_events_truncated": max(0, len(new_events) - len(public_new)),
         "new_long_period_candidates": public_pairs,
         "new_long_period_candidates_truncated": max(0, len(new_pairs) - len(public_pairs)),
@@ -450,6 +473,76 @@ def _scan_unflagged(
         "long_period_by_classification": dict(sorted(pair_class_counts.items())),
         "runtime_s": float(time.time() - t0),
     })
+
+
+def _attach_new_event_pixel_checks(
+    unflagged: dict[str, Any], validated: bool = True, checker: Any = None
+) -> dict[str, Any]:
+    """Run the single-event pixel check on new single-transit candidates.
+
+    Every new event keeps explicit confirmation flags and a pixel-check block.
+    Events that are not single-transit candidates get a ``not_applicable``
+    verdict so the dashboard can always show a pixel verdict and never a
+    confirmation.
+    """
+    check_fn = checker or pixel.check_single_event
+    n_checked = 0
+    for row in unflagged.get("new_events") or []:
+        row["planet_confirmation"] = False
+        row["promoted"] = False
+        row["diagnostic_only"] = not validated
+        if row.get("classification") == "single_transit_candidate":
+            rec = {
+                "id": row.get("id"), "tic": row.get("tic"),
+                "star_label": row.get("star_label"), "sector": row.get("sector"),
+                "tc_btjd": row.get("tc_btjd"), "duration_hours": row.get("duration_hours"),
+                "t14_days": row.get("t14_days"),
+            }
+            try:
+                res = check_fn(rec)
+            except Exception as exc:  # pragma: no cover - defensive around TPF I/O
+                res = {"verdict": "no_data", "status": "error", "error": str(exc)}
+            verdict = str(res.get("verdict") or "no_data")
+            n_checked += 1
+            row["pixel_check"] = {
+                "verdict": verdict,
+                "status": res.get("status"),
+                "amplitude_ppm": res.get("amplitude_ppm"),
+                "amplitude_err_ppm": res.get("amplitude_err_ppm"),
+                "amplitude_snr": res.get("amplitude_snr"),
+                "offset_px": res.get("offset_px"),
+                "offset_err_px": res.get("offset_err_px"),
+                "offset_snr": res.get("offset_snr"),
+                "pixel_scale_arcsec": res.get("pixel_scale_arcsec"),
+                "in_transit_used": res.get("in_transit_used"),
+                "in_transit_expected": res.get("in_transit_expected"),
+                "error": res.get("error"),
+                "note": "Single-event pixel check; this candidate is not a planet confirmation.",
+            }
+            row["confirmation_status"] = (
+                "off_target_not_a_planet_confirmation" if verdict == "off_target"
+                else "not_a_planet_confirmation"
+            )
+        else:
+            row["confirmation_status"] = "not_a_planet_confirmation"
+            if not isinstance(row.get("pixel_check"), dict):
+                row["pixel_check"] = {
+                    "verdict": "not_applicable", "status": "not_a_single_transit_candidate",
+                    "note": "No pixel-event check: this event is not a single-transit candidate.",
+                }
+        row["pixel_check"]["planet_confirmation"] = False
+    for pair in unflagged.get("new_long_period_candidates") or []:
+        pair["planet_confirmation"] = False
+        pair["promoted"] = False
+        pair["diagnostic_only"] = not validated
+        pair["confirmation_status"] = "not_a_planet_confirmation"
+        pair["pixel_check"] = {
+            "verdict": "not_applicable", "status": "not_a_single_transit_event",
+            "planet_confirmation": False,
+            "note": "No pixel-event check: new long-period pairs are not a single-transit event.",
+        }
+    unflagged["n_new_single_dips_pixel_checked"] = n_checked
+    return unflagged
 
 
 def _input_signature(long_payload: dict[str, Any]) -> dict[str, Any]:
@@ -471,6 +564,14 @@ def _input_signature(long_payload: dict[str, Any]) -> dict[str, Any]:
         "repeat_max_peaks_per_sector": REPEAT_MAX_PEAKS_PER_SECTOR,
         "repeat_dedupe_days": REPEAT_DEDUPE_DAYS,
         "repeat_target_ids": list(REPEAT_TARGET_IDS),
+        "schema_version": SCHEMA_VERSION,
+        "extended_sectors": list(extended.EXTRA_VALIDATION_SECTORS),
+        "extended_durations": list(extended.EXTRA_VALIDATION_DURATIONS),
+        "extended_depths": list(extended.EXTENDED_DEPTHS),
+        "coincidence_window_days": longsearch.COINCIDENCE_WINDOW_DAYS,
+        "coincidence_min_stars": longsearch.COINCIDENCE_MIN_STARS,
+        "coincidence_max_depth": longsearch.COINCIDENCE_MAX_DEPTH,
+        "pixel_method": getattr(pixel, "SINGLE_EVENT_METHOD", "single_event_pixel_check"),
     }), sort_keys=True, separators=(",", ":"))
     return {"sha256": hashlib.sha256(blob.encode("utf-8")).hexdigest(),
             "ranking": rows, "base_config": base_cfg}
@@ -489,7 +590,9 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
     if out_path.exists() and not force and unflagged_limit is None:
         try:
             cached = json.loads(out_path.read_text())
-            if cached.get("method") == METHOD and cached.get("input_signature") == signature:
+            if (cached.get("schema_version") == SCHEMA_VERSION
+                    and cached.get("method") == METHOD
+                    and cached.get("input_signature") == signature):
                 payloads.sync_pair(out_path, _web_path())
                 log.info("Using existing %s; pass --force to rerun", out_path)
                 return cached
@@ -505,18 +608,25 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
         )["summary"]
     log.info("  secondlook: validating lower-threshold variants on the pinned injection grid")
     validation = _validate_lower_thresholds(base_cfg, baseline_summary)
-    validated = validation["selected"] is not None
+    log.info("  secondlook: extended validation of the selected threshold on more sectors and durations")
+    extended_validation = extended.run_extended_validation(
+        base_cfg, validation["selected"], validation["selected_config"]
+    )
+    pinned_selected = validation["selected"] is not None
+    validated = bool(pinned_selected and extended_validation.get("accepted"))
     search_cfg = (validation["selected_config"] if validated else validation["diagnostic_config"])
     assert search_cfg is not None
     log.info(
         "  secondlook: lower thresholds %s; scanning unflagged stars with %s config",
-        "accepted: " + str(validation["selected"]) if validated else "all rejected; diagnostic only",
-        validation["selected"] or f"diagnostic {validation['diagnostic_variant']}",
+        "accepted: " + str(validation["selected"]) if validated else "pinned pass but extended rejected; diagnostic only" if pinned_selected else "all rejected; diagnostic only",
+        validation["selected"] if validated else f"diagnostic {validation['diagnostic_variant']}",
     )
     unflagged = _scan_unflagged(
         search_cfg, long_payload, unflagged_limit=unflagged_limit, validated=validated
     )
+    _attach_new_event_pixel_checks(unflagged, validated=validated)
     unflagged["validation_passed"] = bool(validated)
+    unflagged["extended_validation_passed"] = bool(extended_validation.get("accepted"))
     unflagged["promoted"] = False
     unflagged["promotion_rule"] = (
         "Lower-threshold events are never added to the canonical ranking automatically. They are "
@@ -524,17 +634,29 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
         "multi-sector checks before it can enter the ranking."
     )
     unflagged["diagnostic_only"] = not validated
-    unflagged["status"] = "validated_lower_threshold_not_promoted" if validated else "diagnostic_only_thresholds_rejected"
     if not validated:
-        unflagged["note"] = (
-            "Every lower-threshold variant failed the background or recovery rule. The search is "
-            "reported for transparency only; none of these dips is validated, and none is promoted "
-            "to the ranking or called a candidate or planet confirmation."
-        )
+        if pinned_selected:
+            unflagged["status"] = "diagnostic_only_extended_validation_failed"
+            unflagged["note"] = (
+                f"Variant {validation['selected']} passed the 10-sector pinned grid but failed the "
+                f"extended validation ({extended_validation.get('comparison', {}).get('reason', 'error')}). "
+                "The search is reported for transparency only; none of these dips is validated, and "
+                "none is promoted to the ranking or called a candidate or planet confirmation."
+            )
+        else:
+            unflagged["status"] = "diagnostic_only_thresholds_rejected"
+            unflagged["note"] = (
+                "Every lower-threshold variant failed the background or recovery rule. The search is "
+                "reported for transparency only; none of these dips is validated, and none is promoted "
+                "to the ranking or called a candidate or planet confirmation."
+            )
     else:
+        unflagged["status"] = "validated_lower_threshold_not_promoted"
         unflagged["note"] = (
-            f"Variant {validation['selected']} passed the background and recovery rule. New dips are "
-            "reported as follow-up targets and are not added to the canonical ranking."
+            f"Variant {validation['selected']} passed the 10-sector pinned grid and the extended "
+            f"validation ({extended_validation.get('grid', {}).get('n_sectors', 0)} sectors, "
+            "6 durations, 5 depths). New dips are reported as follow-up targets and are not added "
+            "to the canonical ranking."
         )
     log.info("  secondlook: repeat checks for %s", ", ".join(REPEAT_TARGET_IDS))
     repeat_checks: list[dict[str, Any]] = []
@@ -548,6 +670,14 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
         repeat_checks.append(_repeat_check(
             cand, base_config=base_cfg, coincidence_events=long_payload.get("events") or []
         ))
+    common_mode_maps = list(unflagged.pop("common_mode_maps", []) or [])
+    for check in repeat_checks:
+        for ev in check.get("events") or []:
+            if (ev.get("similar_to_primary") and not ev.get("repeat_candidate")
+                    and (ev.get("common_mode") or not ev.get("resid_ok") or ev.get("centroid_hard"))):
+                common_mode_maps.append(commonmode.canonical_map(
+                    str(check["id"]), check.get("tic"), ev, long_payload.get("events") or []
+                ))
     counts = {
         "n_repeat_targets_checked": len([r for r in repeat_checks if "error" not in r]),
         "n_repeat_candidates": int(sum(int(r.get("n_repeat_candidates") or 0) for r in repeat_checks)),
@@ -557,8 +687,16 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
         "n_unflagged_new_single_dips": int(unflagged.get("n_new_single_transit_candidates") or 0),
         "n_unflagged_new_long_period_pairs": int(unflagged.get("n_new_long_period_candidates") or 0),
         "n_lower_threshold_variants_accepted": len(validation["accepted"]),
+        "n_new_single_dips_pixel_checked": int(unflagged.get("n_new_single_dips_pixel_checked") or 0),
+        "n_common_mode_maps": len(common_mode_maps),
+        "n_common_mode_map_mismatches": int(sum(
+            1 for m in common_mode_maps if not m.get("matches_n_coincident")
+        )),
+        "n_extended_validation_sectors": int(extended_validation.get("grid", {}).get("n_sectors") or 0),
+        "n_extended_validation_accepted": 1 if extended_validation.get("accepted") else 0,
     }
     payload = json_clean({
+        "schema_version": SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
         "survey_name": long_payload.get("survey_name") or config.DEFAULT_CONFIG.name,
         "method": METHOD,
@@ -569,6 +707,8 @@ def run_secondlook(force: bool = False, unflagged_limit: int | None = None) -> d
             "confirmation. Lower-threshold events are not added to the ranking."
         ),
         "thresholds_validation": validation,
+        "extended_validation": extended_validation,
+        "common_mode_maps": common_mode_maps,
         "repeat_checks": repeat_checks,
         "unflagged_search": unflagged,
         "counts": counts,

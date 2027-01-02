@@ -21,6 +21,7 @@ web/AGENTS.md
 *.log
 *.pid
 screens/
+web/test-results/
 
 # OS / editors
 .DS_Store

@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import aliassearch, config, dossiers, eventviewer, extension, longsearch, payloads, pixel, pipeline, report, secondlook, validate
+from . import aliassearch, changes, config, dossiers, eventviewer, extension, longsearch, payloads, pixel, pipeline, report, secondlook, validate
 
 log = logging.getLogger("oso")
 
@@ -315,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
         dossiers.run_dossiers()
         try:
             payloads.verify_shared_payloads()
-        except ValueError as exc:
+            changes.record_run()
+        except (OSError, ValueError) as exc:
             raise SystemExit(str(exc)) from exc
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
@@ -323,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     args.func(args)
     try:
         payloads.verify_shared_payloads()
+        changes.record_run()
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     return 0

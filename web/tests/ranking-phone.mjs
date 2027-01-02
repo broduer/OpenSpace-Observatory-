@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { withFailureScreenshot } from "./helpers.mjs";
 
 const baseUrl = process.env.BASE_URL || "http://127.0.0.1:3000";
 const WIDTH = 390;
@@ -10,6 +11,7 @@ function check(condition, message) {
 }
 
 const browser = await chromium.launch();
+let testPage = null;
 try {
   const context = await browser.newContext({
     viewport: { width: WIDTH, height: HEIGHT },
@@ -18,21 +20,26 @@ try {
     hasTouch: true,
   });
   const page = await context.newPage();
+  testPage = page;
   const pageErrors = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));
+  await withFailureScreenshot("ranking-phone", () => testPage, async () => {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
 
   const fetched = await page.evaluate(async () => {
-    const [longRes, pixelRes] = await Promise.all([
+    const [longRes, pixelRes, secondRes] = await Promise.all([
       fetch("/data/longsearch.json"),
       fetch("/data/single_event_pixel.json"),
+      fetch("/data/secondlook.json"),
     ]);
     if (!longRes.ok) throw new Error(`longsearch payload fetch failed: ${longRes.status}`);
     if (!pixelRes.ok) throw new Error(`single-event pixel payload fetch failed: ${pixelRes.status}`);
-    return { long: await longRes.json(), pixel: await pixelRes.json() };
+    if (!secondRes.ok) throw new Error(`secondlook payload fetch failed: ${secondRes.status}`);
+    return { long: await longRes.json(), pixel: await pixelRes.json(), second: await secondRes.json() };
   });
   const payload = fetched.long;
   const pixelPayload = fetched.pixel;
+  const secondPayload = fetched.second;
   const ranking = payload.candidate_ranking || [];
   check(ranking.length > 0, "ranking payload has no candidates");
 
@@ -121,6 +128,36 @@ try {
       `rank #${expected.rank} row contains a positive planet-confirmation phrase`);
   }
 
+  // Cross-star common-mode maps, extended validation and pixel verdict for every new dip.
+  const mapsPanel = page.getByTestId("secondlook-common-mode-maps");
+  await mapsPanel.scrollIntoViewIfNeeded();
+  check(await mapsPanel.isVisible(), "common-mode maps panel is not visible");
+  const mapCards = mapsPanel.locator('[data-testid^="common-mode-map-"]');
+  const expectedMaps = secondPayload.common_mode_maps || [];
+  check(expectedMaps.length > 0, "secondlook payload has no common-mode maps");
+  check((await mapCards.count()) === expectedMaps.length,
+    `expected ${expectedMaps.length} common-mode maps, got ${await mapCards.count()}`);
+  const expectedMismatches = expectedMaps.filter((m) => !m.matches_n_coincident).length;
+  const mismatchCount = await mapsPanel.locator('[data-matches="false"]').count();
+  check(mismatchCount === expectedMismatches,
+    `common-mode mismatch cards ${mismatchCount} vs payload ${expectedMismatches}`);
+  const extPanel = page.getByTestId("secondlook-extended-validation");
+  await extPanel.scrollIntoViewIfNeeded();
+  const extText = await extPanel.innerText();
+  const ext = secondPayload.extended_validation;
+  const extStatus = ext.accepted ? `Passed: ${ext.selected}` : "Not passed";
+  check(extText.includes(extStatus), `extended validation panel does not show expected status ${extStatus}: ${extText.slice(0, 200)}`);
+  check(extText.includes(`${ext.grid.n_sectors} sectors`),
+    `extended validation panel does not show ${ext.grid.n_sectors} sectors`);
+  const pixelCells = page.locator('[data-testid^="secondlook-pixel-"]');
+  const expectedEvents = (secondPayload.unflagged_search?.new_events || []).length;
+  check((await pixelCells.count()) === expectedEvents,
+    `expected ${expectedEvents} pixel verdict cells, got ${await pixelCells.count()}`);
+  for (let i = 0; i < (await pixelCells.count()); i += 1) {
+    const text = (await pixelCells.nth(i).innerText()).toLowerCase();
+    check(text.includes("not a planet confirmation"), `new dip pixel cell ${i} lacks the confirmation guard: ${text}`);
+  }
+
   const overflow = await page.evaluate(() => ({
     documentWidth: document.documentElement.scrollWidth,
     viewportWidth: window.innerWidth,
@@ -131,9 +168,26 @@ try {
     `page scrolls sideways at 390 px: scrollWidth=${overflow.documentWidth}, innerWidth=${overflow.viewportWidth}`);
   check(overflow.panelWidth <= overflow.panelClientWidth + 1,
     `ranking panel scrolls sideways: ${overflow.panelWidth} > ${overflow.panelClientWidth}`);
+  // What changed since last run page: no payload error banner and no phone overflow.
+  await page.goto(`${baseUrl}/changes`, { waitUntil: "networkidle" });
+  const changesText = await page.locator("main").innerText();
+  check(changesText.includes("What changed since last run"), "changes page heading is missing");
+  check(!(await page.getByTestId("payload-error-banner").count()), "changes page shows a payload error banner");
+  const changesMeta = page.getByTestId("changes-meta");
+  check((await changesMeta.count()) > 0, "changes page has no run-history snapshot cards");
+  const changesOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(changesOverflow.documentWidth <= changesOverflow.viewportWidth + 1,
+    `changes page scrolls sideways at 390 px: scrollWidth=${changesOverflow.documentWidth}, innerWidth=${changesOverflow.viewportWidth}`);
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(changesText),
+    "changes page contains a positive planet-confirmation phrase");
+
   check(pageErrors.length === 0, `page errors: ${pageErrors.join("; ")}`);
 
-  console.log(`phone ranking test passed: ${ranking.length} candidates at ${WIDTH}x${HEIGHT}, no horizontal overflow`);
+  console.log(`phone ranking test passed: ${ranking.length} candidates at ${WIDTH}x${HEIGHT}, no horizontal overflow; changes page checked`);
+  });
   await context.close();
 } finally {
   await browser.close();

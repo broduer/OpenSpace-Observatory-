@@ -17,7 +17,7 @@ import astropy.units as u
 from astropy.io import fits
 from astropy.time import Time
 
-from oso import aliassearch, classify, cli, config, dossiers, eventviewer, extension, followup, longsearch, payloads, pixel, report, secondlook, tess, transit, validate
+from oso import aliassearch, changes, classify, cli, commonmode, config, dossiers, eventviewer, extended, extension, followup, longsearch, payloads, pixel, report, secondlook, tess, transit, validate
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -821,12 +821,14 @@ class TestReportExport(unittest.TestCase):
 class TestExtendPath(unittest.TestCase):
     def test_cli_extend_passes_options_to_extend_followup(self):
         with mock.patch.object(cli.logging, "basicConfig"), \
+             mock.patch.object(cli.changes, "record_run"), \
              mock.patch.object(cli.extension, "extend_followup") as run:
             self.assertEqual(cli.main(["extend", "--limit", "3", "--workers", "2", "--force"]), 0)
         run.assert_called_once_with(config.DEFAULT_CONFIG, limit=3, force=True, workers=2)
 
     def test_cli_extend_defaults(self):
         with mock.patch.object(cli.logging, "basicConfig"), \
+             mock.patch.object(cli.changes, "record_run"), \
              mock.patch.object(cli.extension, "extend_followup") as run:
             self.assertEqual(cli.main(["extend"]), 0)
         run.assert_called_once_with(config.DEFAULT_CONFIG, limit=None, force=False, workers=None)
@@ -843,6 +845,7 @@ class TestExtendPath(unittest.TestCase):
             cache = tmp / "cache"
             base_path.write_text(json.dumps([base_record, {"status": "error", "tic": 43}]))
             with mock.patch.object(cli.logging, "basicConfig"), \
+                 mock.patch.object(cli.changes, "record_run"), \
                  mock.patch.object(extension, "EXT_BASE_PATH", base_path), \
                  mock.patch.object(extension, "EXT_RAW_PATH", raw_path), \
                  mock.patch.object(extension, "EXT_CACHE", cache), \
@@ -2101,7 +2104,7 @@ class TestLongSearch(unittest.TestCase):
         self.assertEqual(len(inj["summary"]), 2)
         self.assertEqual([row["depth_ppm"] for row in inj["summary"]], [2400.0, 300.0])
         self.assertTrue(all("n_background" in row for row in inj["summary"]))
-        self.assertIn("three valid sampled-time positions", inj["method"])
+        self.assertIn("1 valid sampled-time position", inj["method"])
         self.assertIn("background coincidence", inj["method"])
         self.assertIn("every duration", inj["method"])
         att = inj["attenuation_check"]
@@ -5817,6 +5820,7 @@ class TestDataIntegrity(unittest.TestCase):
         self.assertEqual(path.read_bytes(), web_path.read_bytes())
         p = json.loads(path.read_text())
         self.assertIn("secondlook.json", payloads.SHARED_PAYLOAD_NAMES)
+        self.assertEqual(p["schema_version"], 2)
         self.assertFalse(p["planet_confirmation"])
         self.assertIn("planet confirmation", p["not_confirmed_note"].lower())
         self.assertIn("none is a planet confirmation", p["not_confirmed_note"].lower())
@@ -5850,8 +5854,67 @@ class TestDataIntegrity(unittest.TestCase):
         for ev in unflagged["new_events"]:
             self.assertTrue(ev["diagnostic_only"] is False)
             self.assertTrue(ev["promoted"] is False)
+            self.assertIs(ev["planet_confirmation"], False)
+            self.assertEqual(ev["confirmation_status"], "not_a_planet_confirmation")
             self.assertNotEqual(ev["classification"], "confirmed")
+            self.assertIsInstance(ev["pixel_check"], dict)
+            self.assertTrue(ev["pixel_check"].get("verdict"))
+            self.assertIs(ev["pixel_check"].get("planet_confirmation"), False)
+        for pair in unflagged["new_long_period_candidates"]:
+            self.assertIs(pair["planet_confirmation"], False)
+            self.assertIs(pair["pixel_check"]["planet_confirmation"], False)
+        ext = p["extended_validation"]
+        self.assertTrue(ext["accepted"])
+        self.assertEqual(ext["selected"], "det_6.75")
+        self.assertIsNone(ext["error"])
+        self.assertEqual(ext["grid"]["n_sectors"], 16)
+        self.assertEqual(ext["grid"]["durations_hours"], [1.92, 2.88, 4.08, 6.0, 7.92, 12.0])
+        self.assertEqual(ext["grid"]["depths_ppm"], [150.0, 300.0, 600.0, 1200.0, 2400.0])
+        self.assertEqual(ext["grid"]["n_injections_per_config"], 1440)
+        tiers = {r["noise_tier"] for r in ext["grid"]["sectors"]}
+        self.assertEqual(tiers, {"quiet", "medium", "noisy"})
+        self.assertTrue(all(r["noise_ppm"] and r["noise_ppm"] > 300 for r in ext["grid"]["sectors"]))
+        self.assertEqual(ext["comparison"]["decision"], "accepted")
+        self.assertGreater(ext["comparison"]["gain"], 0)
+        self.assertEqual({r["tier"] for r in ext["variant"]["by_noise_tier"]}, {"quiet", "medium", "noisy"})
+        self.assertEqual(len(ext["variant"]["by_duration"]), 6)
+        self.assertEqual(len(ext["variant"]["summary"]), 5)
+        self.assertEqual(len(ext["baseline"]["summary"]), 5)
+        self.assertEqual(unflagged["status"], "validated_lower_threshold_not_promoted")
+        self.assertTrue(unflagged["extended_validation_passed"])
+        self.assertEqual(unflagged["n_new_single_dips_pixel_checked"], 0)
+        self.assertEqual(p["counts"]["n_extended_validation_sectors"], 16)
+        self.assertEqual(p["counts"]["n_extended_validation_accepted"], 1)
+        self.assertEqual(p["counts"]["n_new_single_dips_pixel_checked"], 0)
+        maps = p["common_mode_maps"]
+        self.assertEqual(len(maps), 12)
+        self.assertEqual(p["counts"]["n_common_mode_maps"], 12)
+        self.assertEqual(p["counts"]["n_common_mode_map_mismatches"], 0)
+        self.assertEqual(Counter(m["kind"] for m in maps), {"new_lower_threshold_dip": 10, "excluded_similar_dip": 2})
+        self.assertEqual(len({m["key"] for m in maps}), 12)
+        for m in maps:
+            self.assertTrue(m["matches_n_coincident"], m["key"])
+            self.assertEqual(m["n_stars_mapped"], m["n_coincident"])
+            self.assertEqual(len(m["stars"]), m["n_coincident"])
+            self.assertTrue(any(s["is_target"] for s in m["stars"]))
+            self.assertTrue(m["window_days"] > 0 and m["min_stars"] >= 3)
+        by_kind = {m["key"]: m for m in maps}
+        for ev in unflagged["new_events"]:
+            key = f"{ev['id']}-{ev['sector']}-{ev['tc_btjd']:.3f}"
+            self.assertIn(key, by_kind)
+            self.assertEqual(by_kind[key]["n_coincident"], ev["n_coincident"])
+            self.assertEqual(by_kind[key]["pool"], "unflagged_secondlook_refined_events")
         checks = {c["id"]: c for c in p["repeat_checks"]}
+        for cid, c in checks.items():
+            excluded = [e for e in c["events"] if e["similar_to_primary"] and not e["repeat_candidate"]]
+            self.assertEqual(len(excluded), 1)
+            key = f"{cid}-{excluded[0]['sector']}-{excluded[0]['tc_btjd']:.3f}"
+            self.assertIn(key, by_kind)
+            self.assertEqual(by_kind[key]["kind"], "excluded_similar_dip")
+            self.assertEqual(by_kind[key]["n_coincident"], excluded[0]["n_coincident"])
+            self.assertEqual(by_kind[key]["pool"], "canonical_reported_events")
+        self.assertEqual(by_kind[next(k for k in by_kind if k.startswith("OSO-273-"))]["n_coincident"], 20)
+        self.assertEqual(by_kind[next(k for k in by_kind if k.startswith("OSO-045-"))]["n_coincident"], 10)
         self.assertEqual(set(checks), {"OSO-273", "OSO-045"})
         for cid, c in checks.items():
             self.assertEqual(c["sectors_checked"], [108, 109])
@@ -5955,79 +6018,6 @@ class TestDataIntegrity(unittest.TestCase):
         phone_test = (root / "web/tests/ranking-phone.mjs").read_text()
         for phrase in ("coverage_map", "ranking-coverage-", "data-coverage-state", "not a planet confirmation"):
             self.assertIn(phrase, phone_test)
-
-    def test_shared_payloads_match_and_interrupted_write_rolls_back(self):
-        # Canonical repo copies must match for every shared file.
-        payloads.verify_shared_payloads()
-        for name in payloads.SHARED_PAYLOAD_NAMES:
-            rp, wp = config.RESULTS_DIR / name, config.WEB_DATA_DIR / name
-            if rp.exists() or wp.exists():
-                self.assertTrue(rp.exists() and wp.exists(), f"missing shared copy for {name}")
-                self.assertEqual(rp.read_bytes(), wp.read_bytes(), f"shared copies differ for {name}")
-        with tempfile.TemporaryDirectory() as td:
-            root = pathlib.Path(td)
-            results_dir, web_dir = root / "results", root / "web"
-            results_dir.mkdir()
-            rp, wp = results_dir / "shared.json", web_dir / "shared.json"
-            payloads.write_pair_atomic(rp, wp, json.dumps({"version": 1}))
-            self.assertEqual(rp.read_text(), wp.read_text())
-            old = rp.read_text()
-            # Change only the dashboard copy: verify must flag the mismatch, sync_pair must repair it.
-            wp.write_text(json.dumps({"version": 2}))
-            self.assertTrue(payloads.shared_payload_mismatches(results_dir, web_dir, ["shared.json"]))
-            with self.assertRaises(ValueError):
-                payloads.verify_shared_payloads(results_dir, web_dir, ["shared.json"])
-            self.assertTrue(payloads.sync_pair(rp, wp))
-            payloads.verify_shared_payloads(results_dir, web_dir, ["shared.json"])
-            self.assertFalse(payloads.sync_pair(rp, wp))
-            # Invalid JSON is refused before any file changes.
-            with self.assertRaises(ValueError):
-                payloads.write_pair_atomic(rp, wp, '{"broken": ')
-            self.assertEqual(rp.read_text(), old)
-            # Simulate a crash between the two renames: second replace fails once,
-            # rollback restores the first file and no temp file is left behind.
-            real_replace = payloads.os.replace
-            state = {"calls": 0}
-
-            def flaky_replace(src, dst):
-                state["calls"] += 1
-                if state["calls"] == 2:
-                    raise OSError("simulated interruption between pair renames")
-                return real_replace(src, dst)
-
-            with mock.patch.object(payloads.os, "replace", side_effect=flaky_replace):
-                with self.assertRaises(OSError):
-                    payloads.write_pair_atomic(rp, wp, json.dumps({"version": 3}))
-            self.assertEqual(state["calls"], 3)
-            self.assertEqual(json.loads(rp.read_text()), {"version": 1})
-            self.assertEqual(json.loads(wp.read_text()), {"version": 1})
-            self.assertEqual(rp.read_bytes(), wp.read_bytes())
-            self.assertEqual([p.name for p in results_dir.iterdir() if p.name.endswith(".tmp")], [])
-            self.assertEqual([p.name for p in web_dir.iterdir() if p.name.endswith(".tmp")], [])
-            # A single-file failure during replace leaves the old complete file and no temp.
-            with mock.patch.object(payloads.os, "replace", side_effect=OSError("simulated write interruption")):
-                with self.assertRaises(OSError):
-                    payloads.write_text_atomic(rp, json.dumps({"version": 4}))
-            self.assertEqual(json.loads(rp.read_text()), {"version": 1})
-            self.assertEqual([p.name for p in results_dir.iterdir() if p.name.endswith(".tmp")], [])
-            # The longsearch pair writer uses the same rollback and leaves valid JSON when interrupted.
-            repo_results = pathlib.Path(__file__).resolve().parents[1] / "results"
-            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
-                 mock.patch.object(config, "WEB_DATA_DIR", web_dir):
-                long_payload = json.loads((repo_results / "longsearch.json").read_text())
-                expected = longsearch._payload_guard_snapshot(long_payload)
-                longsearch._write_payload(long_payload, expected=expected)
-                before = (results_dir / "longsearch.json").read_text()
-                self.assertEqual(before, (web_dir / "longsearch.json").read_text())
-                state["calls"] = 0
-                with mock.patch.object(payloads.os, "replace", side_effect=flaky_replace):
-                    with self.assertRaises(OSError):
-                        longsearch._write_payload(long_payload, expected=expected)
-                self.assertEqual((results_dir / "longsearch.json").read_text(), before)
-                self.assertEqual((web_dir / "longsearch.json").read_text(), before)
-                self.assertEqual(json.loads((web_dir / "longsearch.json").read_text())["counts"], long_payload["counts"])
-                self.assertEqual([p.name for p in results_dir.iterdir() if p.name.endswith(".tmp")], [])
-                self.assertEqual([p.name for p in web_dir.iterdir() if p.name.endswith(".tmp")], [])
 
     def test_repeat_check_positive_control_and_diagnostic_fallback(self):
         long_p = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())

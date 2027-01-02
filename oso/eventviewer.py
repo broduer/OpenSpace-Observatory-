@@ -19,6 +19,7 @@ from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
 
+SCHEMA_VERSION = 2
 METHOD = (
     "For every ranked single-transit candidate, cut the cached Sector light curve "
     "around the event, detrend it with the same long masked filter as the search, and "
@@ -297,7 +298,8 @@ def run_event_viewer(force: bool = False) -> dict[str, Any]:
     if out_path.exists() and not force:
         try:
             cached = json.loads(out_path.read_text())
-            if (cached.get("method") == METHOD
+            if (cached.get("schema_version") == SCHEMA_VERSION
+                    and cached.get("method") == METHOD
                     and cached.get("input_signature") == input_signature):
                 payloads.sync_pair(out_path, _web_path())
                 return cached
@@ -320,6 +322,7 @@ def run_event_viewer(force: bool = False) -> dict[str, Any]:
             events.append(viewer)
     events.sort(key=lambda e: (e.get("rank") is None, e.get("rank") or 9999, str(e.get("id"))))
     payload = json_clean({
+        "schema_version": SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
         "survey_name": long_payload.get("survey_name") or config.DEFAULT_CONFIG.name,
         "method": METHOD,

@@ -671,10 +671,10 @@ export default function MethodsPage() {
                   selected config is wired into the search before the star scan and drives detrending and aperture,
                   with a regression test that a chosen window or aperture changes the output; every candidate has a
                   sector-by-sector coverage map that marks missing and short sectors (under 60% of a normal cadence
-                  count or under 75% of a 27.4-day span); every shared payload write is atomic (temp file, fsync,
-                  atomic replace) and rolls back the first file if the second replace fails, and every CLI command
-                  checks that the canonical and dashboard JSON copies match byte for byte (validation also writes
-                  both copies and syncs a cached file). The off-target single event can never
+                  count or under 75% of a 27.4-day span); every shared payload is written into a versioned pair
+                  folder and switched with one atomic `current` pointer, so a hard kill leaves the old pair or the
+                  new pair, never a mismatched pair, and `rollback_pair` returns to the previous pair; every CLI
+                  command checks that canonical and dashboard copies match byte for byte. The off-target single event can never
                   show as a planet confirmation: the viewer, follow-up plan and dashboard set
                   `planet_confirmation: false`, use status `off_target_not_a_planet_confirmation`, and state that it
                   is not a planet confirmation. OSO-273 (off target) puts imaging first and holds radial velocity; the
@@ -715,6 +715,35 @@ export default function MethodsPage() {
                     ranking or counts.
                   </p>
                 )}
+                {secondLook && secondLook.extended_validation && (
+                  <p className="mt-2 text-xs leading-relaxed text-mist-400">
+                    This round: pair writes use a versioned pair folder and one `current` pointer, tested with a
+                    hard kill between copies and at the pointer switch, rollback, legacy migration and mismatch
+                    repair (untested: real power loss, non-atomic filesystems, a Windows checkout without symlink
+                    permission and two racing writers). Cross-star common-mode maps:{" "}
+                    {secondLook.common_mode_maps.length} maps (10 new lower-threshold dips and 2 excluded similar
+                    dips), all matching the reported coincidence count; a count match does not prove a physical
+                    common source. Extended validation: {secondLook.extended_validation.grid.n_sectors} real
+                    sectors, {secondLook.extended_validation.grid.durations_hours.length} durations and{" "}
+                    {secondLook.extended_validation.grid.depths_ppm.length} depths ({" "}
+                    {fmtNum(secondLook.extended_validation.grid.n_injections_per_config)} injections per config),
+                    accepted: {secondLook.extended_validation.accepted ? "yes" : "no"} ({" "}
+                    {secondLook.extended_validation.comparison.decision}: {" "}
+                    {secondLook.extended_validation.comparison.reason}); extra sectors are hand-picked, only
+                    baseline and the selected variant run, and recovery is low in the noisy tier and at 150 ppm.
+                    Every new event has
+                    `planet_confirmation: false`, `promoted: false` and a pixel verdict: single-transit
+                    candidates run the single-event pixel check, other events show `not_applicable`. The real
+                    pixel path for a new single-transit candidate was mocked because none was found. Payload schema
+                    checks (`web/lib/payloadVersion.ts`) make an old or malformed payload fail with a clear
+                    `payload-error-banner` instead of showing a wrong number; only top-level keys are checked, and
+                    old secondlook payloads must be regenerated. `oso/changes.py` records run history for the
+                    "what changed since last run" page (ranking, counts, payload hashes; 20 runs kept); the page
+                    compares the two newest snapshots, and browser checks only confirm it loads at phone width.
+                    Browser tests save a full-page failure screenshot to `web/test-results/`, uploaded by CI with
+                    the server log; GitHub Actions itself was not run here.
+                  </p>
+                )}
                 {lsIntegrity && (
                   <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
                     Could not test: {lsIntegrity.not_tested.join(" ")}
@@ -722,17 +751,20 @@ export default function MethodsPage() {
                 )}
                 <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
                   Could not test in the data-integrity pass: the write guard checks candidates, evidence, events and
-                  counts inside one process, and the atomic pair write rolls back on an exception in the same
-                  process, but a hard kill between the two renames can still leave the two copies mismatched (the
-                  next run detects it with `verify_shared_payloads`, and normal exceptions roll back); it cannot
-                  detect a candidate missing before its snapshot (upstream data loss); multi-sector dedupe and
-                  expected-sector reporting are tested on synthetic rows because the canonical cache has every
-                  expected sector and no duplicate event; the phone-width browser test checks the ranking panel
-                  layout, coverage chips and score range, and `npm run test:viewer` checks both viewer pages, the
-                  hover readout, toggles, pixel verdict and follow-up priority text in desktop Chromium, but no
-                  other browsers or very small screens; the lower-threshold validation runs on the same 10 pinned
-                  sectors and injection grid, so it does not cover other noise levels or real transits of different
-                  shapes, and the unflagged re-search covers only the 193 unflagged survey stars in Sectors 108–109.
+                  counts inside one process; the pair pointer survives a simulated hard kill between copies and at
+                  the pointer switch, but real power loss, non-atomic filesystems, Windows symlinks and racing
+                  writers are not tested; it cannot detect a candidate missing before its snapshot (upstream data
+                  loss); multi-sector dedupe and expected-sector reporting are tested on synthetic rows because the
+                  canonical cache has every expected sector and no duplicate event; the phone-width browser test
+                  checks the ranking panel layout, coverage chips, score range and the `/changes` page, and
+                  `npm run test:viewer` checks both viewer pages in desktop Chromium, but no other browsers or very
+                  small screens; the pinned lower-threshold validation covers 10 pinned sectors and its injection
+                  grid, while extended validation covers 16 real cached sectors, 6 durations and 5 depths selected
+                  by hand, with low recovery in the noisy tier and at 150 ppm; the unflagged re-search covers only
+                  the 193 unflagged survey stars in Sectors 108–109, the new-candidate pixel path was tested with a
+                  mocked checker because no new single-transit candidate was found, the payload-error banner was
+                  not viewed against a corrupt payload in a browser, and the CI screenshot upload was checked by
+                  workflow content only.
                 </p>
               </div>
             </div>

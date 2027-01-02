@@ -1905,6 +1905,140 @@ export type SecondLookVariant = {
   gain: number;
 };
 
+export type SecondLookNoiseTierRow = {
+  tier: string;
+  depth_ppm: number;
+  n: number;
+  n_recovered: number;
+  n_background: number;
+  n_background_sites: number;
+  n_clean: number;
+  rate: number;
+};
+
+export type SecondLookDurationRow = {
+  duration_hours: number;
+  n: number;
+  n_recovered: number;
+  n_background: number;
+  n_background_sites: number;
+  rate: number | null;
+};
+
+export type SecondLookExtendedResult = {
+  summary: Array<{
+    depth_ppm: number;
+    n: number;
+    n_recovered: number;
+    n_background: number;
+    n_background_sites: number;
+    rate: number | null;
+    n_clean: number;
+    clean_rate: number | null;
+  }>;
+  n_sectors: number;
+  method: string;
+  by_noise_tier: SecondLookNoiseTierRow[];
+  by_duration: SecondLookDurationRow[];
+  search_config: Record<string, unknown>;
+};
+
+export type SecondLookExtendedValidation = {
+  method: string;
+  grid: {
+    n_sectors: number;
+    sectors: Array<{ sector: number; tic: number; noise_ppm: number | null; noise_tier: string; key: string }>;
+    positions_fraction: number[];
+    durations_hours: number[];
+    depths_ppm: number[];
+    n_injections_per_config: number;
+    noise_tiers: Record<string, string>;
+  };
+  selected: string | null;
+  selected_config?: Record<string, unknown>;
+  baseline_config?: Record<string, unknown>;
+  baseline?: SecondLookExtendedResult;
+  variant?: SecondLookExtendedResult;
+  comparison: { decision: string; reason: string; gain: number };
+  accepted: boolean;
+  error: string | null;
+  runtime_s: number;
+};
+
+export type SecondLookCommonModeStar = {
+  id: string;
+  tic: number | null;
+  sector: number;
+  tc_btjd: number;
+  offset_hours: number;
+  depth_ppm: number;
+  snr: number;
+  event_origin: string;
+  is_target: boolean;
+};
+
+export type SecondLookCommonModeMap = {
+  key: string;
+  id: string;
+  kind: string;
+  tic: number | null;
+  sector: number;
+  tc_btjd: number;
+  depth_ppm: number;
+  snr: number;
+  n_coincident: number;
+  n_stars_mapped: number;
+  matches_n_coincident: boolean;
+  window_days: number;
+  min_stars: number;
+  max_depth_fraction: number;
+  pool: string;
+  summary: string;
+  stars: SecondLookCommonModeStar[];
+};
+
+export type SecondLookNewEventPixelCheck = {
+  verdict: string;
+  status?: string | null;
+  note?: string;
+  planet_confirmation?: boolean;
+  amplitude_ppm?: number | null;
+  amplitude_err_ppm?: number | null;
+  amplitude_snr?: number | null;
+  offset_px?: number | null;
+  offset_err_px?: number | null;
+  offset_snr?: number | null;
+  pixel_scale_arcsec?: number | null;
+  in_transit_used?: number | null;
+  in_transit_expected?: number | null;
+  error?: string | null;
+};
+
+export type RunHistoryRankingRow = {
+  rank: number | null;
+  id: string | null;
+  kind: string | null;
+  sector: number | null;
+  period_days: number | null;
+  score: number | null;
+  score_low: number | null;
+  score_high: number | null;
+  evidence_fingerprint: string | null;
+};
+
+export type RunHistoryPayload = {
+  schema_version?: number;
+  generated_at: string;
+  method?: string;
+  runs: Array<{
+    schema_version: number;
+    recorded_at: string;
+    ranking: RunHistoryRankingRow[];
+    counts: Record<string, number>;
+    payload_hashes: Record<string, { sha256: string; bytes: number; schema_version?: number }>;
+  }>;
+};
+
 export type SecondLookRepeatEvent = {
   sector: number;
   tc_btjd: number;
@@ -1950,6 +2084,7 @@ export type SecondLookRepeatCheck = {
 };
 
 export type SecondLookPayload = {
+  schema_version?: number;
   generated_at: string;
   survey_name: string;
   method: string;
@@ -1981,6 +2116,8 @@ export type SecondLookPayload = {
     error: string | null;
   };
   repeat_checks: SecondLookRepeatCheck[];
+  extended_validation: SecondLookExtendedValidation;
+  common_mode_maps: SecondLookCommonModeMap[];
   unflagged_search: {
     config: Record<string, unknown>;
     status: string;
@@ -1999,6 +2136,8 @@ export type SecondLookPayload = {
     n_new_events_vs_canonical: number;
     n_new_single_transit_candidates: number;
     n_new_long_period_candidates: number;
+    n_new_single_dips_pixel_checked?: number;
+    extended_validation_passed?: boolean;
     new_events: Array<{
       id: string;
       tic: number;
@@ -2012,6 +2151,9 @@ export type SecondLookPayload = {
       flags: string[];
       diagnostic_only: boolean;
       promoted: boolean;
+      planet_confirmation?: boolean;
+      confirmation_status?: string;
+      pixel_check?: SecondLookNewEventPixelCheck;
     }>;
     new_events_truncated: number;
     new_long_period_candidates: Array<Record<string, unknown>>;
@@ -2030,6 +2172,11 @@ export type SecondLookPayload = {
     n_unflagged_new_single_dips: number;
     n_unflagged_new_long_period_pairs: number;
     n_lower_threshold_variants_accepted: number;
+    n_new_single_dips_pixel_checked?: number;
+    n_common_mode_maps?: number;
+    n_common_mode_map_mismatches?: number;
+    n_extended_validation_sectors?: number;
+    n_extended_validation_accepted?: number;
   };
 };
 

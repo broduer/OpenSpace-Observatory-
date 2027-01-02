@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { PAYLOAD_RULES, checkPayload } from "./payloadVersion";
 import type {
   AliasSearchPayload,
   Candidate,
@@ -11,6 +12,7 @@ import type {
   PixelCandidate,
   PixelCheckPayload,
   RecentPlanetsPayload,
+  RunHistoryPayload,
   SecondLookPayload,
   SingleEventPixelPayload,
   SingleEventViewerPayload,
@@ -22,70 +24,110 @@ function dataPath(name: string): string {
   return path.join(process.cwd(), "public", "data", name);
 }
 
-function readJson<T>(name: string): T | null {
+export type PayloadHealthError = { name: string; error: string };
+const payloadErrors: PayloadHealthError[] = [];
+const checkedNames = new Set<string>();
+const cache = new Map<string, unknown>();
+
+function loadValidatedPayload(name: string): unknown | null {
+  if (checkedNames.has(name)) {
+    return cache.has(`payload:${name}`) ? cache.get(`payload:${name}`) : null;
+  }
+  checkedNames.add(name);
   try {
     const raw = fs.readFileSync(dataPath(name), "utf8");
-    return JSON.parse(raw) as T;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (err) {
+      payloadErrors.push({
+        name,
+        error: `${name} is not valid JSON (${err instanceof Error ? err.message : String(err)}). Re-run the pipeline or rebuild the dashboard.`,
+      });
+      cache.set(`payload:${name}`, null);
+      return null;
+    }
+    const check = checkPayload(name, parsed);
+    if (!check.ok) {
+      payloadErrors.push({ name, error: check.error });
+      console.error(`[payload] ${check.error}`);
+      cache.set(`payload:${name}`, null);
+      return null;
+    }
+    cache.set(`payload:${name}`, check.data);
+    return check.data;
   } catch {
+    payloadErrors.push({
+      name,
+      error: `${name} is missing or cannot be read from public/data. Run the pipeline to generate it.`,
+    });
+    cache.set(`payload:${name}`, null);
     return null;
   }
 }
 
-// The payloads are read once per server process. Restart the dev server (or
-// rebuild) after running the report stage again.
-const cache = new Map<string, unknown>();
+function readJson<T>(name: string): T | null {
+  return loadValidatedPayload(name) as T | null;
+}
 
-function cached<T>(name: string, loader: () => T): T {
-  if (!cache.has(name)) cache.set(name, loader());
-  return cache.get(name) as T;
+// Validated payloads are cached once per server process under `payload:<name>`.
+// Restart the dev server (or rebuild) after a pipeline run.
+
+export function getPayloadHealth(): { errors: PayloadHealthError[]; checked: string[] } {
+  for (const name of Object.keys(PAYLOAD_RULES)) loadValidatedPayload(name);
+  return { errors: [...payloadErrors], checked: Object.keys(PAYLOAD_RULES) };
 }
 
 export function getSummary(): Summary | null {
-  return cached("summary", () => readJson<Summary>("summary.json"));
+  return readJson<Summary>("summary.json");
 }
 
 export function getCandidatePayload(): CandidatePayload | null {
-  return cached("candidates", () => readJson<CandidatePayload>("candidates.json"));
+  return readJson<CandidatePayload>("candidates.json");
 }
 
 export function getRecentPlanets(): RecentPlanetsPayload | null {
-  return cached("recent_planets", () => readJson<RecentPlanetsPayload>("recent_planets.json"));
+  return readJson<RecentPlanetsPayload>("recent_planets.json");
 }
 
 export function getTargets(): MapTarget[] {
-  return cached("targets", () => readJson<MapTarget[]>("targets.json") ?? []);
+  return readJson<MapTarget[]>("targets.json") ?? [];
 }
 
 export function getValidation(): ValidationPayload | null {
-  return cached("validation", () => readJson<ValidationPayload>("validation.json"));
+  return readJson<ValidationPayload>("validation.json");
 }
 
 export function getPixelCheck(): PixelCheckPayload | null {
-  return cached("pixel_check", () => readJson<PixelCheckPayload>("pixel_check.json"));
+  return readJson<PixelCheckPayload>("pixel_check.json");
 }
 
 export function getSingleEventPixel(): SingleEventPixelPayload | null {
-  return cached("single_event_pixel", () => readJson<SingleEventPixelPayload>("single_event_pixel.json"));
+  return readJson<SingleEventPixelPayload>("single_event_pixel.json");
 }
 
 export function getLongSearch(): LongSearchPayload | null {
-  return cached("longsearch", () => readJson<LongSearchPayload>("longsearch.json"));
+  return readJson<LongSearchPayload>("longsearch.json");
 }
 
 export function getSingleEventViewer(): SingleEventViewerPayload | null {
-  return cached("single_event_viewer", () => readJson<SingleEventViewerPayload>("single_event_viewer.json"));
+  return readJson<SingleEventViewerPayload>("single_event_viewer.json");
 }
 
 export function getSecondLook(): SecondLookPayload | null {
-  return cached("secondlook", () => readJson<SecondLookPayload>("secondlook.json"));
+  return readJson<SecondLookPayload>("secondlook.json");
 }
 
 export function getAliasSearch(): AliasSearchPayload | null {
-  return cached("aliassearch", () => readJson<AliasSearchPayload>("aliassearch.json"));
+  return readJson<AliasSearchPayload>("aliassearch.json");
 }
 
 export function getDossiers(): DossierPayload | null {
-  return cached("dossiers", () => readJson<DossierPayload>("dossiers.json"));
+  return readJson<DossierPayload>("dossiers.json");
+}
+
+export function getRunHistory(): RunHistoryPayload | null {
+  return readJson<RunHistoryPayload>("run_history.json");
 }
 
 export function getPixelCandidate(id: string): PixelCandidate | null {
