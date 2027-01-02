@@ -1063,6 +1063,63 @@ export type SingleEventPixelPayload = Omit<PixelCheckPayload, "candidates"> & {
   candidates: SingleEventPixelCandidate[];
 };
 
+export type MultiSectorMatch = {
+  sector: number;
+  tc_btjd: number;
+  depth_ppm: number;
+  duration_hours: number;
+  snr: number;
+  classification: string;
+  flags?: string[];
+};
+
+export type MultiSectorSingle = {
+  sectors_searched: number[];
+  n_sectors_searched: number;
+  n_other_sectors: number;
+  other_sector_matches: MultiSectorMatch[];
+  existing_signal_matches?: MultiSectorMatch[];
+  n_existing_signal_matches?: number;
+  n_existing_signal_sectors?: number;
+  existing_signal_sectors?: number[];
+  rejected_matches?: MultiSectorMatch[];
+  n_rejected_matches?: number;
+  rejected_sectors?: number[];
+  n_matching_other_sectors: number;
+  matching_sectors: number[];
+  same_time_covered_sectors: number[];
+  multi_sector_support: string;
+  false_alarm_effect: string;
+};
+
+export type MultiSectorPair = {
+  sectors_searched: number[];
+  n_sectors_searched: number;
+  defining_sectors: number[];
+  extra_detected_sectors: number[];
+  consistent_sectors: number[];
+  n_consistent_sectors: number;
+  n_covered_extra: number;
+  n_detected_extra: number;
+  n_missed_extra: number;
+  false_alarm_effect: string;
+};
+
+export type CandidateRankingEntry = {
+  rank: number;
+  kind: string;
+  id: string;
+  sector: number | null;
+  period_days: number | null;
+  dt_days?: number | null;
+  classification: string;
+  planet_like: boolean;
+  score: number;
+  survives_reason: string;
+  main_risk: string;
+  rank_factors: string[];
+};
+
 export type LongSearchEvent = {
   id: string;
   tic: number;
@@ -1111,6 +1168,12 @@ export type LongSearchEvent = {
   flags: string[];
   classification: string;
   planet_like: boolean;
+  multi_sector?: MultiSectorSingle | null;
+  rank?: number;
+  explain_away_score?: number;
+  survives_reason?: string;
+  main_risk?: string;
+  rank_factors?: string[];
 };
 
 export type LongPeriodPair = {
@@ -1150,6 +1213,12 @@ export type LongPeriodPair = {
   }>;
   alias_periods?: number[];
   n_alias_periods?: number;
+  multi_sector?: MultiSectorPair | null;
+  rank?: number;
+  explain_away_score?: number;
+  survives_reason?: string;
+  main_risk?: string;
+  rank_factors?: string[];
 };
 
 export type LongSearchValidation = {
@@ -1167,6 +1236,7 @@ export type LongSearchValidation = {
       n_peak: number;
       n_recovered: number;
       n_background: number;
+      n_background_sites: number;
       n_clean: number;
       recovery_rate: number;
       clean_rate: number;
@@ -1178,6 +1248,7 @@ export type LongSearchValidation = {
       n: number;
       n_recovered: number;
       n_background: number;
+      n_background_sites: number;
       rate: number | null;
       n_clean: number;
       clean_rate: number | null;
@@ -1212,6 +1283,41 @@ export type LongSearchValidation = {
     n_trend_vetoed_snr_ge_7: number;
     n_off_target_blends_snr_ge_7: number;
     note: string;
+  };
+  data_integrity: {
+    strong_injection_probe: {
+      passed: boolean;
+      sector?: number;
+      tic?: number;
+      duration_hours?: number;
+      depth_ppm?: number;
+      n_probes: number;
+      n_found: number;
+      details: Array<{
+        tc_btjd: number;
+        found: boolean;
+        n_peaks: number;
+        classification?: string | null;
+        resid_ok?: boolean | null;
+        flags?: string[];
+      }>;
+      note: string;
+    };
+    background_gate_probe: {
+      passed: boolean;
+      sector?: number;
+      tic?: number;
+      tc_btjd?: number;
+      depth_ppm?: number;
+      duration_hours?: number;
+      clean_baseline_flagged: boolean;
+      injected_baseline_flagged: boolean;
+      note: string;
+    };
+    passed: boolean;
+    passed_scope?: string;
+    reload_check: string;
+    not_tested: string[];
   };
 };
 
@@ -1249,9 +1355,11 @@ export type LongSearchPayload = {
     n_new_long_period_candidates: number;
     n_supported_long_period_candidates: number;
     n_pair_only_long_period_candidates: number;
+    n_ranked_candidates: number;
     events_by_classification: Record<string, number>;
     long_period_by_classification: Record<string, number>;
   };
+  candidate_ranking: CandidateRankingEntry[];
   single_transit_candidates: LongSearchEvent[];
   long_period_candidates: LongPeriodPair[];
   new_long_period_candidates: LongPeriodPair[];

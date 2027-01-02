@@ -407,37 +407,112 @@ P = 30.812 d, supported by one extra consistent epoch at BJD 4045.186 in Sector 
 600 ± 145 ppm, SNR 4.15). Both are classified `known_star_long_period_pair`.
 **No new long-period candidate is found.**
 
+**Multi-sector combining and candidate ranking.** Every star is searched in all its cached
+sectors. For each single-transit candidate the `multi_sector` block records the sectors
+searched for that star, any dip in another sector that matches its depth and duration
+(using the same duration-ratio ≤ 1.8 and depth-agreement cuts as pairing), whether any
+other sector covers the event time, and a plain false-alarm statement. Matches are sorted
+into three groups: clean unmatched dips count as independent support; dips already matched
+to an existing ephemeris are reported separately and are not independent support; and
+flagged or trend-vetoed matches are also reported separately and are not counted.
+Combining is not a free reduction of the false-alarm rate: a one-off dip is not expected
+to repeat, so a missing dip in another sector does not lower the false-alarm rate when
+that sector does not cover the event time. A clean matching dip in k other independent
+sectors lowers the chance roughly from p to p^(k+1), assuming the sectors are independent.
+In this run OSO-045 was searched in sectors 5, 6, 32, 107, 108 and 109. No clean unmatched
+matching dip appears in the other 5 sectors; the similar Sector 5 dip is already matched to
+an existing ephemeris, is not independent support, and none of the other 5 sectors covers
+BJD 2183.132, so its false-alarm rate stays at the single-sector value.
+Long-period pairs record the sectors of both defining events plus any consistent extra
+epochs; OSO-122 has two consistent sectors (98 and 109) and OSO-118 has two (106 and 107).
+OSO-122's extra epoch at BJD 4045.186 in Sector 98 is weak: 600 ± 145 ppm (SNR 4.15)
+versus 1397 ppm mean depth for the defining dips (43% of the mean). The pair multi-sector
+text therefore says this epoch gives only partial support and is not independent sector
+confirmation. The multi-sector check sees only the events kept per star by the search (up
+to 15 strongest peaks); a faint matching dip in another sector could be dropped before the
+check. The three candidate stars in this run have 8, 5 and 10 reported events.
+Every single-transit and long-period candidate is ranked by a transparent 0–100
+explain-away score. Single-transit scores use local SNR, residual consistency, an
+on-target centroid, planet-like shape, residual veto and multi-sector matches; pair scores
+use status, extra epochs, misses and shape. The score never uses the candidate label. A
+weak extra epoch (SNR below 5 or depth below half the pair mean) earns 3 points instead of
+10. In this run the order is #1 OSO-122 (score 48.0; two clean dips and one weak extra
+epoch, known-object label, 10 alias periods; trial P 30.812 d with dip gap 308.12 d), #2
+OSO-045 (score 46.0; unmatched SNR 7.01 dip with residual and centroid agreement but a
+mild V-shape, local SNR near the cut, and no multi-sector confirmation) and #3 OSO-118
+(score 25.0; pair-only on a known object). The dashboard shows the rank, the reason each
+candidate survives, its main risk, its rank factors and its multi-sector check next to
+every candidate.
+
+**Data integrity pass.** Three risks were checked. (1) An injected test signal must be
+found and classified by the pipeline: the `strong_injection_probe` injects a 5000 ppm,
+4.08 h dip at every valid position in a validation sector with no existing ephemeris
+(Sector 109, TIC 139638029). The first validation sector was skipped because its star has
+a 0.687 d ephemeris whose aliases cover those epochs. The probe runs scan, multi-duration
+refinement, the SNR ≥ 7 cut, the background check, existing-ephemeris matching, residual
+and centroid flags and classification; this run found 3/3, all classified
+`single_transit_candidate` with `resid_ok` true. Weak injections are still incomplete and
+are reported separately in the recovery table. (2) A filtering bug must not be able to
+zero the background count: in addition to the detected-and-excluded `n_background` count,
+`n_background_sites` counts pre-existing strong dips at the true injected time and
+duration before any detection or refinement cut and independent of the peak scan. This
+run counted 15, 14, 13 and 11 sites at 300, 600, 1200 and 2400 ppm (53 total), and the
+unit tests force the peak filter to return no peaks and check that the site count stays
+non-zero. The site count still uses the same detrending, local-depth aperture and
+background-consistency thresholds, so it is scan-filter-independent, not independent of
+every filter. A `background_gate_probe` also adds a pre-existing 5000 ppm dip to the real
+baseline (Sector 109) and requires the gate to flag it while leaving the clean baseline
+unflagged; it passed. (3) A payload or dashboard reload must not change a result: the
+unit tests compare the results and web payloads byte for byte, round-trip the payload
+through JSON, verify that reserialization is byte-identical, recompute the ranking from
+the candidate fields and compare the stored rank, score, reason and main risk, and check
+that every candidate is ranked once. A manual Playwright browser reload at 390 px in this
+round showed the same ranked candidate text and no page horizontal overflow. The payload
+`passed` flag covers only probes (1) and (2); reload determinism is checked by the tests
+and the manual browser check. What could not be tested: the strong-injection probe uses
+one real sector, one duration and one depth, and does not exercise long-period pairing,
+multi-sector matching, candidate ranking or payload export; the background probes use one
+real sector and one injected dip; real stellar variability can add background events not
+covered by the probes; `n_background_sites` still depends on detrending, the local-depth
+aperture and the background-consistency thresholds; multi-sector matching sees only up to
+15 kept peaks per star; and the browser reload check is a manual check of this build, not
+a permanent CI browser test.
+
 **Validation.** Box dips are injected at three positions (30%, 50% and 70% of the longest
-segment) in 10 real cached sectors picked evenly through the sorted cache file list (median
-noise near 1000 ppm, close to the archive median of 1059 ppm), then processed by the same
-detrending, 3.5σ matched filter, residual veto and multi-duration trapezoid refinement.
-Recovery requires the matched-filter peak within 0.5 duration, the refined time within
-0.5 duration, a fitted duration within 0.5–1.8× the injected duration and local SNR ≥ 7.
-A recovery is excluded as a background coincidence when the un-injected sector at the same
-time and fitted duration already has local depth SNR ≥ 7 and at least half the recovered
-depth; the excluded counts are reported separately. Clean additionally requires the
-residual veto and the real centroid test to pass. Median recovered depth fraction is
-computed over genuine recoveries only. The 30 trials per duration and depth give:
+segment; if a position lands inside a short data gap it is moved to the nearest sampled
+time with enough in-transit and out-of-transit cadences) in 10 real cached sectors picked
+evenly through the sorted cache file list (median noise near 1000 ppm, close to the
+archive median of 1059 ppm), then processed by the same detrending, 3.5σ matched filter,
+residual veto and multi-duration trapezoid refinement. Recovery requires the
+matched-filter peak within 0.5 duration, the refined time within 0.5 duration, a fitted
+duration within 0.5–1.8× the injected duration and local SNR ≥ 7. A recovery is excluded
+as a background coincidence when the un-injected sector at the same time and fitted
+duration already has local depth SNR ≥ 7 and at least half the recovered depth; the
+excluded counts are reported separately. Clean additionally requires the residual veto and
+the real centroid test to pass. Median recovered depth fraction is computed over genuine
+recoveries only. The 30 trials per duration and depth give:
 
 | Depth | 1.92 h | 4.08 h | 7.92 h | 12.0 h | All |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 300 ppm | 0/30 | 0/30 | 1/30 | 1/30 | 2/120 (1.6%) |
 | 600 ppm | 1/30 | 5/30 | 5/30 | 5/30 | 16/120 (13.3%) |
-| 1200 ppm | 10/30 | 11/30 | 14/30 | 14/30 | 49/120 (40.8%) |
-| 2400 ppm | 16/30 | 17/30 | 17/30 | 17/30 | 67/120 (55.8%) |
+| 1200 ppm | 11/30 | 12/30 | 16/30 | 14/30 | 53/120 (44.1%) |
+| 2400 ppm | 17/30 | 18/30 | 18/30 | 17/30 | 70/120 (58.3%) |
 
-The clean counts are 1, 12, 43 and 62 of 120 (truncated rates 0.8%, 10.0%, 35.8% and
-51.6%). The 25 recoveries already present in the un-injected baseline (5, 7, 6 and 7 at
+The clean counts are 1, 12, 47 and 65 of 120 (truncated rates 0.8%, 10.0%, 39.1% and
+54.1%). The 25 recoveries already present in the un-injected baseline (5, 7, 6 and 7 at
 300, 600, 1200 and 2400 ppm) are excluded as background coincidences; median recovered
-depth fractions are over genuine recoveries only. The sampled sectors have median noise
-near 1000 ppm per 2-minute cadence (archive median 1059 ppm), and the 1.8-day filter
-attenuates long dips. A direct 12-hour injection check at 600, 1200 and 2400 ppm
-(90 injections per window, measured at the true time and duration with the same local
-aperture) gives median recovered depth fractions of 0.6109 at 1.8 days, 0.8371 at
-2.4 days and 0.9399 at 3.0 days, while matched-filter peaks at the injected time are
-56/90, 56/90 and 55/90. Wider windows preserve more depth but recover no more peaks, so
-the 1.8-day window is kept. The block is stored in
-`validation.injection_recovery.attenuation_check`.
+depth fractions are over genuine recoveries only. The gain at 1200 and 2400 ppm comes from
+fixing the test fixture: previously 4 injections landed inside a short data gap in one
+sector and could not be recovered; they now land at the nearest sampled valid time. No
+detection cut was relaxed. The sampled sectors have median noise near 1000 ppm per
+2-minute cadence (archive median 1059 ppm), and the 1.8-day filter attenuates long dips.
+A direct 12-hour injection check at 600, 1200 and 2400 ppm (90 injections per window,
+measured at the true time and duration with the same local aperture) gives median
+recovered depth fractions of 0.6079 at 1.8 days, 0.8371 at 2.4 days and 0.9399 at
+3.0 days, while matched-filter peaks at the injected time are 56/90, 56/90 and 55/90.
+Wider windows preserve more depth but recover no more peaks, so the 1.8-day window is
+kept. The block is stored in `validation.injection_recovery.attenuation_check`.
 Single-dip sensitivity is therefore low and complete only for deep events. Individual
 transits of OSO-001 (724 ppm) are below the per-event threshold and remain detected only by
 the stacked periodic pipeline. The validation block also records the existing-ephemeris
@@ -983,10 +1058,11 @@ up:
     block, null period search and diagnostics), and repo-level agreement between
     `results/validation.json`, `results/summary.json` and the web copies.
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
-  2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three positions in
-  each of 10 real cached sectors and recovered with the same single-event search. Rates
-  across all durations are 2/120 (1.6%), 16/120 (13.3%), 49/120 (40.8%) and 67/120
-  (55.8%) (clean 1, 12, 43 and 62; 25 background coincidences excluded); details are in
+  2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three valid
+  sampled-time positions in each of 10 real cached sectors and recovered with the same
+  single-event search. Rates across all durations are 2/120 (1.6%), 16/120 (13.3%),
+  53/120 (44.1%) and 70/120 (58.3%) (clean 1, 12, 47 and 65; 25 background coincidences
+  excluded; 53 background sites counted before detection cuts); details are in
   `results/longsearch.json` and §4d. Shallow single dips are largely missed.
 * **Alias and harmonic search checks (`oso aliassearch`):** unit tests verify the family
   construction (ratios, window aliases, bounds, de-duplication), phase-coherent variability
@@ -1092,10 +1168,11 @@ are present.
   stars. Full-frame image (QLP) light curves, 20-second/200-second cadences and Kepler/K2
   data were not used. The dedicated single-transit search (§4d) covers the same 799
   cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not
-  scanned), but its injection–recovery is low: 1.6% at 300 ppm, 13.3% at 600 ppm, 40.8%
-  at 1200 ppm and 55.8% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
+  scanned), but its injection–recovery is low: 1.6% at 300 ppm, 13.3% at 600 ppm, 44.1%
+  at 1200 ppm and 58.3% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
   median noise is about 1000 ppm per 2-minute cadence (25 background coincidences were
-  excluded and real centroids used for the clean rate). Individual transits of OSO-001
+  excluded, 53 background sites were counted before detection cuts, and real centroids
+  used for the clean rate). Individual transits of OSO-001
   (724 ppm) are below its per-event threshold and are found only by the stacked periodic
   pipeline; shallow single transits are still missed. The long-period pairing found no
   candidate: the two pairs that pass the cuts are both on known objects (OSO-118 pair-only

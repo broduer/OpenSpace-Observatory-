@@ -134,6 +134,8 @@ export default function MethodsPage() {
   const singleEventPx = singleEventPixel?.candidates.find((c) => c.id === singleEventCand?.id)
     ?? singleEventPixel?.candidates[0] ?? null;
   const lsBackgroundExcluded = lsInj?.summary.reduce((acc, row) => acc + row.n_background, 0) ?? 0;
+  const lsBackgroundSites = lsInj?.summary.reduce((acc, row) => acc + row.n_background_sites, 0) ?? 0;
+  const lsIntegrity = longSearch?.validation?.data_integrity ?? null;
   const lsAtt = lsInj?.attenuation_check ?? null;
   const pc = validation?.positive_control;
   const pcSummary = pc?.summary ?? null;
@@ -592,7 +594,9 @@ export default function MethodsPage() {
                   <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
                     Single-dip sensitivity is still limited: the 10 sampled sectors have median noise near 1000 ppm per
                     2-minute cadence. In this run {lsBackgroundExcluded} recoveries already present in the un-injected
-                    baseline were excluded as background coincidences.{" "}
+                    baseline were excluded as background coincidences, and {lsBackgroundSites} pre-existing background
+                    sites were counted at the true injected time and duration before any detection cut and independent of
+                    the peak scan (still using the same detrending and local-depth thresholds).{" "}
                     {lsAtt && lsAtt.rows.length === 3
                       ? `A direct 12-hour injection check (${lsAtt.depths_ppm.join("/")} ppm, n = ${lsAtt.rows[0].n} per window) gives median recovered depth fractions of ${fmtNum(lsAtt.rows[0].median_depth_fraction ?? 0, 2)} at 1.8 d, ${fmtNum(lsAtt.rows[1].median_depth_fraction ?? 0, 2)} at 2.4 d and ${fmtNum(lsAtt.rows[2].median_depth_fraction ?? 0, 2)} at 3.0 d, while matched-filter peaks at the injected time are ${lsAtt.rows[0].n_peak}/${lsAtt.rows[0].n}, ${lsAtt.rows[1].n_peak}/${lsAtt.rows[1].n} and ${lsAtt.rows[2].n_peak}/${lsAtt.rows[2].n}. Wider windows preserve more depth but recover no more peaks, so the 1.8-day window is kept.`
                       : ""}{" "}
@@ -600,6 +604,60 @@ export default function MethodsPage() {
                   </p>
                 </div>
               )}
+              <div className="panel rounded-2xl p-5">
+                <h3 className="font-display text-2xl text-mist-50">Multi-sector combining and candidate ranking</h3>
+                <p className="mt-2 text-sm leading-relaxed text-mist-300">
+                  Every star is searched in all of its cached sectors. For a single-transit candidate, the other
+                  sectors of the same star are checked for a dip with matching depth and duration; the candidate
+                  payload records the sectors searched, matching sectors, whether another sector covers the event
+                  time, and a plain false-alarm statement. A clean matching dip in k other independent sectors lowers
+                  the false-alarm probability roughly from p to p^(k+1); a missing dip does not lower it when the other
+                  sector does not cover the event time. Dips already matched to an existing ephemeris, and flagged or
+                  trend-vetoed matches, are recorded separately and are not counted as independent support. Candidate
+                  scores run from 0 to 100 and add points for local SNR, residual consistency, an on-target centroid,
+                  planet-like shape and multi-sector matches; for pairs a weak extra epoch (SNR below 5 or depth below
+                  half the pair mean) earns 3 points instead of 10. The multi-sector check sees only the events kept
+                  per star by the search (up to 15 strongest peaks), so a faint matching dip in another sector could be
+                  dropped before the check; the candidate stars in this run have 8, 5 and 10 reported events.
+                </p>
+                <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                  {longSearch?.candidate_ranking?.length
+                    ? longSearch.candidate_ranking.map((r) =>
+                        `#${r.rank} ${r.id} (${r.kind === "single_transit" ? `Sector ${r.sector}` : `trial P ${fmtNum(r.period_days ?? 0, 3)} d, dip gap ${fmtNum(r.dt_days ?? 0, 2)} d`}, score ${fmtNum(r.score, 1)}): ${r.survives_reason} Main risk: ${r.main_risk}`
+                      ).join(" ")
+                    : "No candidate survived to rank in this run."}
+                </p>
+                <p className="mt-3 text-xs leading-relaxed text-mist-500">
+                  The score is a transparent ranking aid, not a probability and not a planet confirmation. It does not
+                  use the candidate label. Every single-transit and long-period candidate appears in the dashboard
+                  ranking with the reason it survives and the main reason it could be wrong.
+                </p>
+              </div>
+              <div className="panel rounded-2xl p-5">
+                <h3 className="font-display text-2xl text-mist-50">Data integrity pass</h3>
+                <p className="mt-2 text-sm leading-relaxed text-mist-300">
+                  Risks checked: an injected test signal must be found by the search and classification path; the
+                  background count must not become zero through a filtering bug; and a payload or dashboard reload
+                  must not change any result. Fixes: a strong 5000 ppm injection in a sector with no existing
+                  ephemeris is run through scan, multi-duration refinement, the SNR cut, the background check,
+                  existing-ephemeris matching, residual and centroid flags and classification; background sites are
+                  counted before any detection cut and independent of the peak scan (still using the same detrending
+                  and local-depth thresholds); a pre-existing injected dip probes the background gate; and the tests
+                  plus a browser reload compare payload and ranked candidate fields before and after reload. The
+                  payload flag covers only the strong-injection and background-gate probes; reload determinism is a
+                  test and a manual browser check, not part of that flag.
+                </p>
+                <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                  {lsIntegrity
+                    ? `Probe result: strong injection ${lsIntegrity.strong_injection_probe.n_found}/${lsIntegrity.strong_injection_probe.n_probes} found in Sector ${lsIntegrity.strong_injection_probe.sector ?? "—"} (TIC ${lsIntegrity.strong_injection_probe.tic ?? "—"}); background gate ${lsIntegrity.background_gate_probe.passed ? "passed" : "failed"}; overall ${lsIntegrity.passed ? "passed" : "failed"}.`
+                    : "Probe result is unavailable in this build."}
+                </p>
+                {lsIntegrity && (
+                  <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
+                    Could not test: {lsIntegrity.not_tested.join(" ")}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         </section>

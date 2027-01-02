@@ -389,6 +389,7 @@ def _fit_event(t: np.ndarray, y: np.ndarray, tc0: float, d0: float) -> dict[str,
     return {
         "shift": shift, "depth_fit": d_fit, "t14": t14, "flat_frac": flat_frac,
         "ingress_frac": 0.5 * (1.0 - flat_frac), "rchi2": rchi2,
+        "offset": offset, "slope": slope,
     }
 
 
@@ -1116,6 +1117,55 @@ def _pick_injection_sectors(count: int = N_INJECTION_SECTORS) -> list[tuple[int,
     return picked
 
 
+def _injection_positions_for(
+    t: np.ndarray, longest: np.ndarray, duration: float
+) -> list[float]:
+    """Pick valid injection times along one segment for a given duration.
+
+    The positions are quantiles of sampled times that have enough in-transit
+    and out-of-transit cadences in the actual light curve. This prevents an
+    injection from landing inside a short data gap (a gap that is smaller than
+    GAP_DAYS is still a gap for the test signal).
+    """
+    if len(longest) == 0 or len(t) < 2:
+        return []
+    seg_t = t[longest]
+    cadence = float(np.median(np.diff(t)))
+    if not np.isfinite(cadence) or cadence <= 0:
+        return []
+    need = max(10, int(0.75 * duration / cadence))
+    i0 = np.searchsorted(t, seg_t - 0.5 * duration, "left")
+    i1 = np.searchsorted(t, seg_t + 0.5 * duration, "right")
+    l0 = np.searchsorted(t, seg_t - 2.0 * duration, "left")
+    l1 = np.searchsorted(t, seg_t - 0.75 * duration, "left")
+    r0 = np.searchsorted(t, seg_t + 0.75 * duration, "right")
+    r1 = np.searchsorted(t, seg_t + 2.0 * duration, "right")
+    n_in = i1 - i0
+    nl = l1 - l0
+    nr = r1 - r0
+    valid = (n_in >= need) & (nl >= 12) & (nr >= 12) & ((nl + nr) >= 24)
+    cand = seg_t[valid]
+    if len(cand) == 0:
+        return []
+    t_lo, t_hi = float(seg_t[0]), float(seg_t[-1])
+    out: list[float] = []
+    for frac in INJECTION_POSITIONS:
+        target = t_lo + frac * (t_hi - t_lo)
+        tc0, tc1, lc0, lc1, rc0, rc1 = (
+            target - 0.5 * duration, target + 0.5 * duration,
+            target - 2.0 * duration, target - 0.75 * duration,
+            target + 0.75 * duration, target + 2.0 * duration,
+        )
+        ni = int(np.searchsorted(t, tc1, "right") - np.searchsorted(t, tc0, "left"))
+        n_l = int(np.searchsorted(t, lc1, "left") - np.searchsorted(t, lc0, "left"))
+        n_r = int(np.searchsorted(t, rc1, "right") - np.searchsorted(t, rc0, "right"))
+        if ni >= need and n_l >= 12 and n_r >= 12 and (n_l + n_r) >= 24:
+            out.append(float(target))
+        else:
+            out.append(float(cand[int(np.argmin(np.abs(cand - target)))]))
+    return out
+
+
 def _background_consistent(
     t_base: np.ndarray, y_base: np.ndarray, ev: dict[str, Any]
 ) -> bool:
@@ -1152,9 +1202,7 @@ def _attenuation_check(
         if not len(segs):
             continue
         longest = max(segs, key=len)
-        seg_t = t_all[longest]
-        t_lo, t_hi = float(seg_t[0]), float(seg_t[-1])
-        tcs = [t_lo + frac * (t_hi - t_lo) for frac in INJECTION_POSITIONS]
+        tcs = _injection_positions_for(t_all, longest, ATTENUATION_DURATION_DAYS)
         for tc in tcs:
             for depth in ATTENUATION_DEPTHS:
                 flux_inj = flux_all.copy()
@@ -1212,6 +1260,7 @@ def _injection_recovery() -> dict[str, Any]:
     rec_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
     clean_rows: dict[tuple[float, float], list[int]] = defaultdict(list)
     background_rows: dict[tuple[float, float], int] = defaultdict(int)
+    background_site_rows: dict[tuple[float, float], int] = defaultdict(int)
     n_used = 0
     for sector, tic, path in selected:
         data = _load_sector(path)
@@ -1223,11 +1272,9 @@ def _injection_recovery() -> dict[str, Any]:
         breaks = np.where(np.diff(t_all) > GAP_DAYS)[0] + 1
         segs = np.split(np.arange(len(t_all)), breaks)
         longest = max(segs, key=len)
-        seg_t = t_all[longest]
-        t_lo, t_hi = float(seg_t[0]), float(seg_t[-1])
-        tcs = [t_lo + frac * (t_hi - t_lo) for frac in INJECTION_POSITIONS]
         n_used += 1
         for duration in INJECTION_DURATIONS:
+            tcs = _injection_positions_for(t_all, longest, duration)
             for tc in tcs:
                 for depth in INJECTION_DEPTHS:
                     flux_inj = flux_all.copy()
@@ -1238,6 +1285,13 @@ def _injection_recovery() -> dict[str, Any]:
                     peaks = _scan_sector(t, y, resid)
                     near = [p for p in peaks if abs(p["tc"] - tc) <= 0.5 * duration]
                     key = (duration, depth)
+                    # Filter-independent count: does the un-injected baseline
+                    # already have a strong dip at the true time and duration?
+                    # Counted before any detection or refinement cut so a
+                    # filtering bug cannot silently zero the background count.
+                    if _background_consistent(t_base, y_base,
+                                              {"tc": tc, "t14": duration, "depth": depth}):
+                        background_site_rows[key] += 1
                     peak_rows[key].append(1 if near else 0)
                     if not near:
                         rec_rows[key].append(0)
@@ -1285,7 +1339,8 @@ def _injection_recovery() -> dict[str, Any]:
             cells.append({
                 "duration_hours": duration * 24.0, "depth_ppm": depth * 1e6,
                 "n": n, "n_peak": int(sum(peak_rows[key])), "n_recovered": int(rec),
-                "n_background": int(background_rows[key]), "n_clean": int(clean),
+                "n_background": int(background_rows[key]),
+                "n_background_sites": int(background_site_rows[key]), "n_clean": int(clean),
                 "recovery_rate": rec / n, "clean_rate": clean / n,
                 "median_depth_fraction": float(np.median(fracs)) if fracs else None,
                 "n_depth_fraction": len(fracs),
@@ -1297,25 +1352,31 @@ def _injection_recovery() -> dict[str, Any]:
         rec = sum(c["n_recovered"] for c in rows)
         clean = sum(c["n_clean"] for c in rows)
         background = sum(c["n_background"] for c in rows)
+        background_sites = sum(c["n_background_sites"] for c in rows)
         summary.append({
             "depth_ppm": depth * 1e6, "n": int(n), "n_recovered": int(rec),
-            "n_background": int(background), "rate": rec / n if n else None,
+            "n_background": int(background), "n_background_sites": int(background_sites),
+            "rate": rec / n if n else None,
             "n_clean": int(clean), "clean_rate": clean / n if n else None,
         })
     return {
         "method": (
-            "Box-shaped dips injected at three positions along the longest segment of 10 "
-            "real cached sectors, processed with the same 1.8-day masked detrending, "
-            "3.5-sigma box matched-filter scan, standard 0.75-day flatten residual veto "
-            "and trapezoid refinement. Every matched-filter peak is fitted from every "
-            "duration in the 0.96-12 h grid, and the valid fit with the highest local "
-            "depth SNR is kept. Recovery requires the matched-filter peak within half a "
-            "duration, the refined time within half a duration, the fitted duration "
-            "within factors 0.5-1.8, and local depth SNR >= 7. A recovery is excluded as "
-            "a background coincidence when the un-injected sector at the same time and "
-            "fitted duration also has local depth SNR >= 7 and at least half the recovered "
-            "depth. The clean rate also requires the residual veto and real centroid test "
-            "to pass; median depth fraction is over genuine recoveries only."
+            "Box-shaped dips injected at three valid sampled-time positions along the "
+            "longest segment of 10 real cached sectors (positions avoid short data gaps), "
+            "processed with the same 1.8-day masked detrending, 3.5-sigma box matched-filter "
+            "scan, standard 0.75-day flatten residual veto and trapezoid refinement. "
+            "Every matched-filter peak is fitted from every duration in the 0.96-12 h grid, "
+            "and the valid fit with the highest local depth SNR is kept. Recovery requires "
+            "the matched-filter peak within half a duration, the refined time within half a "
+            "duration, the fitted duration within factors 0.5-1.8, and local depth SNR >= 7. "
+            "A recovery is excluded as a background coincidence when the un-injected sector "
+            "at the same time and fitted duration also has local depth SNR >= 7 and at least "
+            "half the recovered depth. n_background_sites counts pre-existing strong dips at "
+            "the true injected time and duration before any detection cut and independent of "
+            "the peak scan, so a peak-filter mistake cannot zero that count; it still uses "
+            "detrending and the local-depth thresholds. The clean rate also requires the "
+            "residual veto and real centroid test to pass; median depth fraction is over "
+            "genuine recoveries only."
         ),
         "n_sectors": n_used,
         "sectors": [{"sector": s, "tic": tic} for s, tic, _ in selected],
@@ -1327,6 +1388,568 @@ def _injection_recovery() -> dict[str, Any]:
         "attenuation_check": _attenuation_check(selected),
         "runtime_s": float(time.time() - t0),
     }
+
+
+PROBE_DURATION_DAYS = 0.17
+PROBE_DEPTH = 5000e-6
+
+
+def _strong_injection_probe(
+    selected: list[tuple[int, int, Path]], records: dict[int, dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Inject a strong test signal and verify the search and classification path finds it."""
+    if not selected:
+        return {"passed": False, "n_probes": 0, "n_found": 0, "details": [],
+                "note": "No cached sector was available for the probe."}
+    sector, tic, path = selected[0]
+    data = _load_sector(path)
+    if data is None:
+        return {"passed": False, "n_probes": 0, "n_found": 0, "details": [],
+                "note": "The probe sector could not be loaded."}
+    t_all, flux_all = data["t"], data["flux"]
+    cent1, cent2 = data["cent1"], data["cent2"]
+    duration = PROBE_DURATION_DAYS
+    depth = PROBE_DEPTH
+    record = (records or {}).get(int(tic)) or {
+        "id": f"PROBE-{int(tic)}", "tic": int(tic), "label": "", "stellar": {},
+    }
+    breaks = np.where(np.diff(t_all) > GAP_DAYS)[0] + 1
+    longest = max(np.split(np.arange(len(t_all)), breaks), key=len)
+    tcs = _injection_positions_for(t_all, longest, duration)
+    t_base, y_base = detrend_long(t_all, flux_all)
+    # Keep the injected test signal away from epochs already predicted by an
+    # existing ephemeris; otherwise the pipeline correctly calls it existing_signal.
+    probe_tcs: list[float] = []
+    lo, hi = float(t_all[longest[0]]), float(t_all[longest[-1]])
+    for base in tcs:
+        options = [base] if _match_ephemeris(record, base, duration) is None else [
+            base + off for off in (0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0, 1.5, -1.5)
+        ]
+        for cand in options:
+            if not (lo + 0.5 * duration + 0.1 <= cand <= hi - 0.5 * duration - 0.1):
+                continue
+            if _match_ephemeris(record, cand, duration) is not None:
+                continue
+            if _background_consistent(t_base, y_base, {"tc": cand, "t14": duration, "depth": depth}):
+                continue
+            if (np.count_nonzero(np.abs(t_all - cand) <= 0.5 * duration) < 5
+                    or np.count_nonzero(np.abs(t_all - cand) <= 1.5 * duration) < 15):
+                continue
+            probe_tcs.append(float(cand))
+            break
+    tcs = probe_tcs
+    details: list[dict[str, Any]] = []
+    for tc in tcs:
+        flux_inj = flux_all.copy()
+        flux_inj[np.abs(t_all - tc) <= 0.5 * duration] -= depth
+        flat, _ = tess.flatten(t_all, flux_inj,
+                              window_days=config.DEFAULT_CONFIG.flatten_window_days)
+        resid = flat - 1.0
+        t, y = detrend_long(t_all, flux_inj)
+        peaks = _scan_sector(t, y, resid)
+        near = [p for p in peaks if abs(p["tc"] - tc) <= 0.5 * duration]
+        found = False
+        classification = None
+        resid_ok = None
+        flags: list[str] = []
+        if near:
+            best = max(near, key=lambda p: p["snr_mf"])
+            ev = _refine_duration_search(t, y, resid, cent1, cent2, best["tc"], sector)
+            basic = bool(
+                ev is not None
+                and abs(ev["tc"] - tc) <= 0.5 * duration
+                and 0.5 * duration <= ev["t14"] <= 1.8 * duration
+                and ev["snr"] >= DETECTION_SNR
+                and not _background_consistent(t_base, y_base, ev)
+            )
+            if basic and ev is not None:
+                ev["ephemeris_match"] = _match_ephemeris(record, ev["tc"], ev["t14"])
+                _classify_event(record, ev)
+                classification = ev.get("classification")
+                resid_ok = bool(ev.get("resid_ok"))
+                flags = list(ev.get("flags") or [])
+                found = bool(
+                    ev.get("resid_ok") and not ev.get("common_mode")
+                    and not ev.get("centroid_hard")
+                    and classification in ("single_transit_candidate", "known_star_dip",
+                                           "eclipsing_or_variable_dip")
+                )
+        details.append({
+            "tc_btjd": float(tc), "found": found, "n_peaks": len(peaks),
+            "classification": classification, "resid_ok": resid_ok, "flags": flags,
+        })
+    n_found = sum(1 for d in details if d["found"])
+    return {
+        "passed": bool(len(details) > 0 and n_found == len(details)),
+        "sector": int(sector), "tic": int(tic), "duration_hours": duration * 24.0,
+        "depth_ppm": depth * 1e6, "n_probes": len(details), "n_found": n_found,
+        "details": details,
+        "note": "A 5000 ppm, 4.08 h dip is injected at every valid position in a validation "
+                "sector with no existing ephemeris and put through scan, multi-duration "
+                "refinement, the SNR cut, the background check, existing-ephemeris matching, "
+                "residual and centroid flags, and classification. It does not test long-period "
+                "pairing, multi-sector matching, candidate ranking or payload export.",
+    }
+
+
+def _background_gate_probe(selected: list[tuple[int, int, Path]]) -> dict[str, Any]:
+    """Verify the background gate fires on a real pre-existing dip."""
+    if not selected:
+        return {"passed": False, "note": "No cached sector was available for the probe."}
+    sector, tic, path = selected[0]
+    data = _load_sector(path)
+    if data is None:
+        return {"passed": False, "note": "The probe sector could not be loaded."}
+    t_all, flux_all = data["t"], data["flux"]
+    duration = PROBE_DURATION_DAYS
+    depth = PROBE_DEPTH
+    breaks = np.where(np.diff(t_all) > GAP_DAYS)[0] + 1
+    longest = max(np.split(np.arange(len(t_all)), breaks), key=len)
+    tcs = _injection_positions_for(t_all, longest, duration)
+    if not tcs:
+        return {"passed": False, "note": "No valid probe time was available."}
+    t_base, y_base = detrend_long(t_all, flux_all)
+    tc = tcs[0]
+    for cand in tcs:
+        ev = {"tc": cand, "t14": duration, "depth": depth}
+        if not _background_consistent(t_base, y_base, ev):
+            tc = cand
+            break
+    ev = {"tc": tc, "t14": duration, "depth": depth}
+    clean_flagged = bool(_background_consistent(t_base, y_base, ev))
+    flux_pre = flux_all.copy()
+    flux_pre[np.abs(t_all - tc) <= 0.5 * duration] -= depth
+    t_pre, y_pre = detrend_long(t_all, flux_pre)
+    pre_flagged = bool(_background_consistent(t_pre, y_pre, ev))
+    return {
+        "passed": bool((not clean_flagged) and pre_flagged),
+        "sector": int(sector), "tic": int(tic), "tc_btjd": float(tc),
+        "depth_ppm": depth * 1e6, "duration_hours": duration * 24.0,
+        "clean_baseline_flagged": clean_flagged,
+        "injected_baseline_flagged": pre_flagged,
+        "note": "A 5000 ppm dip is added to the un-injected baseline at a clean time; "
+                "the background gate must flag it there and not flag the clean baseline. "
+                "This is separate from the scan-filter-independent n_background_sites count "
+                "(which still uses the same detrending and local-depth thresholds).",
+    }
+
+
+def _data_integrity_checks() -> dict[str, Any]:
+    """Run the repeatable data-integrity probes and record what remains untested."""
+    selected_all = _pick_injection_sectors(count=5)
+    records: dict[int, dict[str, Any]] = {}
+    vetted_path = _vetted_path()
+    if vetted_path.exists():
+        try:
+            for rec in json.loads(vetted_path.read_text()):
+                if rec.get("tic") is not None:
+                    records[int(rec["tic"])] = rec
+        except Exception:
+            records = {}
+    selected = selected_all[:1]
+    for item in selected_all:
+        rec = records.get(int(item[1]))
+        if rec is None or not _full_ephemerides(rec):
+            selected = [item]
+            break
+    strong = _strong_injection_probe(selected, records)
+    background = _background_gate_probe(selected)
+    return {
+        "strong_injection_probe": strong,
+        "background_gate_probe": background,
+        "passed": bool(strong.get("passed") and background.get("passed")),
+        "passed_scope": (
+            "passed covers only strong_injection_probe and background_gate_probe; "
+            "payload and dashboard reload determinism are checked in the tests and by the "
+            "manual browser reload, not by this flag."
+        ),
+        "reload_check": (
+            "The Python tests compare results/longsearch.json and web/public/data/longsearch.json "
+            "byte for byte, round-trip the payload through JSON, recompute the ranking from the "
+            "candidate fields and verify every candidate appears once with the same rank, score, "
+            "reason and main risk. A manual Playwright reload at 390 px showed the same ranked "
+            "candidate text; this is a manual check of one build, not part of the payload run."
+        ),
+        "not_tested": [
+            "The strong-injection probe uses one real sector, one duration and one depth; "
+            "weak injections remain incomplete and are reported separately in injection_recovery. "
+            "It does not exercise long-period pairing, multi-sector matching, candidate ranking "
+            "or payload export.",
+            "The background probes use one real sector and one injected pre-existing dip; "
+            "real stellar variability can add background events that these probes do not cover. "
+            "n_background_sites bypasses the peak scan but still uses detrending, the local-depth "
+            "aperture and the background-consistency thresholds.",
+            "Multi-sector matching sees only the events kept per star by the search (up to 15 "
+            "strongest peaks); a faint matching dip in another sector could be dropped before "
+            "the check. The current candidate stars have 8, 5 and 10 reported events.",
+            "The browser reload check is a manual Playwright check of this build, not a permanent CI browser test.",
+        ],
+    }
+
+
+def _star_sector_ranges(tic: int) -> dict[int, tuple[float, float]]:
+    """Time range of every cached sector for one star."""
+    out: dict[int, tuple[float, float]] = {}
+    for sector, path in _star_sector_files(int(tic)):
+        data = _load_sector(path)
+        if data is not None and len(data["t"]):
+            out[int(sector)] = (float(data["t"][0]), float(data["t"][-1]))
+    return out
+
+
+def _multi_sector_check_single(
+    ev: dict[str, Any], star_events: list[dict[str, Any]], ranges: dict[int, tuple[float, float]]
+) -> dict[str, Any]:
+    """Combine one single-sector event with all other sectors searched for its star."""
+    own = int(ev["sector"])
+    others = sorted(s for s in ranges if s != own)
+    matches: list[dict[str, Any]] = []
+    existing_matches: list[dict[str, Any]] = []
+    rejected_matches: list[dict[str, Any]] = []
+    for oe in star_events:
+        if oe is ev or int(oe["sector"]) == own or float(oe.get("snr") or 0.0) < DETECTION_SNR:
+            continue
+        if not _pair_duration_ok(ev, oe):
+            continue
+        known_ephemeris = bool(oe.get("ephemeris_match") is not None
+                               or oe.get("classification") == "existing_signal")
+        clean_match = bool(
+            not known_ephemeris
+            and oe.get("resid_ok", True)
+            and not oe.get("common_mode")
+            and not oe.get("centroid_hard")
+        )
+        if known_ephemeris:
+            existing_matches.append(oe)
+        elif clean_match:
+            matches.append(oe)
+        else:
+            rejected_matches.append(oe)
+    matching_sectors = sorted({int(oe["sector"]) for oe in matches})
+    existing_sectors = sorted({int(oe["sector"]) for oe in existing_matches})
+    rejected_sectors = sorted({int(oe["sector"]) for oe in rejected_matches})
+
+    def _ms_record(oe: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "sector": int(oe["sector"]), "tc_btjd": float(oe["tc"]),
+            "depth_ppm": float(oe["depth"]) * 1e6, "duration_hours": float(oe["t14"]) * 24.0,
+            "snr": float(oe["snr"]), "classification": oe.get("classification"),
+            "flags": list(oe.get("flags") or []),
+        }
+
+    def _sorted_ms(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [_ms_record(oe) for oe in sorted(rows, key=lambda x: (int(x["sector"]), float(x["tc"])))]
+
+    t14 = float(ev["t14"])
+    tc = float(ev["tc"])
+    same_time_covered = [
+        s for s in others
+        if ranges[s][0] - 0.5 * t14 <= tc <= ranges[s][1] + 0.5 * t14
+    ]
+    n_other = len(others)
+    n_match = len(matching_sectors)
+    rejected_text = (
+        f" {len(rejected_matches)} similar dip(s) in Sector(s) "
+        f"{', '.join(str(s) for s in rejected_sectors)} are flagged or trend-vetoed and are "
+        "not independent support." if rejected_matches else ""
+    )
+    if n_match > 0:
+        effect = (
+            f"A clean matching dip appears in {n_match} other sector(s). If one sector can "
+            f"produce a false alarm with probability p, requiring the same depth and "
+            f"duration in {n_match + 1} independent sectors makes the chance roughly "
+            f"p^{n_match + 1}, which is much lower. This assumes the sectors are independent."
+            + rejected_text
+        )
+    elif existing_sectors:
+        effect = (
+            f"No clean unmatched matching dip appears in {n_other} other sector(s); a similar "
+            f"dip in Sector(s) {', '.join(str(s) for s in existing_sectors)} is already "
+            "matched to an existing ephemeris and is not independent support."
+            + (" No other sector covers this event time, so the false-alarm rate stays at the "
+               "single-sector value." if not same_time_covered else
+               " Where another sector covers this event time, a missing dip weakens a repeating "
+               "explanation, but a one-off transit is not expected to repeat, so the false-alarm "
+               "rate is not simply divided by the number of sectors.")
+            + rejected_text
+        )
+    elif n_other == 0:
+        effect = (
+            "This star has only one searched sector, so combining cannot lower the "
+            "single-sector false-alarm rate."
+        )
+    elif same_time_covered:
+        effect = (
+            f"No clean matching dip appears in {n_other} other sector(s), and "
+            f"{len(same_time_covered)} covers this event time. Where the time is covered, "
+            "a missing dip weakens a repeating explanation, but a one-off transit is not "
+            "expected to repeat, so the false-alarm rate is not simply divided by the "
+            "number of sectors." + rejected_text
+        )
+    else:
+        effect = (
+            f"No clean matching dip appears in {n_other} other sector(s), but none covers this "
+            "event time. Absence there does not lower the false-alarm rate for this "
+            "one-off dip; the rate stays at the single-sector value." + rejected_text
+        )
+    return {
+        "sectors_searched": sorted(ranges),
+        "n_sectors_searched": len(ranges),
+        "n_other_sectors": n_other,
+        "other_sector_matches": _sorted_ms(matches),
+        "existing_signal_matches": _sorted_ms(existing_matches),
+        "rejected_matches": _sorted_ms(rejected_matches),
+        "n_existing_signal_matches": len(existing_matches),
+        "n_existing_signal_sectors": len(existing_sectors),
+        "existing_signal_sectors": existing_sectors,
+        "n_rejected_matches": len(rejected_matches),
+        "rejected_sectors": rejected_sectors,
+        "n_matching_other_sectors": n_match,
+        "matching_sectors": matching_sectors,
+        "same_time_covered_sectors": same_time_covered,
+        "multi_sector_support": "supported" if n_match > 0 else "single_sector",
+        "false_alarm_effect": effect,
+    }
+
+
+def _multi_sector_check_pair(
+    cand: dict[str, Any], ranges: dict[int, tuple[float, float]]
+) -> dict[str, Any]:
+    """Summarise how many independent sectors support a long-period pair."""
+    defining = sorted({int(e["sector"]) for e in cand.get("defining_events") or []})
+    extra_detected = sorted({int(e["sector"]) for e in cand.get("extra_epochs") or []
+                             if e.get("consistent")})
+    consistent = sorted(set(defining) | set(extra_detected))
+    n_consistent = len(consistent)
+    if n_consistent >= 2:
+        effect = (
+            f"The pair is defined in {len(defining)} sector(s) and has consistent extra "
+            f"detections in {len(set(extra_detected) - set(defining))} more, for "
+            f"{n_consistent} consistent sector(s) in total. If one sector can produce a "
+            f"matching dip with probability p, requiring agreement in {n_consistent} "
+            f"independent sectors makes the chance roughly p^{n_consistent}."
+        )
+    else:
+        effect = "Only one sector supports this pair, so combining does not lower the false-alarm rate."
+    defining_events = cand.get("defining_events") or []
+    extras = [e for e in (cand.get("extra_epochs") or []) if e.get("consistent")]
+    mean_depth = (sum(float(e.get("depth_ppm") or 0.0) for e in defining_events) / len(defining_events)
+                  if defining_events else 0.0)
+    weak_extras = [e for e in extras
+                   if float(e.get("snr") or 0.0) < 5.0
+                   or (mean_depth > 0 and float(e.get("depth_ppm") or 0.0) < 0.5 * mean_depth)]
+    if weak_extras:
+        effect = effect.rstrip() + (
+            " The extra epoch is weak ("
+            + ", ".join(
+                f"{float(e.get('depth_ppm') or 0.0):.0f} +/- {float(e.get('depth_err_ppm') or 0.0):.0f} ppm, "
+                f"SNR {float(e.get('snr') or 0.0):.1f}" for e in weak_extras
+            )
+            + f" versus {mean_depth:.0f} ppm pair mean), so it gives only partial support and is "
+            "not independent sector confirmation."
+        )
+    return {
+        "sectors_searched": sorted(ranges),
+        "n_sectors_searched": len(ranges),
+        "defining_sectors": defining,
+        "extra_detected_sectors": extra_detected,
+        "consistent_sectors": consistent,
+        "n_consistent_sectors": n_consistent,
+        "n_covered_extra": int(cand.get("n_covered_extra") or 0),
+        "n_detected_extra": int(cand.get("n_detected_extra") or 0),
+        "n_missed_extra": int(cand.get("n_missed_extra") or 0),
+        "false_alarm_effect": effect,
+    }
+
+
+def _rank_candidates(
+    singles: list[dict[str, Any]], pairs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Rank every surviving candidate by how hard it is to explain away."""
+    entries: list[dict[str, Any]] = []
+    for s in singles:
+        flags = set(s.get("flags") or [])
+        multi = s.get("multi_sector") or {}
+        factors: list[str] = []
+        score = 0.0
+        snr = float(s.get("snr") or 0.0)
+        snr_pts = min(max((snr - DETECTION_SNR) / 10.0, 0.0), 1.0) * 25.0
+        score += snr_pts
+        factors.append(f"local SNR {snr:.1f}")
+        if "resid_veto" not in flags and s.get("resid_snr") is not None:
+            pts = min(max(float(s["resid_snr"]) / 10.0, 0.0), 1.0) * 15.0
+            score += pts
+            factors.append(f"standard-residual SNR {float(s['resid_snr']):.1f}")
+        centroid = s.get("centroid")
+        if centroid and float(centroid.get("significance") or 0.0) <= 3.0 and float(centroid.get("offset_px") or 1.0) <= 0.02:
+            score += 15.0
+            factors.append(f"centroid on target ({float(centroid['offset_px']):.3f} px, {float(centroid['significance']):.1f} sigma)")
+        elif centroid and float(centroid.get("significance") or 0.0) <= 4.0:
+            score += 8.0
+            factors.append("centroid within warning limit")
+        else:
+            score += 5.0
+            factors.append("centroid not decisive")
+        if s.get("planet_like"):
+            score += 10.0
+            factors.append("planet-like radius and shape")
+        if float(s.get("half_ratio") or 0.0) >= 0.6:
+            score += 5.0
+            factors.append("left/right halves agree")
+        if float(s.get("coverage") or 0.0) >= 0.8:
+            score += 5.0
+            factors.append("good in-transit coverage")
+        if "v_shaped_hard" in flags or "v_shaped_mild" in flags:
+            score -= 0.0
+            factors.append("V-shaped flag")
+        n_match = int(multi.get("n_matching_other_sectors") or 0)
+        if n_match > 0:
+            pts = min(n_match * 10.0, 20.0)
+            score += pts
+            factors.append(f"matching dip in {n_match} other sector(s)")
+        score = round(max(0.0, min(100.0, score)), 1)
+        survives = (
+            f"Unmatched dip at SNR {snr:.1f} ({float(s['depth_ppm']):.0f} +/- {float(s['depth_err_ppm']):.0f} ppm, "
+            f"{float(s['duration_hours']):.2f} h) passes the standard 0.75-day residual check"
+            + (f" (SNR {float(s['resid_snr']):.1f})" if s.get("resid_snr") is not None else "")
+            + ", has no common-mode or ephemeris match, and"
+            + (" stays on target in the light-curve centroid." if centroid and not ("centroid_off_target" in flags) else " has no centroid veto.")
+        )
+        if n_match > 0:
+            survives += f" A matching dip also appears in {n_match} other sector(s)."
+        risks: list[str] = []
+        if "v_shaped_hard" in flags or "v_shaped_mild" in flags:
+            risks.append(
+                f"The dip is {'deeply ' if 'v_shaped_hard' in flags else ''}V-shaped (ingress fraction "
+                f"{float(s.get('ingress_frac') or 0.0):.2f}); a grazing eclipse, blend or noise bump can make that shape."
+            )
+        if snr < DETECTION_SNR + 1.5:
+            risks.append(f"Local SNR {snr:.1f} is close to the {DETECTION_SNR:.1f} threshold, so noise alone can still produce it.")
+        if n_match == 0:
+            if multi.get("same_time_covered_sectors"):
+                risks.append("No matching dip appears in the other sectors, and at least one other sector covers this epoch.")
+            elif multi.get("n_other_sectors", 0):
+                risks.append(
+                    f"It is a single-sector dip: the {multi.get('n_other_sectors')} other sector(s) searched do "
+                    "not cover this event time, so they cannot confirm or reject it."
+                )
+            else:
+                risks.append("It is a single-sector dip with no other searched sector of this star to check it.")
+        if "resid_veto" in flags:
+            risks.append("The standard 0.75-day flattened residual does not confirm the dip.")
+        if not risks:
+            risks.append("No single dominant weakness is flagged, but this remains a candidate, not a confirmed planet.")
+        main_risk = risks[0]
+        if len(risks) > 1:
+            main_risk += " " + risks[1]
+        s["explain_away_score"] = score
+        s["survives_reason"] = survives
+        s["main_risk"] = main_risk
+        s["rank_factors"] = factors
+        entries.append({"kind": "single_transit", "id": s.get("id"), "sector": s.get("sector"),
+                        "period_days": None, "dt_days": None, "classification": s.get("classification"),
+                        "planet_like": bool(s.get("planet_like")), "score": score,
+                        "survives_reason": survives, "main_risk": main_risk,
+                        "rank_factors": factors, "candidate": s})
+    for c in pairs:
+        flags = set(c.get("flags") or [])
+        status = str(c.get("status") or "")
+        n_extra = int(c.get("n_detected_extra") or 0)
+        n_missed = int(c.get("n_missed_extra") or 0)
+        events = c.get("defining_events") or []
+        extras = [e for e in (c.get("extra_epochs") or []) if e.get("consistent")]
+        mean_depth = (sum(float(e.get("depth_ppm") or 0.0) for e in events) / len(events)
+                      if events else 0.0)
+        weak_extras = [e for e in extras
+                       if float(e.get("snr") or 0.0) < 5.0
+                       or (mean_depth > 0 and float(e.get("depth_ppm") or 0.0) < 0.5 * mean_depth)]
+        extra_pts = 0.0
+        for e in extras:
+            strong_extra = bool(
+                float(e.get("snr") or 0.0) >= 5.0
+                and mean_depth > 0
+                and float(e.get("depth_ppm") or 0.0) >= 0.5 * mean_depth
+            )
+            extra_pts += 10.0 if strong_extra else 3.0
+        if not extras:
+            extra_pts = min(n_extra, 3) * 10.0
+        # Score uses only measured evidence (status, extra epochs, misses, shape).
+        # The candidate label is never an input.
+        score = 10.0 + (25.0 if status == "supported" else 5.0 if status == "pair_only" else 0.0)
+        score += min(extra_pts, 30.0)
+        if n_missed == 0:
+            score += 10.0
+        if c.get("planet_like"):
+            score += 10.0
+        score = round(max(0.0, min(100.0, score)), 1)
+        ev_text = ", ".join(
+            f"{float(e['depth_ppm']):.0f} ppm / {float(e['duration_hours']):.1f} h" for e in events
+        )
+        survives = (
+            f"Two clean unmatched dips {float(c.get('dt_days') or 0.0):.2f} d apart agree in depth and "
+            f"duration ({ev_text})."
+        )
+        if n_extra > 0:
+            extra_detail = ""
+            if extras:
+                extra_detail = " (" + ", ".join(
+                    f"{float(e.get('depth_ppm') or 0.0):.0f} +/- {float(e.get('depth_err_ppm') or 0.0):.0f} ppm, "
+                    f"SNR {float(e.get('snr') or 0.0):.1f}" for e in extras
+                ) + ")"
+            survives += (
+                f" {n_extra} predicted extra epoch(s) are covered and detected{extra_detail}, "
+                f"with {n_missed} missed."
+            )
+        elif status == "pair_only":
+            survives += " No extra predicted epoch is covered, so the period rests on the pair alone."
+        risks: list[str] = []
+        if c.get("classification") == "known_star_long_period_pair" or "known_star" in flags:
+            risks.append("The star is labelled known_object, so a known or unknown astrophysical source can still explain the pair.")
+        if weak_extras:
+            weak_text = " and ".join(
+                f"{float(e.get('depth_ppm') or 0.0):.0f} +/- {float(e.get('depth_err_ppm') or 0.0):.0f} ppm "
+                f"(SNR {float(e.get('snr') or 0.0):.1f})" for e in weak_extras
+            )
+            risks.append(
+                f"The extra epoch is weak: {weak_text} versus {mean_depth:.0f} ppm mean for the defining "
+                "dips; it gives only partial support and is not independent confirmation."
+            )
+        if status == "pair_only":
+            risks.append("No extra predicted epoch is covered, so the period is supported only by the two dips (pair-only).")
+        if n_missed > 0:
+            risks.append(f"{n_missed} predicted extra epoch(s) are covered but do not show the dip.")
+        aliases = int(c.get("alias_n") or 1)
+        if aliases > 1:
+            risks.append(f"{aliases} alias periods (dt/n) fit the same two epochs; the period is not unique.")
+        if not risks:
+            risks.append("The pair is not confirmed and needs multi-sector or radial-velocity follow-up.")
+        main_risk = risks[0]
+        if len(risks) > 1:
+            main_risk += " " + risks[1]
+        c["explain_away_score"] = score
+        c["survives_reason"] = survives
+        c["main_risk"] = main_risk
+        c["rank_factors"] = [
+            f"status {status}", f"extra epochs detected {n_extra} ({extra_pts:.0f} pts)",
+            f"{n_missed} extra epoch(s) missed",
+            "planet-like shape" if c.get("planet_like") else "shape not scored",
+        ]
+        entries.append({"kind": "long_period", "id": c.get("id"), "sector": None,
+                        "period_days": float(c.get("period_days") or 0.0),
+                        "dt_days": float(c.get("dt_days") or 0.0),
+                        "classification": c.get("classification"),
+                        "planet_like": bool(c.get("planet_like")), "score": score,
+                        "survives_reason": survives, "main_risk": main_risk,
+                        "rank_factors": c["rank_factors"], "candidate": c})
+    entries.sort(key=lambda e: (-float(e["score"]), 0 if e["kind"] == "single_transit" else 1,
+                                 str(e["id"]), float(e["period_days"] or 0.0)))
+    ranked: list[dict[str, Any]] = []
+    for i, e in enumerate(entries, start=1):
+        e["rank"] = i
+        e["candidate"]["rank"] = i
+        e["candidate"]["explain_away_score"] = e["score"]
+        ranked.append({k: v for k, v in e.items() if k != "candidate"})
+    return ranked
 
 
 # ---------------------------------------------------------------------------
@@ -1359,6 +1982,7 @@ def _public_event(ev: dict[str, Any]) -> dict[str, Any]:
         "centroid": cent_pub, "ephemeris_match": ev.get("ephemeris_match"),
         "flags": list(ev.get("flags") or []), "classification": ev["classification"],
         "planet_like": bool(ev.get("planet_like")),
+        "multi_sector": ev.get("multi_sector"),
     }
 
 
@@ -1463,6 +2087,21 @@ def run_longsearch(
     new_single = [e for e in reported if e["classification"] == "single_transit_candidate"]
     planet_like = [e for e in new_single if e.get("planet_like")]
 
+    # Combine each candidate with the other sectors searched for the same star.
+    range_cache: dict[int, dict[int, tuple[float, float]]] = {}
+    for ev in new_single:
+        tic = int(ev["tic"])
+        if tic not in range_cache:
+            range_cache[tic] = _star_sector_ranges(tic)
+        ev["multi_sector"] = _multi_sector_check_single(
+            ev, events_by_id.get(str(ev["id"]), []), range_cache[tic]
+        )
+    for cand in long_period_pairs:
+        tic = int(cand["tic"])
+        if tic not in range_cache:
+            range_cache[tic] = _star_sector_ranges(tic)
+        cand["multi_sector"] = _multi_sector_check_pair(cand, range_cache[tic])
+
     class_counts = Counter(e["classification"] for e in reported)
     pair_class_counts = Counter(c["classification"] for c in long_period_pairs)
     matched_by_source: Counter[str] = Counter()
@@ -1505,10 +2144,12 @@ def run_longsearch(
                     "not predicted by an existing ephemeris."
                 ),
             },
+            "data_integrity": _data_integrity_checks(),
         }
 
     public_events = [_public_event(e) for e in reported]
     public_single = [_public_event(e) for e in new_single]
+    candidate_ranking = _rank_candidates(public_single, long_period_pairs)
     payload = {
         "generated_at": utc_now_iso(),
         "survey_name": config.DEFAULT_CONFIG.name,
@@ -1552,9 +2193,11 @@ def run_longsearch(
             "n_new_long_period_candidates": len(new_long),
             "n_supported_long_period_candidates": int(sum(1 for c in long_period_pairs if c["status"] == "supported")),
             "n_pair_only_long_period_candidates": int(sum(1 for c in long_period_pairs if c["status"] == "pair_only")),
+            "n_ranked_candidates": len(candidate_ranking),
             "events_by_classification": dict(sorted(class_counts.items())),
             "long_period_by_classification": dict(sorted(pair_class_counts.items())),
         },
+        "candidate_ranking": candidate_ranking,
         "single_transit_candidates": public_single,
         "long_period_candidates": long_period_pairs,
         "new_long_period_candidates": new_long,

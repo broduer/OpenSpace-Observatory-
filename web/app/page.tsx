@@ -532,9 +532,16 @@ export default function HomePage() {
               the refined extension ephemeris, every extension candidate and every BLS peak at primary and secondary
               phase, and tested for common-mode coincidence, trends in the standard flattened residual, and an
               off-target light-curve centroid shift. Each kept peak is fitted from every duration in the 0.96–12 h
-              grid and the valid fit with the highest local-depth SNR is kept. The sole unmatched candidate{" "}
-              {longSearch.single_transit_candidates.map((s) => `${s.id} (Sector ${s.sector})`).join(", ") || "—"} was
-              then checked at its epoch with the same TPF difference-image code used for the planet candidates.
+              grid and the valid fit with the highest local-depth SNR is kept.{" "}
+              {longSearch.counts.n_single_transit_candidates === 0
+                ? "No unmatched candidate survived."
+                : `The unmatched candidate${longSearch.counts.n_single_transit_candidates === 1 ? "" : "s"} ${
+                    longSearch.single_transit_candidates.map((s) => `${s.id} (Sector ${s.sector})`).join(", ")
+                  } ${longSearch.counts.n_single_transit_candidates === 1 ? "was" : "were"} then checked at the event epoch with the same TPF difference-image code used for the planet candidates.`}{" "}
+              Every star is searched in all its cached sectors, and each candidate is combined with the other sectors:
+              a clean matching dip in k other independent sectors lowers the false-alarm probability roughly from p to
+              p^(k+1), one factor of p per confirming sector; a missing dip does not lower it when that sector does
+              not cover the event time.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-mist-400">
               {fmtNum(longSearch.counts.n_events_snr_ge_7)} events passed the SNR cut.{" "}
@@ -562,6 +569,7 @@ export default function HomePage() {
                 <div>
                   <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
                     Single-transit candidate (not confirmed)
+                    {cand.rank != null ? ` · rank #${cand.rank} of ${longSearch.counts.n_ranked_candidates}` : ""}
                   </p>
                   <h3 className="mt-1 font-display text-3xl text-mist-50">{cand.id}</h3>
                   <p className="tnum mt-1 text-xs text-mist-400">
@@ -613,6 +621,34 @@ export default function HomePage() {
                   </dd>
                 </div>
               </dl>
+              {cand.rank != null && (
+                <div className="mt-4 grid gap-3 rounded-xl border hairline bg-night-950/50 p-4 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-mint-300">
+                      Why it is still a candidate
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-mist-300">{cand.survives_reason}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-coral-300">
+                      Main reason it could be wrong
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-mist-300">{cand.main_risk}</p>
+                  </div>
+                  {cand.explain_away_score != null && (
+                    <p className="tnum text-[11px] text-mist-500 sm:col-span-2">
+                      Explain-away score {fmtNum(cand.explain_away_score, 1)} / 100 (higher is harder to explain away)
+                    </p>
+                  )}
+                </div>
+              )}
+              {cand.multi_sector && (
+                <p className="mt-3 text-xs leading-relaxed text-mist-400">
+                  <strong className="text-mist-200">Multi-sector check:</strong>{" "}
+                  {cand.multi_sector.n_sectors_searched} sectors searched for this star ({" "}
+                  {cand.multi_sector.sectors_searched.join(", ")}). {cand.multi_sector.false_alarm_effect}
+                </p>
+              )}
               <p className="mt-4 text-xs leading-relaxed text-mist-400">
                 One dip in Sector {cand.sector} that no existing ephemeris predicts. The standard 0.75-day residual
                 confirms the dip, the centroid agrees with the target, and{" "}
@@ -698,6 +734,78 @@ export default function HomePage() {
             </article>
             );
           })}
+          {longSearch.candidate_ranking && longSearch.candidate_ranking.length > 0 && (
+            <div className="mt-6 rounded-2xl border hairline bg-night-950/40 p-5 sm:p-6">
+              <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-signal-300">
+                Candidate ranking · hardest to explain away first
+              </p>
+              <h3 className="mt-1 font-display text-2xl text-mist-50">
+                Every surviving candidate, with its reason and its main risk
+              </h3>
+              <p className="mt-2 max-w-3xl text-xs leading-relaxed text-mist-400">
+                The explain-away score adds points for local SNR, residual consistency, an on-target centroid,
+                planet-like shape and matching dips in other sectors. For pairs, a weak extra epoch (SNR below 5 or
+                depth below half the pair mean) earns 3 points instead of 10. It is a transparent ranking aid, not a
+                probability and not a planet confirmation. Scores do not use the candidate label.
+              </p>
+              <div className="mt-4 space-y-3">
+                {longSearch.candidate_ranking.map((r) => {
+                  const detail = r.kind === "single_transit"
+                    ? longSearch.single_transit_candidates.find((s) => s.id === r.id && s.sector === r.sector)
+                    : longSearch.long_period_candidates.find((c) => c.id === r.id);
+                  const ms = detail?.multi_sector;
+                  return (
+                    <article key={`${r.kind}-${r.id}-${r.sector ?? r.period_days ?? 0}`} className="rounded-xl border hairline bg-night-950/50 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="tnum text-[11px] text-mist-500">
+                            Rank #{r.rank} · {r.kind === "single_transit" ? "single transit" : "long period"}
+                            {r.sector != null ? ` · Sector ${r.sector}` : ""}
+                            {r.period_days != null ? ` · trial P = ${fmtNum(r.period_days, 3)} d` : ""}
+                            {r.dt_days != null ? ` · dip gap ${fmtNum(r.dt_days, 2)} d` : ""}
+                          </p>
+                          <h4 className="mt-0.5 break-words font-display text-xl text-mist-50">
+                            {r.id}{" "}
+                            <span className="font-sans text-xs font-normal text-mist-400">
+                              {r.classification.replace(/_/g, " ")}
+                              {r.planet_like ? " · planet-like" : ""}
+                            </span>
+                          </h4>
+                        </div>
+                        <span className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200">
+                          score {fmtNum(r.score, 1)}
+                        </span>
+                      </div>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-mint-300">
+                            Why it is still a candidate
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-mist-300">{r.survives_reason}</p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-coral-300">
+                            Main reason it could be wrong
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-mist-300">{r.main_risk}</p>
+                        </div>
+                      </div>
+                      {r.rank_factors?.length > 0 && (
+                        <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
+                          Rank factors: {r.rank_factors.join("; ")}
+                        </p>
+                      )}
+                      {ms && (
+                        <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
+                          Multi-sector: {ms.false_alarm_effect}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {longSearch.validation && (
             <div className="mt-6 rounded-2xl border hairline bg-night-950/40 p-5 sm:p-6">
               <div className="grid gap-5 lg:grid-cols-12">
@@ -722,6 +830,7 @@ export default function HomePage() {
                         </p>
                         <p className="tnum mt-1 text-[11px] text-mist-500">
                           {row.n_recovered} of {row.n} recovered · {row.n_clean} clean · {row.n_background} background excluded
+                          {row.n_background_sites != null ? ` · ${row.n_background_sites} background sites` : ""}
                         </p>
                       </div>
                     ))}
@@ -733,7 +842,15 @@ export default function HomePage() {
                       ? `A direct 12-hour injection check gives median recovered depth fractions of ${fmtNum(longSearchAtt.rows[0].median_depth_fraction ?? 0, 2)} at 1.8 d, ${fmtNum(longSearchAtt.rows[1].median_depth_fraction ?? 0, 2)} at 2.4 d and ${fmtNum(longSearchAtt.rows[2].median_depth_fraction ?? 0, 2)} at 3.0 d, while matched-filter peaks at the injected time are ${longSearchAtt.rows[0].n_peak}/${longSearchAtt.rows[0].n}, ${longSearchAtt.rows[1].n_peak}/${longSearchAtt.rows[1].n} and ${longSearchAtt.rows[2].n_peak}/${longSearchAtt.rows[2].n}. Wider windows preserve more depth but recover no more peaks, so the 1.8-day window is kept.`
                       : ""}{" "}
                     Shallow single transits below about 1000 ppm are therefore incomplete; the periodic pipeline remains
-                    the main way to find them.
+                    the main way to find them.{" "}
+                    {longSearch.validation.data_integrity && (
+                      <>
+                        Integrity probes: strong injection {
+                          longSearch.validation.data_integrity.strong_injection_probe.n_found}/{
+                          longSearch.validation.data_integrity.strong_injection_probe.n_probes} found;
+                        background gate {longSearch.validation.data_integrity.background_gate_probe.passed ? "passed" : "failed"}.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>

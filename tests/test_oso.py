@@ -2056,7 +2056,7 @@ class TestLongSearch(unittest.TestCase):
         self.assertEqual(len(inj["summary"]), 2)
         self.assertEqual([row["depth_ppm"] for row in inj["summary"]], [2400.0, 300.0])
         self.assertTrue(all("n_background" in row for row in inj["summary"]))
-        self.assertIn("three positions", inj["method"])
+        self.assertIn("three valid sampled-time positions", inj["method"])
         self.assertIn("background coincidence", inj["method"])
         self.assertIn("every duration", inj["method"])
         att = inj["attenuation_check"]
@@ -2661,9 +2661,10 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertIn("193 unflagged survey stars were not scanned", caveats)
         self.assertIn("1.6% at 300 ppm", caveats)
         self.assertIn("13.3% at 600 ppm", caveats)
-        self.assertIn("40.8% at 1200 ppm", caveats)
-        self.assertIn("55.8% at 2400 ppm", caveats)
+        self.assertIn("44.1% at 1200 ppm", caveats)
+        self.assertIn("58.3% at 2400 ppm", caveats)
         self.assertIn("25 coincident background events excluded", caveats)
+        self.assertIn("53 background sites counted before detection cuts", caveats)
 
     def test_validation_blocks_are_internally_consistent(self):
         p = self.payload
@@ -2695,9 +2696,12 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertIn("every duration", inj["method"])
         by_depth = {row["depth_ppm"]: row for row in inj["summary"]}
         self.assertEqual([by_depth[d]["n_recovered"] for d in (300.0, 600.0, 1200.0, 2400.0)],
-                         [2, 16, 49, 67])
+                         [2, 16, 53, 70])
         self.assertEqual([by_depth[d]["n_background"] for d in (300.0, 600.0, 1200.0, 2400.0)],
                          [5, 7, 6, 7])
+        self.assertEqual([by_depth[d]["n_background_sites"] for d in (300.0, 600.0, 1200.0, 2400.0)],
+                         [15, 14, 13, 11])
+        self.assertEqual(sum(row["n_background_sites"] for row in inj["summary"]), 53)
         att = inj["attenuation_check"]
         self.assertEqual(att["duration_hours"], 12.0)
         self.assertEqual(att["depths_ppm"], [600.0, 1200.0, 2400.0])
@@ -4424,9 +4428,10 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("193 unflagged survey stars were not scanned", caveats)
         self.assertIn("1.6% at 300 ppm", caveats)
         self.assertIn("13.3% at 600 ppm", caveats)
-        self.assertIn("40.8% at 1200 ppm", caveats)
-        self.assertIn("55.8% at 2400 ppm", caveats)
+        self.assertIn("44.1% at 1200 ppm", caveats)
+        self.assertIn("58.3% at 2400 ppm", caveats)
         self.assertIn("25 coincident background events excluded", caveats)
+        self.assertIn("53 background sites counted before detection cuts", caveats)
 
     def test_dashboard_copy_states_known_ephemeris_and_shows_false_positive_rates(self):
         root = pathlib.Path(__file__).resolve().parents[1]
@@ -4510,8 +4515,8 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("31/48 (64.5%", docs)
         self.assertIn("2/120 (1.6%)", docs)
         self.assertIn("16/120 (13.3%)", docs)
-        self.assertIn("49/120 (40.8%)", docs)
-        self.assertIn("67/120 (55.8%)", docs)
+        self.assertIn("53/120 (44.1%)", docs)
+        self.assertIn("70/120 (58.3%)", docs)
         self.assertIn("12/12 (100.0%) recovered within 2%", docs)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6%,", docs)
         self.assertIn("pull within 2σ 0/64 (0.0%)", docs)
@@ -4520,8 +4525,8 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("30/64 (46.8%) labelled blend", readme)
         self.assertIn("2 / 120 (1.6%)", readme)
         self.assertIn("16 / 120 (13.3%)", readme)
-        self.assertIn("49 / 120 (40.8%)", readme)
-        self.assertIn("67 / 120 (55.8%)", readme)
+        self.assertIn("53 / 120 (44.1%)", readme)
+        self.assertIn("70 / 120 (58.3%)", readme)
         self.assertIn("12/12 (100.0%) recovered within 2%", readme)
         self.assertIn("known-ephemeris label recovery 11/12 (91.6%, truncated)", readme)
         self.assertIn("Noisy repeat 64/64 (100.0%) off-target", readme)
@@ -5194,6 +5199,167 @@ class TestDossiersWebData(unittest.TestCase):
             self.assertTrue(d["not_confirmed"])
             self.assertNotIn("confirmed planet", d["rv"]["needed"].lower())
             self.assertNotIn("confirmed planet", d["imaging"]["needed"].lower())
+
+
+class TestDataIntegrity(unittest.TestCase):
+    """Checks for injected-signal detection, background counting and reload determinism."""
+
+    @staticmethod
+    def _arrays(tc, depth, sigma=250e-6, seed=31):
+        rng = np.random.default_rng(seed)
+        start, n_days = 2000.0, 27.0
+        t = start + np.arange(0.0, n_days, 2.0 / 1440.0)
+        keep = rng.random(len(t)) < 0.92
+        t = t[keep & ~((t > start + 13.0) & (t < start + 14.2))]
+        slow = 0.0015 * np.sin(2 * np.pi * (t - start) / 7.3)
+        signal = transit._trapezoid(t - tc, 0.0, depth, 0.17, 0.75, 0.0, 0.0)
+        flux = 1.0 + slow + signal + rng.normal(0.0, sigma, len(t))
+        flat, _ = tess.flatten(t, flux, 0.75)
+        c1 = rng.normal(0.0, 0.001, len(t))
+        c2 = rng.normal(0.0, 0.001, len(t))
+        return t, flux, flat - 1.0, c1, c2
+
+    @staticmethod
+    def _write(proc_dir, tic, sector, arrays):
+        t, flux, resid, c1, c2 = arrays
+        np.savez_compressed(
+            pathlib.Path(proc_dir) / f"tic_{tic}_s{sector}.npz",
+            time=t, flux=flux, flux_err=np.full_like(t, 1e-4), cent1=c1, cent2=c2,
+            flat=flux, trend=flux, resid=resid, meta="{}", n_clean=len(t), n_raw=len(t),
+            raw_scatter=2e-4, flat_scatter=2e-4, baseline_days=1.0,
+        )
+
+    def test_strong_injection_and_background_gate_probes_pass(self):
+        with tempfile.TemporaryDirectory() as td:
+            proc_dir = pathlib.Path(td)
+            self._write(proc_dir, 601, 5, self._arrays(2003.4, 0.0))
+            with mock.patch.object(longsearch, "PROC_DIR", proc_dir), \
+                 mock.patch.object(longsearch, "INJECTION_DURATIONS", (0.17,)), \
+                 mock.patch.object(longsearch, "INJECTION_POSITIONS", (0.5,)):
+                out = longsearch._data_integrity_checks()
+        self.assertTrue(out["strong_injection_probe"]["passed"])
+        self.assertEqual(out["strong_injection_probe"]["n_found"], 1)
+        self.assertEqual(out["strong_injection_probe"]["n_probes"], 1)
+        detail = out["strong_injection_probe"]["details"][0]
+        self.assertIn(detail["classification"],
+                      ("single_transit_candidate", "known_star_dip", "eclipsing_or_variable_dip"))
+        self.assertTrue(detail["resid_ok"])
+        self.assertTrue(out["background_gate_probe"]["passed"])
+        self.assertTrue(out["passed"])
+        self.assertIn("covers only", out["passed_scope"].lower())
+
+    def test_background_site_count_is_not_zeroed_by_empty_scan(self):
+        """Even if the peak filter drops every event, background sites still count."""
+        with tempfile.TemporaryDirectory() as td:
+            proc_dir = pathlib.Path(td)
+            self._write(proc_dir, 602, 5, self._arrays(2003.4, 0.0))
+            with mock.patch.object(longsearch, "PROC_DIR", proc_dir), \
+                 mock.patch.object(longsearch, "INJECTION_POSITIONS", (0.5,)):
+                data = longsearch._load_sector(proc_dir / "tic_602_s5.npz")
+                breaks = np.where(np.diff(data["t"]) > longsearch.GAP_DAYS)[0] + 1
+                longest = max(np.split(np.arange(len(data["t"])), breaks), key=len)
+                tcs = longsearch._injection_positions_for(data["t"], longest, 0.17)
+            self.assertTrue(tcs)
+            # Put a real 2400 ppm dip in the baseline at the injection time.
+            self._write(proc_dir, 602, 5, self._arrays(tcs[0], 2400e-6))
+            with mock.patch.object(longsearch, "PROC_DIR", proc_dir), \
+                 mock.patch.object(longsearch, "INJECTION_DURATIONS", (0.17,)), \
+                 mock.patch.object(longsearch, "INJECTION_DEPTHS", (2400e-6,)), \
+                 mock.patch.object(longsearch, "INJECTION_POSITIONS", (0.5,)), \
+                 mock.patch.object(longsearch, "_scan_sector", return_value=[]):
+                inj = longsearch._injection_recovery()
+        cell = inj["cells"][0]
+        self.assertEqual(cell["n_peak"], 0)
+        self.assertEqual(cell["n_recovered"], 0)
+        self.assertEqual(cell["n_background"], 0)
+        self.assertGreaterEqual(cell["n_background_sites"], 1)
+        self.assertEqual(inj["summary"][0]["n_background_sites"], cell["n_background_sites"])
+
+    def test_dashboard_and_methods_show_ranking_risk_and_integrity(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        home = " ".join((root / "web/app/page.tsx").read_text().split())
+        methods = " ".join((root / "web/app/methods/page.tsx").read_text().split())
+        docs = " ".join((root / "docs/METHODS.md").read_text().split())
+        for phrase in ("Candidate ranking", "Why it is still a candidate",
+                       "Main reason it could be wrong", "Multi-sector check",
+                       "false-alarm probability", "candidate_ranking.map",
+                       "trial P ="):
+            self.assertIn(phrase, home)
+        for phrase in ("Multi-sector combining and candidate ranking", "Data integrity pass",
+                       "Could not test:", "background_gate_probe", "strong injection"):
+            self.assertIn(phrase, methods)
+        for phrase in ("Multi-sector combining and candidate ranking", "Data integrity pass",
+                       "What could not be tested", "n_background_sites", "No detection cut was relaxed"):
+            self.assertIn(phrase, docs)
+
+    def test_payload_reload_is_stable_and_every_candidate_is_ranked(self):
+        results_path = config.RESULTS_DIR / "longsearch.json"
+        web_path = config.WEB_DATA_DIR / "longsearch.json"
+        self.assertEqual(results_path.read_bytes(), web_path.read_bytes())
+        raw = results_path.read_text()
+        p = json.loads(raw)
+        reloaded = json.loads(json.dumps(p))
+        self.assertEqual(p, reloaded)
+        self.assertEqual(raw.rstrip("\n"), json.dumps(p, indent=1))
+        reserialized = json.dumps(reloaded, indent=1)
+        self.assertEqual(raw.rstrip("\n"), reserialized)
+        self.assertEqual(json.loads(reserialized), p)
+        ranking = p["candidate_ranking"]
+        singles = p["single_transit_candidates"]
+        pairs = p["long_period_candidates"]
+        # Recomputing the ranking from the candidate fields must give the stored result.
+        recomputed = longsearch._rank_candidates(
+            json.loads(json.dumps(singles)), json.loads(json.dumps(pairs)))
+        self.assertEqual(recomputed, ranking)
+        self.assertEqual(p["counts"]["n_ranked_candidates"], len(ranking))
+        self.assertEqual(len(ranking), len(singles) + len(pairs))
+        self.assertEqual([r["rank"] for r in ranking], list(range(1, len(ranking) + 1)))
+        self.assertEqual([r["score"] for r in ranking], sorted((r["score"] for r in ranking), reverse=True))
+        for r in ranking:
+            self.assertFalse(any(f.startswith("classification ") for f in r["rank_factors"]))
+        ids = {(r["kind"], r["id"], r["sector"], r["period_days"]) for r in ranking}
+        self.assertEqual(len(ids), len(ranking))
+        for s in singles:
+            self.assertIn(s["rank"], [r["rank"] for r in ranking])
+            self.assertTrue(s["survives_reason"].strip())
+            self.assertTrue(s["main_risk"].strip())
+            self.assertIsNotNone(s["multi_sector"])
+            ms = s["multi_sector"]
+            self.assertEqual(ms["n_sectors_searched"], len(ms["sectors_searched"]))
+            self.assertIn("false-alarm", ms["false_alarm_effect"])
+            self.assertEqual(ms["multi_sector_support"],
+                             "supported" if ms["n_matching_other_sectors"] else "single_sector")
+            self.assertEqual(ms["n_existing_signal_matches"],
+                             len(ms.get("existing_signal_matches") or []))
+            self.assertGreaterEqual(ms["n_existing_signal_sectors"], 0)
+            self.assertEqual(ms["n_rejected_matches"], len(ms.get("rejected_matches") or []))
+        for c in pairs:
+            self.assertIn(c["rank"], [r["rank"] for r in ranking])
+            self.assertTrue(c["survives_reason"].strip())
+            self.assertTrue(c["main_risk"].strip())
+            ms = c["multi_sector"]
+            self.assertEqual(ms["n_consistent_sectors"],
+                             len(set(ms["defining_sectors"]) | set(ms["extra_detected_sectors"])))
+            self.assertIn("independent sectors", ms["false_alarm_effect"])
+        for r in ranking:
+            self.assertTrue(r["survives_reason"].strip())
+            self.assertTrue(r["main_risk"].strip())
+        val = p["validation"]
+        integ = val["data_integrity"]
+        self.assertTrue(integ["passed"])
+        self.assertTrue(integ["strong_injection_probe"]["passed"])
+        self.assertEqual(integ["strong_injection_probe"]["n_found"],
+                         integ["strong_injection_probe"]["n_probes"])
+        self.assertTrue(all(d.get("classification") for d in integ["strong_injection_probe"]["details"]))
+        self.assertTrue(all(d.get("resid_ok") for d in integ["strong_injection_probe"]["details"]))
+        self.assertTrue(integ["background_gate_probe"]["passed"])
+        self.assertIn("covers only", integ["passed_scope"].lower())
+        self.assertTrue(integ["not_tested"])
+        inj = val["injection_recovery"]
+        self.assertGreater(inj["summary"][0]["n_background_sites"], 0)
+        for cell in inj["cells"]:
+            self.assertGreaterEqual(cell["n_background_sites"], 0)
+            self.assertGreaterEqual(cell["n_recovered"] + cell["n_background"], 0)
 
 
 if __name__ == "__main__":
