@@ -15,9 +15,11 @@ and `oso.pixel.read_tpf` verifies it on every read, raising a clear checksum
 error on a mismatch without downloading a replacement. If an old cached TPF has
 no sidecar, the read hashes the file once, writes the sidecar and treats the
 entry as verified. Sidecar writes use one shared writer with a unique temporary
-name (process id plus random suffix) and an atomic rename. The corrupt-cache
-test copies this file to a temporary directory, then either truncates the FITS
-header or flips a byte while keeping the sidecar.
+name (process id plus random suffix) and an atomic rename. A crash between the
+TPF rename and the sidecar rename leaves the TPF without a sidecar; the next
+read re-hashes it, writes the sidecar and accepts it as verified. The
+corrupt-cache test copies this file to a temporary directory, then either
+truncates the FITS header or flips a byte while keeping the sidecar.
 
 Provenance fields (target, sector, cadence, source URL, checksum) are in
 `provenance.json`. The fixture is public archive data, contains no secrets,

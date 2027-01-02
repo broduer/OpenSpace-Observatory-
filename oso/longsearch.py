@@ -47,7 +47,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.signal import savgol_filter
 
-from . import config, payloads, tess
+from . import config, payloads, tess, tpf_cache
 from .classify import implied_radius
 from .transit import _trapezoid, local_depth
 from .utils import json_clean, robust_sigma, utc_now_iso, weighted_mean
@@ -239,15 +239,21 @@ def _load_longsearch_records(vetted_path: Path | None = None) -> list[dict[str, 
 
 def _load_sector(path: Path) -> dict[str, Any] | None:
     """Load one cached processed sector, keeping finite positive-flux cadences."""
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            t = np.asarray(z["time"], dtype=float)
-            flux = np.asarray(z["flux"], dtype=float)
-            resid = np.asarray(z["resid"], dtype=float)
-            cent1 = np.asarray(z["cent1"], dtype=float) if "cent1" in z else None
-            cent2 = np.asarray(z["cent2"], dtype=float) if "cent2" in z else None
-    except Exception:
+    path = Path(path)
+    if not path.exists():
         return None
+    with tpf_cache.cache_dir_lock(path.parent, shared=True):
+        # Verify the sidecar before reading; a mismatch raises and never falls back.
+        tpf_cache.verify_proc_checksum(path)
+        try:
+            with np.load(path, allow_pickle=False) as z:
+                t = np.asarray(z["time"], dtype=float)
+                flux = np.asarray(z["flux"], dtype=float)
+                resid = np.asarray(z["resid"], dtype=float)
+                cent1 = np.asarray(z["cent1"], dtype=float) if "cent1" in z else None
+                cent2 = np.asarray(z["cent2"], dtype=float) if "cent2" in z else None
+        except Exception:
+            return None
     if len(t) == 0:
         return None
     good = np.isfinite(t) & np.isfinite(flux) & np.isfinite(resid) & (flux > 0)

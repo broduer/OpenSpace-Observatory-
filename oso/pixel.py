@@ -192,24 +192,19 @@ def verify_tpf_checksums(directory: Path | str | None = None) -> dict[str, Any]:
 
 
 def _write_cached_tpf(path: Path, blob: bytes) -> None:
-    """Store a downloaded TPF and its SHA-256 sidecar as one cache operation."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = tpf_cache.unique_temp_path(path)
-    try:
-        tmp.write_bytes(blob)
-        tmp.replace(path)
-    finally:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-    try:
-        _write_sidecar_digest(path, hashlib.sha256(blob).hexdigest())
-    except Exception:
-        # Never leave a new cache file without its integrity sidecar.
-        path.unlink(missing_ok=True)
-        raise
+    """Store a downloaded TPF and its SHA-256 sidecar as one cache operation.
+
+    The directory lock serializes writers. The old sidecar is removed before
+    the atomic TPF rename, so a crash or failed sidecar write leaves the TPF
+    with no sidecar; the next normal read re-hashes the TPF, writes the missing
+    sidecar, and accepts it as verified.
+    """
+    tpf_cache.write_cache_entry(
+        Path(path),
+        lambda handle: handle.write(blob),
+        sidecar_writer=_write_sidecar_digest,
+        digest=hashlib.sha256(blob).hexdigest(),
+    )
 
 
 def fetch_tpf(tic: int, sector: int, timeout: float = 180.0) -> Path:
@@ -236,7 +231,14 @@ def _fits_col(data: Any, name: str, n: int, dtype: Any = float) -> np.ndarray:
 
 
 def read_tpf(path: Path) -> dict[str, Any]:
-    """Read the arrays needed from a SPOC 2-minute target pixel file."""
+    """Read a SPOC 2-minute target pixel file under a shared cache lock."""
+    path = Path(path)
+    with tpf_cache.cache_dir_lock(path.parent, shared=True):
+        return _read_tpf_locked(path)
+
+
+def _read_tpf_locked(path: Path) -> dict[str, Any]:
+    """Read the arrays needed from a TPF while the caller holds the cache lock."""
     path = Path(path)
     verify_tpf_checksum(path)
     try:

@@ -312,19 +312,9 @@ def cmd_pixel_event(args: argparse.Namespace) -> None:
 
 
 def cmd_tpf_checksums(args: argparse.Namespace) -> None:
-    result = (
-        pixel.verify_tpf_checksums(args.dir)
-        if getattr(args, "verify", False)
-        else pixel.backfill_tpf_checksums(args.dir)
-    )
-    if args.json:
-        print(json.dumps(result, indent=2, sort_keys=True))
-    else:
-        print(tpf_cache.format_result(result))
-        for failure in result["errors"]:
-            print(f"  - {failure['file']}: {failure['error']}", file=sys.stderr)
-    if not result["ok"]:
-        raise SystemExit(1)
+    code = tpf_cache.run_command(args)
+    if code:
+        raise SystemExit(code)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -489,14 +479,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "tpf-checksums",
-        help="backfill or verify SHA-256 sidecars for every cached TPF",
+        help="backfill or verify SHA-256 sidecars for cached TPFs and processed light curves",
     )
-    p.add_argument("--dir", default=None, help="TPF cache directory (default: data/cache/pixel/raw)")
-    p.add_argument(
-        "--verify", action="store_true",
-        help="verify existing sidecars only; never create one; skip when the cache directory is absent",
-    )
-    p.add_argument("--json", action="store_true", help="print JSON instead of text")
+    tpf_cache.add_tpf_checksums_arguments(p)
     p.set_defaults(func=cmd_tpf_checksums)
 
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")

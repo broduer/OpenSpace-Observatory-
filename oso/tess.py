@@ -23,7 +23,7 @@ import numpy as np
 from astropy.io import fits
 from scipy.signal import savgol_filter
 
-from . import config
+from . import config, tpf_cache
 from .catalog import http_get
 from .utils import robust_sigma, to_float
 
@@ -316,37 +316,45 @@ def _load_proc_cache(tic: int, sector: int) -> dict[str, Any] | None:
     path = _proc_cache_path(tic, sector)
     if not path.exists():
         return None
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            return {
-                "time": z["time"], "flux": z["flux"], "flux_err": z["flux_err"],
-                "cent1": z["cent1"], "cent2": z["cent2"],
-                "flat": z["flat"], "trend": z["trend"], "resid": z["resid"],
-                "meta": json.loads(str(z["meta"].item())),
-                "n_clean": int(z["n_clean"]), "n_raw": int(z["n_raw"]),
-                "raw_scatter": float(z["raw_scatter"]), "flat_scatter": float(z["flat_scatter"]),
-                "baseline_days": float(z["baseline_days"]),
-            }
-    except Exception:
-        return None
+    with tpf_cache.cache_dir_lock(path.parent, shared=True):
+        # A checksum error must propagate: returning None would make callers
+        # re-download the sector and overwrite the corrupted cache entry.
+        tpf_cache.verify_proc_checksum(path)
+        try:
+            with np.load(path, allow_pickle=False) as z:
+                return {
+                    "time": z["time"], "flux": z["flux"], "flux_err": z["flux_err"],
+                    "cent1": z["cent1"], "cent2": z["cent2"],
+                    "flat": z["flat"], "trend": z["trend"], "resid": z["resid"],
+                    "meta": json.loads(str(z["meta"].item())),
+                    "n_clean": int(z["n_clean"]), "n_raw": int(z["n_raw"]),
+                    "raw_scatter": float(z["raw_scatter"]), "flat_scatter": float(z["flat_scatter"]),
+                    "baseline_days": float(z["baseline_days"]),
+                }
+        except Exception as exc:
+            raise ValueError(f"cached light curve {path.name} is unreadable: {exc}") from exc
 
 
 def _save_proc_cache(tic: int, sector: int, proc: dict[str, Any]) -> None:
+    """Write a processed light curve atomically, then its SHA-256 sidecar."""
     path = _proc_cache_path(tic, sector)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
+        tpf_cache.write_cache_entry(
             path,
-            time=proc["time"], flux=proc["flux"], flux_err=proc["flux_err"],
-            cent1=proc["cent1"], cent2=proc["cent2"],
-            flat=proc["flat"], trend=proc["trend"], resid=proc["resid"],
-            meta=np.array(json.dumps(proc.get("meta") or {}, default=str)),
-            n_clean=np.int64(proc["n_clean"]), n_raw=np.int64(proc["n_raw"]),
-            raw_scatter=np.float64(proc["raw_scatter"]),
-            flat_scatter=np.float64(proc["flat_scatter"]),
-            baseline_days=np.float64(proc["baseline_days"]),
+            lambda handle: np.savez_compressed(
+                handle,
+                time=proc["time"], flux=proc["flux"], flux_err=proc["flux_err"],
+                cent1=proc["cent1"], cent2=proc["cent2"],
+                flat=proc["flat"], trend=proc["trend"], resid=proc["resid"],
+                meta=np.array(json.dumps(proc.get("meta") or {}, default=str)),
+                n_clean=np.int64(proc["n_clean"]), n_raw=np.int64(proc["n_raw"]),
+                raw_scatter=np.float64(proc["raw_scatter"]),
+                flat_scatter=np.float64(proc["flat_scatter"]),
+                baseline_days=np.float64(proc["baseline_days"]),
+            ),
         )
     except Exception:
+        # A missing sidecar is recoverable on read; failed writes do not stop processing.
         pass
 
 

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -21,8 +22,70 @@ import numpy as np
 from astropy.io import fits
 
 from oso import (
-    cli, config, integrity, manifest, payloads, pixel, reviewqueue, secondlook, triage,
+    cli, config, integrity, longsearch, manifest, payloads, pixel, reviewqueue, secondlook,
+    tess, tpf_cache, triage,
 )
+
+
+def _synthetic_proc(tag=1, n=240):
+    """Return one small processed light-curve dict accepted by _save_proc_cache."""
+    rng = np.random.default_rng(tag)
+    time = 1000.0 + np.arange(n, dtype=float) * (2.0 / 1440.0)
+    flux = 1.0 + rng.normal(0.0, 1e-4, n)
+    resid = flux - 1.0
+    return {
+        "time": time, "flux": flux, "flux_err": np.full(n, 1e-4),
+        "cent1": rng.normal(0.0, 1e-3, n), "cent2": rng.normal(0.0, 1e-3, n),
+        "flat": flux, "trend": np.ones(n), "resid": resid,
+        "meta": {"tic": 42, "sector": 5}, "n_clean": n, "n_raw": n,
+        "raw_scatter": 1e-4, "flat_scatter": 1e-4,
+        "baseline_days": float(time[-1] - time[0]),
+    }
+
+
+def _mp_wait_for_go(ready_path, go_path):
+    pathlib.Path(ready_path).write_text(str(os.getpid()), encoding="utf-8")
+    deadline = time.time() + 30.0
+    while not pathlib.Path(go_path).exists():
+        if time.time() > deadline:
+            raise TimeoutError("timed out waiting for go file")
+        time.sleep(0.005)
+
+
+def _mp_write_tpf():
+    """Subprocess entry: wait at the ready/go barrier, write a TPF, print JSON."""
+    args = sys.argv[1:-2]
+    target, source = args[0], args[1]
+    repeats = int(args[2]) if len(args) > 2 else 1
+    ready, go = sys.argv[-2], sys.argv[-1]
+    try:
+        _mp_wait_for_go(ready, go)
+        blob = pathlib.Path(source).read_bytes()
+        for _ in range(repeats):
+            pixel._write_cached_tpf(pathlib.Path(target), blob)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), flush=True)
+        raise SystemExit(1)
+    print(json.dumps({"ok": True}), flush=True)
+
+
+def _mp_read_tpf():
+    """Subprocess entry: wait at the ready/go barrier, read a TPF, print JSON."""
+    args = sys.argv[1:-2]
+    target = args[0]
+    loops = int(args[1]) if len(args) > 1 else 1
+    ready, go = sys.argv[-2], sys.argv[-1]
+    try:
+        _mp_wait_for_go(ready, go)
+        for _ in range(loops):
+            data = pixel.read_tpf(pathlib.Path(target))
+            if data["n_clean"] <= 0:
+                raise ValueError("read returned no clean cadences")
+            time.sleep(0.002)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), flush=True)
+        raise SystemExit(1)
+    print(json.dumps({"ok": True}), flush=True)
 
 
 def _write_synthetic_tpf(
@@ -740,6 +803,464 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
             wrong = run_guard(raw)
             self.assertNotEqual(wrong.returncode, 0)
             self.assertIn("tpf cache integrity check failed", wrong.stderr.lower())
+            self.assertIn("checksum mismatch", wrong.stderr.lower())
+
+    def test_multiprocess_concurrent_tpf_and_sidecar_writes_stay_valid(self):
+        workspace = pathlib.Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            source = root / "source.fits"
+            source2 = root / "source2.fits"
+            _write_synthetic_tpf(source, depth=0.003, t0=2.5, n_days=6.0, seed=5)
+            _write_synthetic_tpf(source2, depth=0.002, t0=2.4, n_days=6.0, seed=6)
+            blob = source.read_bytes()
+            blob2 = source2.read_bytes()
+            self.assertNotEqual(blob, blob2)
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            target = raw / fname
+            sidecar = pixel.tpf_checksum_path(target)
+
+            def collect(processes):
+                outputs = []
+                try:
+                    for process in processes:
+                        out, err = process.communicate(timeout=60)
+                        outputs.append((process.returncode, out.strip(), err.strip()))
+                finally:
+                    for process in processes:
+                        if process.poll() is None:
+                            process.kill()
+                            process.wait()
+                for returncode, out, err in outputs:
+                    parsed = json.loads(out) if out else {}
+                    if returncode == 0:
+                        self.assertTrue(parsed.get("ok"), (returncode, out, err))
+                    else:
+                        self.assertIs(parsed.get("ok"), False, (returncode, out, err))
+                        self.assertTrue(parsed.get("error") or err, "failed process must report a clear error")
+                self.assertEqual([rc for rc, _, _ in outputs], [0] * len(outputs), outputs)
+
+            def run_phase(name, workers):
+                go = root / f"go_{name}"
+                go.unlink(missing_ok=True)
+                processes, readies = [], []
+                try:
+                    for idx, (entry, args) in enumerate(workers):
+                        ready = root / f"ready_{name}_{idx}"
+                        ready.unlink(missing_ok=True)
+                        code = f"from tests.test_final_round import {entry}; {entry}()"
+                        process = subprocess.Popen(
+                            [sys.executable, "-c", code, *args, str(ready), str(go)],
+                            cwd=workspace, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                        )
+                        processes.append(process)
+                        readies.append(ready)
+                    deadline = time.time() + 30.0
+                    while not all(ready.exists() for ready in readies):
+                        self.assertFalse(
+                            any(process.poll() is not None for process in processes),
+                            f"{name} worker exited before the go barrier",
+                        )
+                        if time.time() > deadline:
+                            self.fail(f"{name} workers did not reach the ready barrier")
+                        time.sleep(0.01)
+                    # All real processes are waiting at the barrier before any writes start.
+                    go.write_text("go", encoding="utf-8")
+                    collect(processes)
+                finally:
+                    for process in processes:
+                        if process.poll() is None:
+                            process.kill()
+                            process.wait()
+
+            run_phase("same_blob", [("_mp_write_tpf", [str(target), str(source)]) for _ in range(6)])
+            expected = hashlib.sha256(blob).hexdigest()
+            self.assertEqual(target.read_bytes(), blob)
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {fname}\n")
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), sorted([fname, sidecar.name]))
+            self.assertEqual(list(raw.rglob("*.tmp")), [])
+            self.assertEqual(pixel.verify_tpf_checksum(target), expected)
+            verified = pixel.verify_tpf_checksums(raw)
+            self.assertTrue(verified["ok"])
+            self.assertEqual((verified["checked"], verified["verified"], verified["failed"]), (1, 1, 0))
+            with mock.patch.object(pixel, "http_get", side_effect=AssertionError("network fallback")):
+                data = pixel.read_tpf(target)
+            self.assertGreater(data["n_clean"], 0)
+
+            # Two writers with different payloads plus two readers run together.
+            # The shared/exclusive directory lock keeps every read and the final
+            # TPF plus sidecar pair consistent.
+            run_phase(
+                "mixed_readers",
+                [
+                    ("_mp_write_tpf", [str(target), str(source), "3"]),
+                    ("_mp_write_tpf", [str(target), str(source2), "3"]),
+                    ("_mp_read_tpf", [str(target), "8"]),
+                    ("_mp_read_tpf", [str(target), "8"]),
+                ],
+            )
+            final_blob = target.read_bytes()
+            self.assertIn(final_blob, (blob, blob2))
+            final_expected = hashlib.sha256(final_blob).hexdigest()
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{final_expected}  {fname}\n")
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), sorted([fname, sidecar.name]))
+            self.assertEqual(list(raw.rglob("*.tmp")), [])
+            self.assertEqual(pixel.verify_tpf_checksum(target), final_expected)
+            with mock.patch.object(pixel, "http_get", side_effect=AssertionError("network fallback")):
+                data = pixel.read_tpf(target)
+            self.assertGreater(data["n_clean"], 0)
+
+    def test_tpf_read_recovers_from_crash_between_tpf_and_sidecar_rename(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            source = root / "source.fits"
+            _write_synthetic_tpf(source, depth=0.003, t0=2.5, n_days=6.0, seed=7)
+            blob = source.read_bytes()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            with mock.patch.object(
+                pixel, "_write_sidecar_digest", side_effect=RuntimeError("simulated crash after TPF rename"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    pixel._write_cached_tpf(tpf, blob)
+            self.assertTrue(tpf.is_file())
+            self.assertEqual(tpf.read_bytes(), blob)
+            sidecar = pixel.tpf_checksum_path(tpf)
+            self.assertFalse(sidecar.exists())
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), [fname])
+            before = pixel.verify_tpf_checksums(raw)
+            self.assertFalse(before["ok"])
+            self.assertEqual((before["checked"], before["missing"], before["failed"]), (1, 1, 1))
+            self.assertIn("no checksum sidecar", before["errors"][0]["error"].lower())
+            self.assertFalse(sidecar.exists())
+            expected = hashlib.sha256(blob).hexdigest()
+            with mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")), \
+                 mock.patch.object(pixel, "_sha256_file", wraps=pixel._sha256_file) as sha:
+                data = pixel.read_tpf(tpf)
+            self.assertGreater(data["n_clean"], 0)
+            self.assertEqual(sha.call_count, 1)
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {fname}\n")
+            after = pixel.verify_tpf_checksums(raw)
+            self.assertTrue(after["ok"])
+            self.assertEqual((after["checked"], after["verified"], after["missing"], after["failed"]), (1, 1, 0, 0))
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), sorted([fname, sidecar.name]))
+            self.assertEqual(list(raw.glob("*.tmp")), [])
+
+            # A crash on overwrite removes the old sidecar before the TPF rename,
+            # so the next read backfills the new TPF instead of hitting a stale hash.
+            source2 = root / "source2.fits"
+            _write_synthetic_tpf(source2, depth=0.002, t0=2.4, n_days=6.0, seed=8)
+            blob2 = source2.read_bytes()
+            self.assertNotEqual(blob2, blob)
+            with mock.patch.object(
+                pixel, "_write_sidecar_digest", side_effect=RuntimeError("simulated crash on overwrite"),
+            ):
+                with self.assertRaises(RuntimeError):
+                    pixel._write_cached_tpf(tpf, blob2)
+            self.assertEqual(tpf.read_bytes(), blob2)
+            self.assertFalse(sidecar.exists())
+            before_overwrite = pixel.verify_tpf_checksums(raw)
+            self.assertFalse(before_overwrite["ok"])
+            self.assertEqual(
+                (before_overwrite["checked"], before_overwrite["missing"], before_overwrite["failed"]),
+                (1, 1, 1),
+            )
+            self.assertIn("no checksum sidecar", before_overwrite["errors"][0]["error"].lower())
+            expected2 = hashlib.sha256(blob2).hexdigest()
+            with mock.patch.object(pixel, "http_get", side_effect=RuntimeError("network disabled")):
+                data2 = pixel.read_tpf(tpf)
+            self.assertGreater(data2["n_clean"], 0)
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected2}  {fname}\n")
+            after_overwrite = pixel.verify_tpf_checksums(raw)
+            self.assertTrue(after_overwrite["ok"])
+            self.assertEqual(
+                (after_overwrite["checked"], after_overwrite["verified"], after_overwrite["missing"], after_overwrite["failed"]),
+                (1, 1, 0, 0),
+            )
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), sorted([fname, sidecar.name]))
+            self.assertEqual(list(raw.glob("*.tmp")), [])
+
+    def test_processed_lightcurve_save_and_read_share_sidecar_writer_and_backfill_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            proc_dir = cache / "proc"
+            proc = _synthetic_proc(tag=11)
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(tpf_cache, "write_sidecar_digest", wraps=tpf_cache.write_sidecar_digest) as writer:
+                tess._save_proc_cache(42, 5, proc)
+            path = proc_dir / "tic_42_s5.npz"
+            sidecar = tpf_cache.proc_checksum_path(path)
+            self.assertEqual(writer.call_count, 1)
+            self.assertTrue(path.is_file())
+            expected = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {path.name}\n")
+            self.assertEqual(sorted(p.name for p in proc_dir.iterdir()), sorted([path.name, sidecar.name]))
+            self.assertEqual(list(proc_dir.glob("*.tmp")), [])
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(tpf_cache, "sha256_file", wraps=tpf_cache.sha256_file) as sha:
+                loaded = tess._load_proc_cache(42, 5)
+            self.assertEqual(loaded["n_clean"], proc["n_clean"])
+            self.assertEqual(sha.call_count, 1)
+            self.assertEqual(loaded["meta"], {"tic": 42, "sector": 5})
+
+            sidecar.unlink()
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(tpf_cache, "sha256_file", wraps=tpf_cache.sha256_file) as sha, \
+                 mock.patch.object(tpf_cache, "write_sidecar_digest", wraps=tpf_cache.write_sidecar_digest) as writer:
+                recovered = tess._load_proc_cache(42, 5)
+                again = tess._load_proc_cache(42, 5)
+            self.assertEqual(recovered["n_clean"], proc["n_clean"])
+            self.assertEqual(again["n_clean"], proc["n_clean"])
+            self.assertEqual(writer.call_count, 1)
+            self.assertEqual(sha.call_count, 2)
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {path.name}\n")
+            self.assertEqual(list(proc_dir.glob("*.tmp")), [])
+
+            sidecar.unlink()
+            with mock.patch.object(tpf_cache, "write_sidecar_digest", wraps=tpf_cache.write_sidecar_digest) as writer:
+                sector = longsearch._load_sector(path)
+                sector_again = longsearch._load_sector(path)
+            self.assertGreater(len(sector["t"]), 100)
+            self.assertGreater(len(sector_again["t"]), 100)
+            self.assertEqual(writer.call_count, 1)
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {path.name}\n")
+            result = tpf_cache.verify_proc_checksums(proc_dir)
+            self.assertTrue(result["ok"])
+            self.assertEqual((result["checked"], result["verified"], result["failed"]), (1, 1, 0))
+
+    def test_processed_lightcurve_sidecar_failure_recovers_on_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            proc_dir = cache / "proc"
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(tpf_cache, "write_sidecar_digest", side_effect=RuntimeError("simulated crash after rename")):
+                tess._save_proc_cache(43, 6, _synthetic_proc(tag=12))
+            path = proc_dir / "tic_43_s6.npz"
+            sidecar = tpf_cache.proc_checksum_path(path)
+            self.assertTrue(path.is_file())
+            self.assertFalse(sidecar.exists())
+            self.assertEqual(sorted(p.name for p in proc_dir.iterdir()), [path.name])
+            self.assertEqual(list(proc_dir.glob("*.tmp")), [])
+            before = tpf_cache.verify_proc_checksums(proc_dir)
+            self.assertFalse(before["ok"])
+            self.assertEqual((before["checked"], before["missing"], before["failed"]), (1, 1, 1))
+            self.assertFalse(sidecar.exists())
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(tpf_cache, "sha256_file", wraps=tpf_cache.sha256_file) as sha:
+                loaded = tess._load_proc_cache(43, 6)
+            self.assertEqual(loaded["n_clean"], 240)
+            self.assertEqual(sha.call_count, 1)
+            self.assertTrue(sidecar.is_file())
+            after = tpf_cache.verify_proc_checksums(proc_dir)
+            self.assertTrue(after["ok"])
+            self.assertEqual((after["checked"], after["verified"], after["missing"], after["failed"]), (1, 1, 0, 0))
+
+    def test_processed_lightcurve_wrong_hash_fails_without_network_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            proc_dir = cache / "proc"
+            with mock.patch.object(config, "CACHE_DIR", cache):
+                tess._save_proc_cache(44, 7, _synthetic_proc(tag=13))
+            path = proc_dir / "tic_44_s7.npz"
+            sidecar = tpf_cache.proc_checksum_path(path)
+            good = hashlib.sha256(path.read_bytes()).hexdigest()
+            wrong = ("0" if good[0] != "0" else "1") + good[1:]
+            sidecar.write_text(f"{wrong}  {path.name}\n", encoding="utf-8")
+            before_bytes = path.read_bytes()
+            before_sidecar = sidecar.read_text(encoding="utf-8")
+            product = {
+                "sector": 7,
+                "filename": "tess2026000000000-s0007-0000000000000044-0001-s_lc.fits",
+            }
+            with mock.patch.object(config, "CACHE_DIR", cache):
+                with self.assertRaises(ValueError) as ctx:
+                    tess._load_proc_cache(44, 7)
+                self.assertIn("checksum mismatch", str(ctx.exception).lower())
+                with self.assertRaises(ValueError) as long_ctx:
+                    longsearch._load_sector(path)
+                self.assertIn("checksum mismatch", str(long_ctx.exception).lower())
+                with mock.patch.object(tess, "list_tid_products", return_value=[product]), \
+                     mock.patch.object(tess, "download_lc", side_effect=AssertionError("download fallback attempted")) as download_lc, \
+                     mock.patch.object(tess, "http_get", side_effect=AssertionError("network fallback attempted")) as http_get:
+                    out = tess.get_tic_lightcurves(44, config.SurveyConfig(), sectors=[7], max_sectors=1)
+            self.assertEqual(http_get.call_count, 0)
+            self.assertEqual(download_lc.call_count, 0)
+            self.assertEqual(out["processed"], [])
+            self.assertTrue(any("checksum mismatch" in err.lower() for err in out["errors"]), out["errors"])
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), before_sidecar)
+            self.assertEqual(path.read_bytes(), before_bytes)
+
+            sidecar.unlink()
+            before_names = sorted(p.name for p in proc_dir.iterdir())
+            os.chmod(proc_dir, 0o555)
+            try:
+                with mock.patch.object(config, "CACHE_DIR", cache):
+                    with self.assertRaises(ValueError) as ro_ctx:
+                        tess._load_proc_cache(44, 7)
+                self.assertIn("not writable", str(ro_ctx.exception).lower())
+                self.assertFalse(sidecar.exists())
+                self.assertEqual(sorted(p.name for p in proc_dir.iterdir()), before_names)
+            finally:
+                os.chmod(proc_dir, 0o755)
+            with mock.patch.object(config, "CACHE_DIR", cache):
+                loaded = tess._load_proc_cache(44, 7)
+            self.assertEqual(loaded["n_clean"], 240)
+            self.assertTrue(sidecar.is_file())
+
+            corrupt = proc_dir / "tic_44_s10.npz"
+            corrupt.write_bytes(b"not an npz file")
+            tpf_cache.write_proc_checksum(corrupt)
+            product10 = {
+                "sector": 10,
+                "filename": "tess2026000000000-s0010-0000000000000044-0001-s_lc.fits",
+            }
+            with mock.patch.object(config, "CACHE_DIR", cache):
+                with self.assertRaises(ValueError) as unreadable_ctx:
+                    tess._load_proc_cache(44, 10)
+                self.assertIn("unreadable", str(unreadable_ctx.exception).lower())
+                with mock.patch.object(tess, "list_tid_products", return_value=[product10]), \
+                     mock.patch.object(tess, "download_lc", side_effect=AssertionError("download fallback attempted")) as download_lc:
+                    out10 = tess.get_tic_lightcurves(44, config.SurveyConfig(), sectors=[10], max_sectors=1)
+            self.assertEqual(download_lc.call_count, 0)
+            self.assertEqual(out10["processed"], [])
+            self.assertTrue(any("unreadable" in err.lower() for err in out10["errors"]), out10["errors"])
+
+    def test_checksum_command_verifies_tpf_and_processed_lightcurve_caches(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            raw = root / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+            pixel.write_tpf_checksum(tpf)
+            with mock.patch.object(config, "CACHE_DIR", root):
+                tess._save_proc_cache(45, 8, _synthetic_proc(tag=14))
+            proc_dir = root / "proc"
+            proc_path = proc_dir / "tic_45_s8.npz"
+            proc_sidecar = tpf_cache.proc_checksum_path(proc_path)
+            with mock.patch.object(tpf_cache, "DEFAULT_DIR", raw), \
+                 mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", proc_dir):
+                code, stdout, stderr = self._run_tpf_cli(["tpf-checksums", "--verify", "--json"])
+                self.assertEqual(code, 0, stderr)
+                data = json.loads(stdout)
+                self.assertEqual(data["kind"], "all")
+                self.assertTrue(data["ok"])
+                self.assertFalse(data["skipped"])
+                self.assertEqual((data["checked"], data["verified"], data["missing"], data["failed"]), (2, 2, 0, 0))
+                self.assertEqual(data["caches"]["tpf"]["checked"], 1)
+                self.assertEqual(data["caches"]["tpf"]["verified"], 1)
+                self.assertEqual(data["caches"]["proc"]["checked"], 1)
+                self.assertEqual(data["caches"]["proc"]["verified"], 1)
+
+                code, stdout, stderr = self._run_tpf_cli(
+                    ["tpf-checksums", "--verify", "--json", "--dir", str(proc_dir)],
+                )
+                self.assertEqual(code, 0, stderr)
+                data = json.loads(stdout)
+                self.assertEqual(data["kind"], "proc")
+                self.assertEqual((data["checked"], data["verified"], data["failed"]), (1, 1, 0))
+
+                proc_sidecar.write_text(f"{'0' * 64}  {proc_path.name}\n", encoding="utf-8")
+                code, stdout, stderr = self._run_tpf_cli(["tpf-checksums", "--verify", "--json"])
+                self.assertEqual(code, 1)
+                data = json.loads(stdout)
+                self.assertFalse(data["ok"])
+                self.assertTrue(data["caches"]["tpf"]["ok"])
+                self.assertEqual(data["caches"]["proc"]["failed"], 1)
+                self.assertEqual(data["errors"][0]["cache"], "proc")
+                self.assertIn("checksum mismatch", data["errors"][0]["error"].lower())
+                self.assertEqual(
+                    proc_sidecar.read_text(encoding="utf-8"), f"{'0' * 64}  {proc_path.name}\n",
+                )
+
+                proc_sidecar.unlink()
+                code, stdout, stderr = self._run_tpf_cli(["tpf-checksums", "--verify", "--json"])
+                self.assertEqual(code, 1)
+                data = json.loads(stdout)
+                self.assertEqual(data["caches"]["proc"]["missing"], 1)
+                self.assertFalse(proc_sidecar.exists())
+
+                tpf_cache.write_proc_checksum(proc_path)
+                missing = root / "absent"
+                with mock.patch.object(tpf_cache, "DEFAULT_DIR", missing), \
+                     mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", missing / "proc"):
+                    code, stdout, stderr = self._run_tpf_cli(["tpf-checksums", "--verify", "--json"])
+                    self.assertEqual(code, 0, stderr)
+                    data = json.loads(stdout)
+                    self.assertTrue(data["ok"])
+                    self.assertTrue(data["skipped"])
+                    self.assertEqual(data["checked"], 0)
+                    self.assertFalse(missing.exists())
+
+            root_repo = pathlib.Path(__file__).resolve().parents[1]
+            system_python = shutil.which("python3")
+            if system_python:
+                proc = subprocess.run(
+                    [system_python, "-m", "oso", "tpf-checksums", "--verify", "--json", "--dir", str(proc_dir)],
+                    cwd=root_repo, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                proc_data = json.loads(proc.stdout)
+                self.assertEqual(proc_data["kind"], "proc")
+                self.assertEqual((proc_data["checked"], proc_data["verified"]), (1, 1))
+
+    def test_build_prebuild_guard_checks_processed_lightcurve_cache(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        root = pathlib.Path(__file__).resolve().parents[1]
+        script = root / "web/tests/check-export-claims.mjs"
+        with tempfile.TemporaryDirectory() as td:
+            work = pathlib.Path(td)
+            cache = work / "cache"
+            results = work / "results"
+            web = work / "web"
+            for directory in (cache, results, web):
+                directory.mkdir(parents=True)
+            with mock.patch.object(config, "CACHE_DIR", cache):
+                tess._save_proc_cache(46, 9, _synthetic_proc(tag=15))
+            proc_dir = cache / "proc"
+            path = proc_dir / "tic_46_s9.npz"
+            sidecar = tpf_cache.proc_checksum_path(path)
+
+            def run_guard(cache_dir):
+                return subprocess.run(
+                    [
+                        node, str(script),
+                        "--results-dir", str(results), "--web-dir", str(web),
+                        "--proc-cache-dir", str(cache_dir),
+                    ],
+                    cwd=root, capture_output=True, text=True, check=False,
+                )
+
+            absent = work / "absent"
+            skipped = run_guard(absent)
+            self.assertEqual(skipped.returncode, 0, skipped.stderr)
+            self.assertIn("skipped", skipped.stdout.lower())
+            self.assertIn("export claim scan passed", skipped.stdout.lower())
+
+            sidecar.unlink()
+            missing = run_guard(proc_dir)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("light-curve cache integrity check failed", missing.stderr.lower())
+            self.assertIn("no checksum sidecar", missing.stderr.lower())
+            self.assertFalse(sidecar.exists())
+
+            tpf_cache.write_proc_checksum(path)
+            good = run_guard(proc_dir)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("light-curve cache integrity check passed", good.stdout.lower())
+            self.assertIn("1 cached light curve(s) verified", good.stdout.lower())
+
+            sidecar.write_text(f"{'0' * 64}  {path.name}\n", encoding="utf-8")
+            wrong = run_guard(proc_dir)
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn("light-curve cache integrity check failed", wrong.stderr.lower())
             self.assertIn("checksum mismatch", wrong.stderr.lower())
 
     def test_served_single_transit_fixture_is_labeled_guarded_and_scanned(self):

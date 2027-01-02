@@ -5294,12 +5294,15 @@ class TestDataIntegrity(unittest.TestCase):
     @staticmethod
     def _write(proc_dir, tic, sector, arrays):
         t, flux, resid, c1, c2 = arrays
+        path = pathlib.Path(proc_dir) / f"tic_{tic}_s{sector}.npz"
         np.savez_compressed(
-            pathlib.Path(proc_dir) / f"tic_{tic}_s{sector}.npz",
+            path,
             time=t, flux=flux, flux_err=np.full_like(t, 1e-4), cent1=c1, cent2=c2,
             flat=flux, trend=flux, resid=resid, meta="{}", n_clean=len(t), n_raw=len(t),
             raw_scatter=2e-4, flat_scatter=2e-4, baseline_days=1.0,
         )
+        # A test overwrite bypasses _save_proc_cache, so drop the old sidecar.
+        path.with_name(path.name + ".sha256").unlink(missing_ok=True)
 
     def test_strong_injection_and_background_gate_probes_pass(self):
         with tempfile.TemporaryDirectory() as td:
