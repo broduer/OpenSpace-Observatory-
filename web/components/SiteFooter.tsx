@@ -95,16 +95,25 @@ export function SiteFooter() {
         </div>
       </div>
       <div className="border-t border-mist-200/10">
-        <div className="mx-auto flex max-w-7xl flex-col gap-1 px-5 py-4 text-xs text-mist-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-5 py-4 text-xs text-mist-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <span>OpenSpace Observatory · TESS Sectors 108 + 109 · extended baseline</span>
-          <span className="break-all font-mono text-[10.5px]" data-testid="footer-manifest-hash">
-            Results bundle SHA-256:{" "}
-            {bundleHash ? (
-              <Link href="/changes#provenance-manifest" className="underline decoration-mist-500/40 underline-offset-2">
-                {bundleHash}
-              </Link>
-            ) : "unavailable"}
-          </span>
+          <div className="flex flex-col gap-1 sm:items-end">
+            <span className="break-all font-mono text-[10.5px]" data-testid="footer-manifest-hash">
+              Results bundle SHA-256:{" "}
+              {bundleHash ? (
+                <Link href="/changes#provenance-manifest" className="underline decoration-mist-500/40 underline-offset-2">
+                  {bundleHash}
+                </Link>
+              ) : "unavailable"}
+            </span>
+            <a
+              href="#main"
+              data-testid="back-to-top"
+              className="w-fit text-signal-300 underline decoration-signal-400/50 underline-offset-2 hover:text-signal-100"
+            >
+              Back to top ↑
+            </a>
+          </div>
         </div>
       </div>
     </footer>

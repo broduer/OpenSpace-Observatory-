@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import aliassearch, changes, config, dossiers, eventviewer, extension, integrity, longsearch, manifest, payloads, pixel, pipeline, report, reviewqueue, secondlook, triage, validate
+from . import aliassearch, changes, config, dossiers, eventviewer, extension, integrity, longsearch, manifest, payloads, pixel, pipeline, report, reviewqueue, secondlook, tpf_cache, triage, validate
 
 log = logging.getLogger("oso")
 
@@ -312,17 +312,17 @@ def cmd_pixel_event(args: argparse.Namespace) -> None:
 
 
 def cmd_tpf_checksums(args: argparse.Namespace) -> None:
-    result = pixel.backfill_tpf_checksums(args.dir)
+    result = (
+        pixel.verify_tpf_checksums(args.dir)
+        if getattr(args, "verify", False)
+        else pixel.backfill_tpf_checksums(args.dir)
+    )
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
-        log.info(
-            "TPF checksums in %s: %d checked, %d created, %d verified, %d failed",
-            result["directory"], result["checked"], result["created"],
-            result["verified"], result["failed"],
-        )
+        print(tpf_cache.format_result(result))
         for failure in result["errors"]:
-            log.error("%s: %s", failure["file"], failure["error"])
+            print(f"  - {failure['file']}: {failure['error']}", file=sys.stderr)
     if not result["ok"]:
         raise SystemExit(1)
 
@@ -492,6 +492,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="backfill or verify SHA-256 sidecars for every cached TPF",
     )
     p.add_argument("--dir", default=None, help="TPF cache directory (default: data/cache/pixel/raw)")
+    p.add_argument(
+        "--verify", action="store_true",
+        help="verify existing sidecars only; never create one; skip when the cache directory is absent",
+    )
     p.add_argument("--json", action="store_true", help="print JSON instead of text")
     p.set_defaults(func=cmd_tpf_checksums)
 

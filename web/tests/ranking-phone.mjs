@@ -193,6 +193,12 @@ try {
   const footerHash = (await page.getByTestId("footer-manifest-hash").innerText()).trim();
   check(footerHash.includes(manifestRes.body.bundle_sha256),
     "dashboard footer does not show the provenance bundle hash");
+  const backToTop = page.getByTestId("back-to-top");
+  check(await backToTop.isVisible(), "dashboard footer has no Back to top link");
+  check((await backToTop.getAttribute("href")) === "#main",
+    "Back to top link does not target the main content");
+  check((await backToTop.innerText()).toLowerCase().includes("back to top"),
+    "Back to top link has no accessible label");
   const changesMeta = page.getByTestId("changes-meta");
   check((await changesMeta.count()) > 0, "changes page has no run-history snapshot cards");
   const changesOverflow = await page.evaluate(() => ({

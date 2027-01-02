@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -473,6 +474,273 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
             self.assertEqual(result["checked"], 0)
             self.assertEqual(result["failed"], 1)
             self.assertIn("does not exist", result["errors"][0]["error"].lower())
+
+    def test_concurrent_sidecar_writers_leave_one_valid_sidecar_and_no_temp_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+            expected = hashlib.sha256(tpf.read_bytes()).hexdigest()
+            sidecar = pixel.tpf_checksum_path(tpf)
+            barrier = threading.Barrier(2)
+            temps = []
+            lock = threading.Lock()
+            original_replace = pathlib.Path.replace
+
+            def synced_replace(self, target):
+                if self.name.endswith(".tmp"):
+                    with lock:
+                        temps.append(self)
+                    barrier.wait(timeout=10)
+                return original_replace(self, target)
+
+            errors = []
+            results = []
+
+            def writer():
+                try:
+                    results.append(pixel.write_tpf_checksum(tpf))
+                except Exception as exc:  # noqa: BLE001 - test records worker failures
+                    errors.append(exc)
+
+            with mock.patch.object(pathlib.Path, "replace", synced_replace):
+                threads = [threading.Thread(target=writer) for _ in range(2)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=10)
+            self.assertEqual(errors, [])
+            self.assertEqual(results, [sidecar, sidecar])
+            self.assertEqual(len(temps), 2)
+            self.assertEqual(len({str(path) for path in temps}), 2)
+            for temp in temps:
+                self.assertIn(str(os.getpid()), temp.name)
+                self.assertTrue(temp.name.endswith(".tmp"))
+                self.assertFalse(temp.exists())
+            self.assertEqual(sidecar.read_text(encoding="utf-8"), f"{expected}  {fname}\n")
+            self.assertEqual(sorted(p.name for p in raw.iterdir()), [fname, sidecar.name])
+            self.assertEqual(list(raw.glob("*.tmp")), [])
+
+    def test_write_cached_tpf_and_backfill_share_one_sidecar_writer(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            fname2 = "tess2026000000000-s0001-0000000000000043-0001-s_tp.fits"
+            tpf = raw / fname
+            tpf2 = raw / fname2
+            tpf2.parent.mkdir(parents=True)
+            blob = b"synthetic binary tpf"
+            second = b"second synthetic binary tpf"
+            tpf2.write_bytes(second)
+            with mock.patch.object(pixel, "_write_sidecar_digest", wraps=pixel._write_sidecar_digest) as writer:
+                pixel._write_cached_tpf(tpf, blob)
+                result = pixel.backfill_tpf_checksums(raw)
+            self.assertEqual(writer.call_count, 2)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["created"], 1)
+            self.assertEqual(result["verified"], 1)
+            self.assertEqual(tpf.read_bytes(), blob)
+            self.assertEqual(
+                pixel.tpf_checksum_path(tpf).read_text(encoding="utf-8"),
+                f"{hashlib.sha256(blob).hexdigest()}  {fname}\n",
+            )
+            self.assertEqual(
+                pixel.tpf_checksum_path(tpf2).read_text(encoding="utf-8"),
+                f"{hashlib.sha256(second).hexdigest()}  {fname2}\n",
+            )
+            self.assertEqual(
+                sorted(p.name for p in raw.iterdir()),
+                sorted([fname, fname2, f"{fname}.sha256", f"{fname2}.sha256"]),
+            )
+
+    def _run_tpf_cli(self, argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        code = 0
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(argv)
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        return code, out.getvalue(), err.getvalue()
+
+    def test_tpf_checksums_verify_passes_on_good_cache_and_skips_absent(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            for tic in (42, 43):
+                fname = f"tess2026000000000-s0001-{tic:016d}-0001-s_tp.fits"
+                tpf = raw / fname
+                _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+                pixel.write_tpf_checksum(tpf)
+            sidecars_before = {
+                p.name: p.read_bytes() for p in raw.glob("*.sha256")
+            }
+            code, stdout, stderr = self._run_tpf_cli(
+                ["tpf-checksums", "--verify", "--dir", str(raw), "--json"],
+            )
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertEqual(data["mode"], "verify")
+            self.assertTrue(data["ok"])
+            self.assertFalse(data["skipped"])
+            self.assertEqual(data["checked"], 2)
+            self.assertEqual(data["verified"], 2)
+            self.assertEqual(data["created"], 0)
+            self.assertEqual(data["missing"], 0)
+            self.assertEqual(data["failed"], 0)
+            self.assertEqual(
+                {p.name: p.read_bytes() for p in raw.glob("*.sha256")},
+                sidecars_before,
+            )
+            self.assertEqual(list(raw.glob("*.tmp")), [])
+
+            root = pathlib.Path(__file__).resolve().parents[1]
+            system_python = shutil.which("python3")
+            if system_python:
+                for executable_args in (
+                    [system_python, "-m", "oso"],
+                    [system_python, "-m", "oso", "-v"],
+                ):
+                    proc = subprocess.run(
+                        [*executable_args, "tpf-checksums", "--verify", "--json", "--dir", str(raw)],
+                        cwd=root, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertTrue(json.loads(proc.stdout)["ok"])
+
+            not_dir = pathlib.Path(td) / "not-a-dir"
+            not_dir.write_text("not a directory", encoding="utf-8")
+            code, stdout, stderr = self._run_tpf_cli(
+                ["tpf-checksums", "--verify", "--dir", str(not_dir), "--json"],
+            )
+            self.assertEqual(code, 1)
+            data = json.loads(stdout)
+            self.assertFalse(data["ok"])
+            self.assertFalse(data["skipped"])
+            self.assertEqual(data["failed"], 1)
+            self.assertIn("not a directory", data["errors"][0]["error"].lower())
+
+            missing = pathlib.Path(td) / "absent"
+            code, stdout, stderr = self._run_tpf_cli(
+                ["tpf-checksums", "--verify", "--dir", str(missing), "--json"],
+            )
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertTrue(data["ok"])
+            self.assertTrue(data["skipped"])
+            self.assertEqual(data["checked"], 0)
+            self.assertEqual(data["created"], 0)
+            self.assertFalse(missing.exists())
+            code, stdout, stderr = self._run_tpf_cli(
+                ["tpf-checksums", "--verify", "--dir", str(missing)],
+            )
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("skipped", stdout.lower())
+
+    def test_tpf_checksums_verify_fails_wrong_hash_and_missing_sidecar(self):
+        with tempfile.TemporaryDirectory() as td:
+            raw = pathlib.Path(td) / "raw"
+            raw.mkdir()
+            names = [f"tess2026000000000-s0001-{tic:016d}-0001-s_tp.fits" for tic in (42, 43)]
+            paths = [raw / name for name in names]
+            for path in paths:
+                _write_synthetic_tpf(path, depth=0.003, t0=2.5, n_days=6.0)
+                pixel.write_tpf_checksum(path)
+            wrong_content = f"{'0' * 64}  {names[0]}\n"
+            paths[0].with_name(paths[0].name + ".sha256").write_text(wrong_content, encoding="utf-8")
+            code, stdout, stderr = self._run_tpf_cli(
+                ["tpf-checksums", "--verify", "--dir", str(raw), "--json"],
+            )
+            self.assertEqual(code, 1)
+            data = json.loads(stdout)
+            self.assertFalse(data["ok"])
+            self.assertEqual(data["mode"], "verify")
+            self.assertEqual(data["checked"], 2)
+            self.assertEqual(data["verified"], 1)
+            self.assertEqual(data["failed"], 1)
+            self.assertEqual(data["missing"], 0)
+            self.assertEqual(data["created"], 0)
+            self.assertIn("checksum mismatch", data["errors"][0]["error"].lower())
+            self.assertEqual(
+                paths[0].with_name(paths[0].name + ".sha256").read_text(encoding="utf-8"),
+                wrong_content,
+            )
+
+            pixel.write_tpf_checksum(paths[0])
+            missing_sidecar = paths[1].with_name(paths[1].name + ".sha256")
+            missing_sidecar.unlink()
+            code, stdout, stderr = self._run_tpf_cli(
+                ["tpf-checksums", "--verify", "--dir", str(raw), "--json"],
+            )
+            self.assertEqual(code, 1)
+            data = json.loads(stdout)
+            self.assertFalse(data["ok"])
+            self.assertEqual(data["checked"], 2)
+            self.assertEqual(data["verified"], 1)
+            self.assertEqual(data["missing"], 1)
+            self.assertEqual(data["failed"], 1)
+            self.assertEqual(data["created"], 0)
+            self.assertIn("no checksum sidecar", data["errors"][0]["error"].lower())
+            self.assertFalse(missing_sidecar.exists())
+            self.assertEqual(
+                sorted(p.name for p in raw.iterdir()),
+                sorted([names[0], names[1], f"{names[0]}.sha256"]),
+            )
+
+    def test_build_prebuild_guard_checks_tpf_cache(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        root = pathlib.Path(__file__).resolve().parents[1]
+        script = root / "web/tests/check-export-claims.mjs"
+        with tempfile.TemporaryDirectory() as td:
+            work = pathlib.Path(td)
+            raw = work / "raw"
+            results = work / "results"
+            web = work / "web"
+            for directory in (raw, results, web):
+                directory.mkdir(parents=True)
+            fname = "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits"
+            tpf = raw / fname
+            _write_synthetic_tpf(tpf, depth=0.003, t0=2.5, n_days=6.0)
+            sidecar = pixel.tpf_checksum_path(tpf)
+
+            def run_guard(cache_dir):
+                return subprocess.run(
+                    [
+                        node, str(script),
+                        "--results-dir", str(results), "--web-dir", str(web),
+                        "--tpf-cache-dir", str(cache_dir),
+                    ],
+                    cwd=root, capture_output=True, text=True, check=False,
+                )
+
+            absent = work / "absent"
+            skipped = run_guard(absent)
+            self.assertEqual(skipped.returncode, 0, skipped.stderr)
+            self.assertIn("skipped", skipped.stdout.lower())
+            self.assertIn("export claim scan passed", skipped.stdout.lower())
+
+            missing = run_guard(raw)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("tpf cache integrity check failed", missing.stderr.lower())
+            self.assertIn("no checksum sidecar", missing.stderr.lower())
+            self.assertFalse(sidecar.exists())
+
+            pixel.write_tpf_checksum(tpf)
+            good = run_guard(raw)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("tpf cache integrity check passed", good.stdout.lower())
+            self.assertIn("1 cached tpf(s) verified", good.stdout.lower())
+
+            sidecar.write_text(f"{'0' * 64}  {fname}\n", encoding="utf-8")
+            wrong = run_guard(raw)
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn("tpf cache integrity check failed", wrong.stderr.lower())
+            self.assertIn("checksum mismatch", wrong.stderr.lower())
 
     def test_served_single_transit_fixture_is_labeled_guarded_and_scanned(self):
         fixture_path = (
