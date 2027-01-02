@@ -25,6 +25,7 @@ prove that a signal is planetary.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -45,6 +46,8 @@ from .utils import json_clean, to_float, utc_now_iso, weighted_mean
 log = logging.getLogger("oso")
 
 _TPF_RE = re.compile(r"^tess\d+-s(\d{4})-(\d{16})-\d+-s_tp\.fits$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+TPF_CHECKSUM_SUFFIX = ".sha256"
 
 RAW_DIR = config.CACHE_DIR / "pixel" / "raw"
 
@@ -144,6 +147,73 @@ def list_tpf_products(tic: int, sector: int, timeout: float = 20.0) -> list[dict
     return out
 
 
+def tpf_checksum_path(path: Path) -> Path:
+    """Return the optional SHA-256 sidecar path for a cached TPF."""
+    path = Path(path)
+    return path.with_name(path.name + TPF_CHECKSUM_SUFFIX)
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_tpf_checksum(path: Path) -> Path:
+    """Write a SHA-256 sidecar for a cached TPF after the file is complete."""
+    path = Path(path)
+    sidecar = tpf_checksum_path(path)
+    text = f"{_sha256_file(path)}  {path.name}\n"
+    tmp = sidecar.with_name(sidecar.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(sidecar)
+    return sidecar
+
+
+def verify_tpf_checksum(path: Path) -> None:
+    """Check a cached TPF against its SHA-256 sidecar when the sidecar exists."""
+    path = Path(path)
+    sidecar = tpf_checksum_path(path)
+    if not sidecar.exists():
+        return
+    try:
+        parts = sidecar.read_text(encoding="utf-8").split()
+    except OSError as exc:
+        raise ValueError(f"cached TPF checksum file unreadable for {path.name}: {exc}") from exc
+    expected = parts[0].lower() if parts else ""
+    if not _SHA256_RE.fullmatch(expected):
+        raise ValueError(f"cached TPF checksum file is invalid for {path.name}")
+    actual = _sha256_file(path)
+    if actual != expected:
+        raise ValueError(
+            f"cached TPF checksum mismatch for {path.name}: expected {expected}, got {actual}"
+        )
+
+
+def _write_cached_tpf(path: Path, blob: bytes) -> None:
+    """Store a downloaded TPF and its SHA-256 sidecar as one cache operation."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sidecar = tpf_checksum_path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    sidecar_tmp = sidecar.with_name(sidecar.name + ".tmp")
+    try:
+        tmp.write_bytes(blob)
+        digest = hashlib.sha256(blob).hexdigest()
+        sidecar_tmp.write_text(f"{digest}  {path.name}\n", encoding="utf-8")
+        tmp.replace(path)
+        try:
+            sidecar_tmp.replace(sidecar)
+        except Exception:
+            # Never leave a new cache file without its integrity sidecar.
+            path.unlink(missing_ok=True)
+            raise
+    finally:
+        tmp.unlink(missing_ok=True)
+        sidecar_tmp.unlink(missing_ok=True)
+
+
 def fetch_tpf(tic: int, sector: int, timeout: float = 180.0) -> Path:
     """Return the local path of the sector TPF, downloading it if needed."""
     local = _local_tpf(tic, sector)
@@ -156,9 +226,7 @@ def fetch_tpf(tic: int, sector: int, timeout: float = 180.0) -> Path:
     blob = http_get(tpf_s3_url(filename), timeout=timeout, retries=3)
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     path = RAW_DIR / filename
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(blob)
-    tmp.replace(path)
+    _write_cached_tpf(path, blob)
     return path
 
 
@@ -172,44 +240,50 @@ def _fits_col(data: Any, name: str, n: int, dtype: Any = float) -> np.ndarray:
 def read_tpf(path: Path) -> dict[str, Any]:
     """Read the arrays needed from a SPOC 2-minute target pixel file."""
     path = Path(path)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        with fits.open(path, memmap=True) as hdul:
-            if len(hdul) < 2 or hdul[1].data is None:
-                raise ValueError("TPF FITS file has no PIXELS extension")
-            data = hdul[1].data
-            n = len(data)
-            timedel_s = 120.0
-            try:
-                td = float(hdul[1].header.get("TIMEDEL"))
-                if np.isfinite(td) and td > 0:
-                    timedel_s = td * 86400.0
-            except (TypeError, ValueError):
-                pass
-            time = _fits_col(data, "TIME", n, float)
-            try:
-                flux = np.array(data["FLUX"], dtype=np.float64)
-            except (KeyError, ValueError, TypeError) as exc:
-                raise ValueError("TPF PIXELS extension has no FLUX column") from exc
-            quality = _fits_col(data, "QUALITY", n, int)
-            pos1 = _fits_col(data, "POS_CORR1", n, float)
-            pos2 = _fits_col(data, "POS_CORR2", n, float)
-            if flux.ndim != 3:
-                raise ValueError(f"TPF FLUX has unexpected shape {flux.shape}")
-            ny, nx = int(flux.shape[1]), int(flux.shape[2])
-            aperture_mask = np.zeros((ny, nx), dtype=int)
-            pixel_scale = DEFAULT_PIXEL_SCALE
-            if len(hdul) > 2 and hdul[2].data is not None:
-                arr = np.array(hdul[2].data, dtype=int)
-                if arr.shape == (ny, nx):
-                    aperture_mask = arr
-                header = hdul[2].header
+    verify_tpf_checksum(path)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with fits.open(path, memmap=True) as hdul:
+                if len(hdul) < 2 or hdul[1].data is None:
+                    raise ValueError("TPF FITS file has no PIXELS extension")
+                data = hdul[1].data
+                n = len(data)
+                timedel_s = 120.0
                 try:
-                    scale = abs(float(header.get("CDELT1"))) * 3600.0
-                    if np.isfinite(scale) and 5.0 < scale < 60.0:
-                        pixel_scale = scale
+                    td = float(hdul[1].header.get("TIMEDEL"))
+                    if np.isfinite(td) and td > 0:
+                        timedel_s = td * 86400.0
                 except (TypeError, ValueError):
                     pass
+                time = _fits_col(data, "TIME", n, float)
+                try:
+                    flux = np.array(data["FLUX"], dtype=np.float64)
+                except (KeyError, ValueError, TypeError) as exc:
+                    raise ValueError("TPF PIXELS extension has no FLUX column") from exc
+                quality = _fits_col(data, "QUALITY", n, int)
+                pos1 = _fits_col(data, "POS_CORR1", n, float)
+                pos2 = _fits_col(data, "POS_CORR2", n, float)
+                if flux.ndim != 3:
+                    raise ValueError(f"TPF FLUX has unexpected shape {flux.shape}")
+                ny, nx = int(flux.shape[1]), int(flux.shape[2])
+                aperture_mask = np.zeros((ny, nx), dtype=int)
+                pixel_scale = DEFAULT_PIXEL_SCALE
+                if len(hdul) > 2 and hdul[2].data is not None:
+                    arr = np.array(hdul[2].data, dtype=int)
+                    if arr.shape == (ny, nx):
+                        aperture_mask = arr
+                    header = hdul[2].header
+                    try:
+                        scale = abs(float(header.get("CDELT1"))) * 3600.0
+                        if np.isfinite(scale) and 5.0 < scale < 60.0:
+                            pixel_scale = scale
+                    except (TypeError, ValueError):
+                        pass
+    except (OSError, EOFError) as exc:
+        raise ValueError(
+            f"cached TPF {path.name} has a corrupt or truncated FITS header or data: {exc}"
+        ) from exc
     aperture = (aperture_mask & 2) != 0
     if not aperture.any():
         aperture = aperture_mask != 0
@@ -900,6 +974,8 @@ def _combine_checked_sectors(out: dict[str, Any]) -> dict[str, Any]:
         out["status"] = "ok"
     elif errors and len(errors) == len(out["sectors"]):
         out["status"] = "error"
+        messages = [str(e.get("error")) for e in errors if e.get("error")]
+        out["error"] = "; ".join(dict.fromkeys(messages)) or "TPF read failed"
     else:
         out["status"] = "no_data"
     return out
@@ -1158,6 +1234,11 @@ def run_single_event_pixel_checks(
     merged = _load_merged_pixel_results(out_path, force)
     for rec in records:
         result = check_single_event(rec, n_controls=n_controls)
+        if result.get("status") == "error":
+            detail = result.get("error") or "TPF check failed"
+            raise RuntimeError(
+                f"single-event pixel check failed for {result.get('id') or rec.get('id')}: {detail}"
+            )
         merged[str(result.get("id"))] = result
         amp = result.get("amplitude_ppm")
         err = result.get("amplitude_err_ppm")

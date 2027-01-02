@@ -8,8 +8,13 @@ with an `on_target` pixel verdict.
 The file is stored here so `tests/test_final_round.py` can run the cached
 single-transit pixel path offline. Inside the test, `pixel.http_get` is
 disabled and `pixel.RAW_DIR` points at this directory. The test reads the FITS
-header, checks the SHA-256 against `provenance.json`, and checks the known
-`on_target` result.
+header, checks the SHA-256 against `provenance.json` and the `.sha256` sidecar,
+and checks the known `on_target` result. The sidecar follows the cached-TPF
+integrity convention: when a `.fits.sha256` file sits next to a cached TPF,
+`oso.pixel.read_tpf` verifies it and raises a clear checksum error on a
+mismatch without downloading a replacement. The corrupt-cache test copies this
+file to a temporary directory, then either truncates the FITS header or flips
+a byte while keeping the sidecar.
 
 Provenance fields (target, sector, cadence, source URL, checksum) are in
 `provenance.json`. The fixture is public archive data, contains no secrets,

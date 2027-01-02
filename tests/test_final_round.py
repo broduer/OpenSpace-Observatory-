@@ -182,6 +182,9 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
         raw = fixture_tpf.read_bytes()
         self.assertEqual(len(raw), provenance["bytes"])
         self.assertEqual(hashlib.sha256(raw).hexdigest(), provenance["sha256"])
+        sidecar = pixel.tpf_checksum_path(fixture_tpf)
+        self.assertTrue(sidecar.is_file(), sidecar)
+        self.assertEqual(sidecar.read_text(encoding="utf-8").split()[0], provenance["sha256"])
         self.assertEqual(provenance["tic"], 78055898)
         self.assertEqual(provenance["sector"], 32)
         self.assertEqual(provenance["cadence_seconds"], 120.0)
@@ -258,6 +261,100 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
         self.assertEqual(csv_row["pixel_tpf_source"], "cache")
         self.assertEqual(csv_row["pixel_tpf_file"], fname)
         self.assertEqual(integrity._scan_csv_text(csv_text, "review_triage.csv"), [])
+
+    def test_corrupt_cached_tpf_fails_safely_without_network_verdict_or_flag(self):
+        fixtures = pathlib.Path(__file__).resolve().parent / "fixtures" / "tpf"
+        provenance = json.loads((fixtures / "provenance.json").read_text())
+        fname = provenance["filename"]
+        fixture_tpf = fixtures / fname
+        fixture_sidecar = pixel.tpf_checksum_path(fixture_tpf)
+        self.assertTrue(fixture_sidecar.is_file(), fixture_sidecar)
+        event = {
+            "id": "OSO-045", "tic": 78055898, "star_label": "inconsistent_signal",
+            "sector": 32, "tc_btjd": 2183.1320734218584,
+            "duration_hours": 2.2562557390261357, "t14_days": 0.09401065579275565,
+            "depth_ppm": 2443.9805142554283, "snr": 7.012858756310999,
+            "classification": "single_transit_candidate", "flags": ["v_shaped_mild"],
+            "promoted": True, "planet_confirmation": True,
+        }
+        cases = ("truncated_header", "bad_checksum")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td)
+                raw_dir = root / "raw"
+                results_dir = root / "results"
+                web_dir = root / "web"
+                for directory in (raw_dir, results_dir, web_dir):
+                    directory.mkdir(parents=True)
+                corrupt = raw_dir / fname
+                if case == "truncated_header":
+                    corrupt.write_bytes(fixture_tpf.read_bytes()[:2000])
+                    expected_error = "corrupt or truncated fits header"
+                else:
+                    shutil.copyfile(fixture_tpf, corrupt)
+                    shutil.copyfile(fixture_sidecar, pixel.tpf_checksum_path(corrupt))
+                    with open(corrupt, "r+b") as handle:
+                        handle.seek(provenance["bytes"] // 2)
+                        original = handle.read(1)
+                        handle.seek(provenance["bytes"] // 2)
+                        handle.write(bytes([original[0] ^ 0x01]))
+                    expected_error = "checksum mismatch"
+                longsearch = json.dumps({
+                    "survey_name": "test", "single_transit_candidates": [event],
+                })
+                (results_dir / "longsearch.json").write_text(longsearch)
+                (web_dir / "longsearch.json").write_text(longsearch)
+                sentinel = '{"sentinel": true}\n'
+                (results_dir / "single_event_pixel.json").write_text(sentinel)
+                with mock.patch.object(pixel, "RAW_DIR", raw_dir), \
+                     mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                     mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
+                     mock.patch.object(pixel, "http_get", side_effect=AssertionError("network fallback")) as http_get:
+                    unchecked = secondlook._attach_new_event_pixel_checks(
+                        {"new_events": [dict(event)], "new_long_period_candidates": []},
+                        validated=True,
+                    )
+                    row = unchecked["new_events"][0]
+                    pc = row["pixel_check"]
+                    self.assertEqual(pc["status"], "error")
+                    self.assertNotIn("verdict", pc)
+                    self.assertIn(expected_error, str(pc["error"]).lower())
+                    self.assertIn(fname, str(pc["error"]))
+                    self.assertEqual(pc["tpf_source"], "error")
+                    self.assertEqual(pc["tpf_file"], fname)
+                    self.assertIs(pc["planet_confirmation"], False)
+                    self.assertIs(row["planet_confirmation"], False)
+                    self.assertIs(row["promoted"], False)
+                    self.assertEqual(row["confirmation_status"], "not_a_planet_confirmation")
+
+                    payload = {
+                        "generated_at": "2027-01-02T12:00:00Z",
+                        "unflagged_search": unchecked,
+                        "common_mode_maps": [],
+                    }
+                    source = json.dumps(payload).encode("utf-8")
+                    queue = reviewqueue.build_queue(
+                        payload, generated_at="2027-01-02T12:00:00Z",
+                        source_sha256=hashlib.sha256(source).hexdigest(),
+                    )
+                    entry = queue["entries"][0]
+                    self.assertEqual(entry["pixel_check"]["verdict"], "not_checked")
+                    self.assertEqual(entry["pixel_check"]["status"], "error")
+                    self.assertIn(expected_error, str(entry["pixel_check"]["error"]).lower())
+                    self.assertEqual(entry["pixel_check"]["tpf_source"], "error")
+                    self.assertIs(entry["planet_confirmation"], False)
+                    self.assertIs(entry["promoted"], False)
+                    self.assertIs(entry["pixel_check"]["planet_confirmation"], False)
+                    self.assertEqual(integrity.find_confirmation_claims(queue), [])
+
+                    with self.assertRaises(RuntimeError) as ctx:
+                        pixel.run_single_event_pixel_checks(force=True)
+                    self.assertIn(expected_error, str(ctx.exception).lower())
+                    self.assertEqual(
+                        (results_dir / "single_event_pixel.json").read_text(), sentinel,
+                    )
+                    self.assertFalse((web_dir / "single_event_pixel.json").exists())
+                    self.assertEqual(http_get.call_count, 0)
 
     def test_served_single_transit_fixture_is_labeled_guarded_and_scanned(self):
         fixture_path = (

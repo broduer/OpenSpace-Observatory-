@@ -533,12 +533,14 @@ class TestSecondLookRound(unittest.TestCase):
         self.assertTrue(ev["diagnostic_only"])
         self.assertEqual(ev["confirmation_status"], "not_a_planet_confirmation")
         self.assertEqual(ev["pixel_check"]["verdict"], "on_target")
-        # A checker exception is recorded as no_data, never as a confirmation.
+        # A checker exception is recorded as an error state with no raw
+        # verdict, never as a confirmation.
         exploded = secondlook._attach_new_event_pixel_checks(
             unflagged, validated=True, checker=mock.Mock(side_effect=RuntimeError("no TPF"))
         )
         ev2 = exploded["new_events"][0]
-        self.assertEqual(ev2["pixel_check"]["verdict"], "no_data")
+        self.assertNotIn("verdict", ev2["pixel_check"])
+        self.assertEqual(ev2["pixel_check"]["status"], "error")
         self.assertIs(ev2["planet_confirmation"], False)
         positive = ("planet is confirmed", "confirmed as a planet", "planet confirmed",
                     "confirmed planet candidate", "confirmed as an exoplanet")

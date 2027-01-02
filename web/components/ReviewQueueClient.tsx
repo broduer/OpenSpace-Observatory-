@@ -432,9 +432,12 @@ function ReviewDetail({
               </dd>
             </div>
           </dl>
-          {px.error ? (
-            <p className="mt-3 rounded-lg border border-coral-400/40 bg-coral-400/10 px-3 py-2 text-[11px] text-coral-200">
-              Pixel check error: {px.error}
+          {px.error || px.status === "error" ? (
+            <p
+              data-testid="review-pixel-error"
+              className="mt-3 rounded-lg border border-coral-400/40 bg-coral-400/10 px-3 py-2 text-[11px] text-coral-200"
+            >
+              Pixel check unavailable: {px.error ?? "the cached TPF could not be read; no pixel verdict was written."}
             </p>
           ) : null}
           <p className="mt-3 text-[11.5px] leading-relaxed text-amber-100/90">
@@ -568,9 +571,6 @@ export function ReviewQueueClient({ entryKey, fixture }: { entryKey?: string; fi
   const [triage, setTriage] = useState<TriageState>(() => defaultTriageState());
   const [triageLoaded, setTriageLoaded] = useState(false);
   const fixtureInfo = resolveReviewQueueFixture(fixture);
-  const fixtureError = fixture && !fixtureInfo
-    ? `Unknown review queue fixture: ${String(fixture).slice(0, 64)}`
-    : null;
   const sourceHref = fixtureInfo?.href ?? "/data/review_queue.json";
 
   useEffect(() => {
@@ -586,13 +586,8 @@ export function ReviewQueueClient({ entryKey, fixture }: { entryKey?: string; fi
     setPayload(null);
     setError(null);
     setLoading(true);
-    if (fixtureError) {
-      setError(fixtureError);
-      setLoading(false);
-      return () => {
-        active = false;
-      };
-    }
+    // Unknown ?fixture= values are not on the allowlist: ignore them and load
+    // the canonical queue instead of fetching an arbitrary URL.
     const fetchUrl = fixtureInfo?.href ?? "/data/review_queue.json";
     fetch(fetchUrl, { cache: "no-store" })
       .then(async (res) => {
@@ -615,7 +610,7 @@ export function ReviewQueueClient({ entryKey, fixture }: { entryKey?: string; fi
     return () => {
       active = false;
     };
-  }, [fixtureInfo, fixtureError]);
+  }, [fixtureInfo]);
 
   const guardText = payload?.guard_text || FALLBACK_GUARD;
   const counts = payload?.counts;
@@ -647,7 +642,7 @@ export function ReviewQueueClient({ entryKey, fixture }: { entryKey?: string; fi
             {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
             <GuardBanner text={guardText} />
             <p className="text-sm text-coral-300" data-testid="review-error">
-              Review queue unavailable: {error ?? fixtureError ?? "payload missing"}.
+              Review queue unavailable: {error ?? "payload missing"}.
             </p>
           </div>
         </div>
@@ -662,10 +657,16 @@ export function ReviewQueueClient({ entryKey, fixture }: { entryKey?: string; fi
           <div className="space-y-4">
             {fixtureInfo ? <FixtureBanner fixture={fixtureInfo} /> : null}
             <GuardBanner text={guardText} />
-            <h1 className="font-display text-3xl text-mist-50">Review entry not found</h1>
-            <p className="text-sm text-mist-400">
-              No entry with key <code className="break-all">{decodedKey}</code> is in this review queue.
-            </p>
+            <div
+              role="status"
+              data-testid="review-not-found"
+              className="rounded-xl border border-amber-400/40 bg-amber-950/30 px-4 py-3"
+            >
+              <h1 className="font-display text-3xl text-mist-50">Review entry not found</h1>
+              <p className="mt-1 text-sm text-mist-400">
+                No entry with key <code className="break-all">{decodedKey}</code> is in this review queue.
+              </p>
+            </div>
             <Link
               href={fixtureInfo ? `/review?fixture=${encodeURIComponent(fixtureInfo.id)}` : "/review"}
               className="text-xs font-semibold text-signal-300 hover:underline"

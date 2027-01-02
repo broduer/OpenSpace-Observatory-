@@ -507,12 +507,14 @@ def _attach_new_event_pixel_checks(
                 res = check_fn(rec)
             except Exception as exc:  # pragma: no cover - defensive around TPF I/O
                 res = {"verdict": "no_data", "status": "error", "error": str(exc)}
-            verdict = str(res.get("verdict") or "no_data")
+            # A failed read is an error state, not a localization verdict: do
+            # not write a verdict field, and let the queue guard mark it not_checked.
+            failed = res.get("status") == "error"
+            verdict = None if failed else str(res.get("verdict") or "no_data")
             n_checked += 1
             sectors = res.get("sectors") if isinstance(res.get("sectors"), list) else []
             first_sector = sectors[0] if sectors and isinstance(sectors[0], dict) else {}
             row["pixel_check"] = {
-                "verdict": verdict,
                 "status": res.get("status"),
                 "amplitude_ppm": res.get("amplitude_ppm"),
                 "amplitude_err_ppm": res.get("amplitude_err_ppm"),
@@ -528,6 +530,8 @@ def _attach_new_event_pixel_checks(
                 "error": res.get("error"),
                 "note": "Single-event pixel check; this candidate is not a planet confirmation.",
             }
+            if verdict is not None:
+                row["pixel_check"]["verdict"] = verdict
             row["confirmation_status"] = (
                 "off_target_not_a_planet_confirmation" if verdict == "off_target"
                 else "not_a_planet_confirmation"

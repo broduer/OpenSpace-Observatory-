@@ -218,7 +218,7 @@ class TestReviewQueueGuard(unittest.TestCase):
             unflagged, validated=True, checker=mock.Mock(side_effect=RuntimeError("no TPF"))
         )
         first, second = out["new_events"]
-        self.assertEqual(first["pixel_check"]["verdict"], "no_data")
+        self.assertNotIn("verdict", first["pixel_check"])
         self.assertEqual(first["pixel_check"]["status"], "error")
         self.assertIs(first["pixel_check"]["planet_confirmation"], False)
         self.assertEqual(first["confirmation_status"], "not_a_planet_confirmation")
@@ -231,8 +231,8 @@ class TestReviewQueueGuard(unittest.TestCase):
             self.assertIs(entry["promoted"], False)
             self.assertIs(entry["planet_confirmation"], False)
             self.assertEqual(entry["guard"], "not a planet confirmation")
-        self.assertEqual(queue["entries"][0]["pixel_check"]["verdict"], "no_data")
-        self.assertEqual(queue["counts"]["n_pixel_not_checked"], 0)
+        self.assertEqual(queue["entries"][0]["pixel_check"]["verdict"], "not_checked")
+        self.assertEqual(queue["counts"]["n_pixel_not_checked"], 1)
         self.assertEqual(queue["counts"]["n_pixel_not_applicable"], 1)
         # A single-transit candidate with no pixel check at all defaulted to not_checked.
         missing = reviewqueue.build_queue({

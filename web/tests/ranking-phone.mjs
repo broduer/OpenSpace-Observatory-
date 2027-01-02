@@ -377,6 +377,75 @@ try {
   check(fixtureOverflow.documentWidth <= fixtureOverflow.viewportWidth + 1,
     `served fixture detail scrolls sideways at 390 px: scrollWidth=${fixtureOverflow.documentWidth}, innerWidth=${fixtureOverflow.viewportWidth}`);
 
+  // Fixture failure paths at 390x844. An unknown ?fixture= value is not on
+  // the allowlist, so both the list and detail pages ignore it and load the
+  // canonical queue. A missing entry under the valid fixture keeps the fixture
+  // banner and shows the not-found banner without a crash.
+  const canonicalDetailKey = canonicalQueue.entries[0]?.key;
+  check(canonicalDetailKey, "canonical review queue has no entry to test the detail page");
+  const failureRequests = [];
+  const captureFailureRequests = (request) => {
+    const url = request.url();
+    if (url.includes("/fixtures/") || url.includes("/data/review_queue.json")) failureRequests.push(url);
+  };
+  page.on("request", captureFailureRequests);
+
+  failureRequests.length = 0;
+  await page.goto(`${baseUrl}/review?fixture=not-on-allowlist`, { waitUntil: "networkidle" });
+  check(await page.getByTestId("review-counts").isVisible(),
+    "unknown fixture on the list page did not load the canonical review queue");
+  check((await page.getByTestId("review-fixture-banner").count()) === 0,
+    "unknown fixture on the list page showed a fixture banner");
+  check((await page.getByTestId("review-error").count()) === 0,
+    "unknown fixture on the list page showed an error");
+  check(failureRequests.some((url) => url.includes("/data/review_queue.json")),
+    "unknown fixture on the list page did not request the canonical queue");
+  check(!failureRequests.some((url) => url.includes("/fixtures/")),
+    "unknown fixture on the list page requested a fixture file");
+
+  failureRequests.length = 0;
+  await page.goto(`${baseUrl}/review/${encodeURIComponent(canonicalDetailKey)}?fixture=not-on-allowlist`, { waitUntil: "networkidle" });
+  await page.getByTestId("review-detail").waitFor({ state: "visible" });
+  check(await page.getByTestId("review-pixel-panel").isVisible(),
+    "unknown fixture on the detail page did not render the canonical entry");
+  check((await page.getByTestId("review-fixture-banner").count()) === 0,
+    "unknown fixture on the detail page showed a fixture banner");
+  check((await page.getByTestId("review-error").count()) === 0,
+    "unknown fixture on the detail page showed an error");
+  check((await page.getByTestId("review-detail-source-json").getAttribute("href")) === "/data/review_queue.json",
+    "unknown fixture on the detail page did not use the canonical source link");
+  check(failureRequests.some((url) => url.includes("/data/review_queue.json")),
+    "unknown fixture on the detail page did not request the canonical queue");
+  check(!failureRequests.some((url) => url.includes("/fixtures/")),
+    "unknown fixture on the detail page requested a fixture file");
+
+  failureRequests.length = 0;
+  await page.goto(`${baseUrl}/review/OSO-999-32-9999.999?fixture=single-transit`, { waitUntil: "networkidle" });
+  const notFound = page.getByTestId("review-not-found");
+  await notFound.waitFor({ state: "visible" });
+  const notFoundText = await notFound.innerText();
+  check(notFoundText.toLowerCase().includes("not found"),
+    "missing fixture entry has no not-found banner");
+  check(notFoundText.includes("OSO-999-32-9999.999"),
+    "not-found banner does not name the missing key");
+  check(await page.getByTestId("review-fixture-banner").isVisible(),
+    "missing fixture entry dropped the fixture banner");
+  check(await page.getByTestId("review-guard").isVisible(),
+    "missing fixture entry dropped the guard");
+  check((await page.getByTestId("review-error").count()) === 0,
+    "missing fixture entry rendered an error instead of the not-found banner");
+  check(failureRequests.some((url) => url.includes("/fixtures/single_transit/review_queue.json")),
+    "missing fixture entry did not load the fixture data");
+  check(!failureRequests.some((url) => url.includes("/data/review_queue.json")),
+    "missing fixture entry requested the canonical queue");
+  const notFoundOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(notFoundOverflow.documentWidth <= notFoundOverflow.viewportWidth + 1,
+    `review not-found page scrolls sideways at 390 px: scrollWidth=${notFoundOverflow.documentWidth}, innerWidth=${notFoundOverflow.viewportWidth}`);
+  page.off("request", captureFailureRequests);
+
   // Synthetic fallback and hostile-payload checks use a route mock because the
   // canonical review queue has no single-transit candidate.
   // Route-mock a synthetic single-transit candidate so the whole guard path is
@@ -439,11 +508,21 @@ try {
   hostileQueue.guard_text = "Planet confirmed.";
   hostileQueue.planet_confirmation = true;
   hostileQueue.counts.n_planet_confirmations = 3;
+  const pixelErrorQueue = JSON.parse(JSON.stringify(syntheticQueue));
+  pixelErrorQueue.entries[0].pixel_check = {
+    verdict: "not_checked", status: "error", tpf_source: "error",
+    tpf_file: syntheticEntry.pixel_check.tpf_file ?? "tess2026000000000-s0001-0000000000000042-0001-s_tp.fits",
+    error: "cached TPF has a corrupt or truncated FITS header",
+    planet_confirmation: false,
+    note: "Single-event pixel check; this candidate is not a planet confirmation.",
+  };
   let reviewMode = "normal";
   await page.route("**/data/review_queue.json", async (route) => {
+    const body = reviewMode === "normal" ? syntheticQueue
+      : reviewMode === "pixel-error" ? pixelErrorQueue : hostileQueue;
     await route.fulfill({
       status: 200, contentType: "application/json",
-      body: JSON.stringify(reviewMode === "normal" ? syntheticQueue : hostileQueue),
+      body: JSON.stringify(body),
     });
   });
   await page.goto(`${baseUrl}/review`, { waitUntil: "networkidle" });
@@ -565,6 +644,23 @@ try {
     "hostile review payload rendered a hostile id, label or map string");
   check(/review-target|review target|follow_up_target|follow up target/i.test(hostileText),
     "hostile review payload did not fall back to a safe id");
+  // A corrupt cached TPF entry shows a plain error state and no pixel verdict.
+  reviewMode = "pixel-error";
+  await page.reload({ waitUntil: "networkidle" });
+  const pixelError = page.getByTestId("review-pixel-error");
+  await pixelError.waitFor({ state: "visible" });
+  const pixelErrorText = (await pixelError.innerText()).toLowerCase();
+  check(pixelErrorText.includes("pixel check unavailable")
+    && pixelErrorText.includes("corrupt or truncated fits header"),
+    `corrupt TPF pixel error state is unclear: ${pixelErrorText}`);
+  const errorBadge = (await page.getByTestId("review-pixel-verdict").innerText()).toLowerCase();
+  check(errorBadge.includes("not checked") && !errorBadge.includes("on target")
+    && !errorBadge.includes("off target") && !errorBadge.includes("no data"),
+    `corrupt TPF entry rendered a localization verdict: ${errorBadge}`);
+  check((await page.getByTestId("review-promoted").innerText()).trim() === "false",
+    "corrupt TPF entry rendered promoted true");
+  check((await page.getByTestId("review-planet-confirmation").innerText()).trim() === "false",
+    "corrupt TPF entry rendered planet_confirmation true");
 
   check(pageErrors.length === 0, `page errors: ${pageErrors.join("; ")}`);
 
