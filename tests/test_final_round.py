@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -22,8 +23,8 @@ import numpy as np
 from astropy.io import fits
 
 from oso import (
-    cli, config, integrity, longsearch, manifest, payloads, pixel, reviewqueue, secondlook,
-    tess, tpf_cache, triage,
+    catalog, cli, config, extension, followup, integrity, longsearch, manifest, payloads, pixel,
+    pipeline, reviewqueue, secondlook, tess, tpf_cache, triage,
 )
 
 
@@ -1143,8 +1144,21 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
             proc_dir = root / "proc"
             proc_path = proc_dir / "tic_45_s8.npz"
             proc_sidecar = tpf_cache.proc_checksum_path(proc_path)
-            with mock.patch.object(tpf_cache, "DEFAULT_DIR", raw), \
-                 mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", proc_dir):
+            absent_defaults = root / "absent-caches"
+            default_patches = [
+                mock.patch.object(tpf_cache, "DEFAULT_DIR", raw),
+                mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", proc_dir),
+                mock.patch.object(tpf_cache, "DEFAULT_CATALOG_DIR", absent_defaults / "catalogs"),
+                mock.patch.object(tpf_cache, "DEFAULT_GAIA_NEIGHBORS_DIR", absent_defaults / "gaia_neighbors"),
+                mock.patch.object(tpf_cache, "DEFAULT_GAIA_VARIABILITY_DIR", absent_defaults / "gaia_variability"),
+                mock.patch.object(tpf_cache, "DEFAULT_EXT_DIR", absent_defaults / "ext"),
+                mock.patch.object(tpf_cache, "DEFAULT_EXT_SECTORS_DIR", absent_defaults / "ext" / "sectors"),
+                mock.patch.object(tpf_cache, "DEFAULT_SURVEY_DIR", absent_defaults / "survey"),
+                mock.patch.object(tpf_cache, "DEFAULT_VET_DIR", absent_defaults / "vet"),
+            ]
+            with contextlib.ExitStack() as stack:
+                for patch in default_patches:
+                    stack.enter_context(patch)
                 code, stdout, stderr = self._run_tpf_cli(["tpf-checksums", "--verify", "--json"])
                 self.assertEqual(code, 0, stderr)
                 data = json.loads(stdout)
@@ -1187,8 +1201,16 @@ class TestCachedTpfSingleTransitPath(unittest.TestCase):
 
                 tpf_cache.write_proc_checksum(proc_path)
                 missing = root / "absent"
-                with mock.patch.object(tpf_cache, "DEFAULT_DIR", missing), \
-                     mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", missing / "proc"):
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_DIR", missing))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", missing / "proc"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_CATALOG_DIR", missing / "catalogs"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_GAIA_NEIGHBORS_DIR", missing / "gaia_neighbors"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_GAIA_VARIABILITY_DIR", missing / "gaia_variability"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_EXT_DIR", missing / "ext"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_EXT_SECTORS_DIR", missing / "ext" / "sectors"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_SURVEY_DIR", missing / "survey"))
+                    stack.enter_context(mock.patch.object(tpf_cache, "DEFAULT_VET_DIR", missing / "vet"))
                     code, stdout, stderr = self._run_tpf_cli(["tpf-checksums", "--verify", "--json"])
                     self.assertEqual(code, 0, stderr)
                     data = json.loads(stdout)
@@ -1703,6 +1725,595 @@ class TestIntegrityAndManifest(unittest.TestCase):
             for value in row.values():
                 self.assertFalse(value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"),
                                  f"formula-leading cell {value!r}")
+
+
+class TestCacheHygieneAndExtendedKinds(unittest.TestCase):
+    def _run_cli(self, argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        code = 0
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                 mock.patch.object(cli.logging, "basicConfig"):
+                code = cli.main(argv)
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        return code, out.getvalue(), err.getvalue()
+
+    def test_cache_clean_removes_only_own_temp_names_and_reports_text_and_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            cache = root / "cache"
+            nested = cache / "survey" / "S109"
+            nested.mkdir(parents=True)
+            own = [
+                cache / "tic_42.json.12345.abcdef012345.tmp",
+                cache / "tic_42.json.sha256.99.fedcba987654.tmp",
+                nested / "tic_43.json.7.0123456789ab.tmp",
+            ]
+            kept = [
+                cache / "tic_42.json",
+                cache / "tic_42.json.sha256",
+                cache / "tic_42.json.tmp",
+                cache / "tic_42.json.12345.tmp",
+                cache / "tic_42.json.12345.abcdef.tmp",
+                cache / "tic_42.json.12345.ZZZZZZZZZZZZ.tmp",
+                cache / "tic_42.json.12345.abcdef012345.tmp.bak",
+                cache / "similar.keep",
+            ]
+            for path in [*own, *kept]:
+                path.write_text("test", encoding="utf-8")
+
+            code, stdout, stderr = self._run_cli(
+                ["cache-clean", "--dir", str(cache), "--json"],
+            )
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["count"], 3)
+            self.assertEqual(data["removed_count"], 3)
+            self.assertEqual(sorted(data["removed"]), sorted(str(path) for path in own))
+            self.assertEqual(sorted(p.name for p in cache.iterdir() if p.is_file()),
+                             sorted(path.name for path in kept if path.parent == cache))
+            self.assertTrue((nested / own[2].name).exists() is False)
+            self.assertEqual(sorted(cache.rglob("*.tmp")),
+                             sorted(p for p in kept if p.name.endswith(".tmp")))
+            for path in kept:
+                self.assertTrue(path.exists(), path)
+            for path in own:
+                self.assertFalse(path.exists(), path)
+
+            # Text mode reports what was removed and the count.
+            planted = cache / "tic_44.json.5.aaaaaaaaaaaa.tmp"
+            planted.write_text("leftover", encoding="utf-8")
+            code, stdout, stderr = self._run_cli(["cache-clean", "--dir", str(cache)])
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("1 removed", stdout)
+            self.assertIn(planted.name, stdout)
+            self.assertFalse(planted.exists())
+
+            clean = root / "clean"
+            clean.mkdir()
+            code, stdout, stderr = self._run_cli(["cache-clean", "--dir", str(clean), "--json"])
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertEqual((data["ok"], data["count"], data["removed"]), (True, 0, []))
+            code, stdout, stderr = self._run_cli(["cache-clean", "--dir", str(clean)])
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("0 removed", stdout)
+
+            missing = root / "missing"
+            code, stdout, stderr = self._run_cli(["cache-clean", "--dir", str(missing), "--json"])
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertEqual((data["ok"], data["count"], data["removed"]), (True, 0, []))
+            self.assertIn(str(missing), data["skipped"])
+            self.assertFalse(missing.exists())
+            code, stdout, stderr = self._run_cli(["cache-clean", "--dir", str(missing)])
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("0 removed", stdout)
+            self.assertFalse(missing.exists())
+
+            # The stdlib-only __main__ shortcut also runs without importing the pipeline.
+            system_python = shutil.which("python3")
+            if system_python:
+                for executable_args in (
+                    [system_python, "-m", "oso"],
+                    [system_python, "-m", "oso", "-v"],
+                ):
+                    planted = cache / ("tic_45.json.5." + ("a" * 12) + ".tmp")
+                    planted.write_text("leftover", encoding="utf-8")
+                    proc = subprocess.run(
+                        [*executable_args, "cache-clean", "--dir", str(cache), "--json"],
+                        cwd=pathlib.Path(__file__).resolve().parents[1],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    result = json.loads(proc.stdout)
+                    self.assertTrue(result["ok"])
+                    self.assertIn(str(planted), result["removed"])
+                    self.assertFalse(planted.exists())
+
+    def test_cache_write_automatically_sweeps_own_temp_files_in_that_directory_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            proc_dir = root / "proc"
+            proc_dir.mkdir()
+            target = proc_dir / "tic_42_s5.npz"
+            own = [
+                proc_dir / "tic_42_s5.npz.12345.abcdef012345.tmp",
+                proc_dir / "tic_42_s5.npz.sha256.99.fedcba987654.tmp",
+            ]
+            kept = [
+                proc_dir / "tic_42_s5.npz.12345.tmp",
+                proc_dir / "tic_42_s5.npz.12345.abcdef.tmp",
+                proc_dir / "tic_42_s5.npz.12345.abcdef012345.tmp.bak",
+                proc_dir / "tic_42_s5.npz.keep",
+            ]
+            nested_dir = proc_dir / "nested"
+            nested_dir.mkdir()
+            nested_temp = nested_dir / "tic_43_s5.npz.7.0123456789ab.tmp"
+            for path in [*own, *kept, nested_temp]:
+                path.write_text("planted", encoding="utf-8")
+            tpf_cache.write_cache_bytes(target, b"new processed cache bytes")
+            self.assertEqual(target.read_bytes(), b"new processed cache bytes")
+            self.assertTrue(tpf_cache.tpf_checksum_path(target).is_file())
+            for path in own:
+                self.assertFalse(path.exists(), path)
+            for path in [*kept, nested_temp]:
+                self.assertTrue(path.exists(), path)
+            verified = tpf_cache.scan_proc_checksums(proc_dir, verify_only=True)
+            self.assertTrue(verified["ok"])
+            self.assertEqual((verified["checked"], verified["verified"]), (1, 1))
+
+    def test_cache_dir_lock_fallback_without_fcntl_or_msvcrt_still_serializes(self):
+        with tempfile.TemporaryDirectory() as td:
+            directory = pathlib.Path(td)
+            with mock.patch.object(tpf_cache, "_fcntl_module", return_value=None), \
+                 mock.patch.object(tpf_cache, "_msvcrt_module", return_value=None):
+                self.assertEqual(tpf_cache.cache_lock_backend(), "exclusive")
+                entered = threading.Event()
+                release = threading.Event()
+                second_entered = threading.Event()
+                order = []
+                errors = []
+
+                def first():
+                    try:
+                        with tpf_cache.cache_dir_lock(directory):
+                            order.append("first")
+                            entered.set()
+                            release.wait(5)
+                    except Exception as exc:  # noqa: BLE001 - test records worker failures
+                        errors.append(exc)
+
+                def second():
+                    try:
+                        entered.wait(5)
+                        with tpf_cache.cache_dir_lock(directory, shared=True):
+                            order.append("second")
+                            second_entered.set()
+                    except Exception as exc:  # noqa: BLE001 - test records worker failures
+                        errors.append(exc)
+
+                t1 = threading.Thread(target=first)
+                t2 = threading.Thread(target=second)
+                t1.start()
+                self.assertTrue(entered.wait(5))
+                t2.start()
+                time.sleep(0.15)
+                self.assertFalse(second_entered.is_set(), "fallback lock did not serialize access")
+                release.set()
+                t1.join(timeout=5)
+                t2.join(timeout=5)
+                self.assertEqual(errors, [])
+                self.assertEqual(order, ["first", "second"])
+                self.assertTrue(second_entered.is_set())
+                self.assertFalse((directory / tpf_cache.CACHE_LOCK_NAME).exists())
+                tpf_cache.write_cache_bytes(directory / "tic_1.json", b"{}")
+                result = tpf_cache.scan_cache_checksums("ext", directory, verify_only=True)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual((result["checked"], result["verified"]), (1, 1))
+                self.assertFalse((directory / tpf_cache.CACHE_LOCK_NAME).exists())
+
+    def test_msvcrt_lock_backend_skips_cleanly_when_not_available(self):
+        msvcrt = tpf_cache._msvcrt_module()
+        if msvcrt is None:
+            self.skipTest("msvcrt byte-range locking is Windows-only")
+        with tempfile.TemporaryDirectory() as td:
+            directory = pathlib.Path(td)
+            with tpf_cache.cache_dir_lock(directory):
+                pass
+            with tpf_cache.cache_dir_lock(directory, shared=True):
+                pass
+
+    def test_extended_cache_kinds_backfill_verify_and_cli_selection(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            cache = root / "cache"
+            cat = root / "catalogs"
+            for directory in (
+                cat,
+                cache / "gaia_neighbors",
+                cache / "gaia_variability",
+                cache / "ext" / "sectors",
+                cache / "survey" / "S109",
+                cache / "vet",
+            ):
+                directory.mkdir(parents=True)
+            files = {
+                "catalog": [
+                    cat / "catalog_meta.json",
+                    cat / "targets_S109.csv",
+                    cat / "toi_snapshot.json.gz",
+                ],
+                "gaia_neighbors": [
+                    cache / "gaia_neighbors" / "ra10.00000_dec20.00000_r40.json",
+                ],
+                "gaia_variability": [
+                    cache / "gaia_variability" / "ra10.00000_dec20.00000.json",
+                ],
+                "ext": [cache / "ext" / "tic_42.json"],
+                "ext_sectors": [cache / "ext" / "sectors" / "tic_42.json"],
+                "survey": [cache / "survey" / "S109" / "tic_42.json"],
+                "vet": [cache / "vet" / "tic_42.json"],
+            }
+            for entries in files.values():
+                for path in entries:
+                    path.write_text("cache payload", encoding="utf-8")
+            missing = root / "missing"
+            (missing / "raw").mkdir(parents=True)
+            (missing / "proc").mkdir(parents=True)
+            patches = [
+                mock.patch.object(tpf_cache, "DEFAULT_DIR", missing / "raw"),
+                mock.patch.object(tpf_cache, "DEFAULT_PROC_DIR", missing / "proc"),
+                mock.patch.object(tpf_cache, "DEFAULT_CATALOG_DIR", cat),
+                mock.patch.object(tpf_cache, "DEFAULT_GAIA_NEIGHBORS_DIR", cache / "gaia_neighbors"),
+                mock.patch.object(tpf_cache, "DEFAULT_GAIA_VARIABILITY_DIR", cache / "gaia_variability"),
+                mock.patch.object(tpf_cache, "DEFAULT_EXT_DIR", cache / "ext"),
+                mock.patch.object(tpf_cache, "DEFAULT_EXT_SECTORS_DIR", cache / "ext" / "sectors"),
+                mock.patch.object(tpf_cache, "DEFAULT_SURVEY_DIR", cache / "survey"),
+                mock.patch.object(tpf_cache, "DEFAULT_VET_DIR", cache / "vet"),
+            ]
+            with contextlib.ExitStack() as stack:
+                for patch in patches:
+                    stack.enter_context(patch)
+                backfilled = tpf_cache.run_checks(kind="all")
+                self.assertEqual(backfilled["kind"], "all")
+                self.assertTrue(backfilled["ok"], backfilled["errors"])
+                self.assertEqual(tuple(backfilled["caches"]), tpf_cache.CACHE_KIND_ORDER)
+                self.assertEqual(backfilled["checked"], 9)
+                self.assertEqual(backfilled["created"], 9)
+                self.assertEqual(backfilled["failed"], 0)
+                self.assertFalse(backfilled["caches"]["tpf"]["skipped"])
+                self.assertFalse(backfilled["caches"]["proc"]["skipped"])
+                self.assertEqual((backfilled["caches"]["tpf"]["checked"],
+                                  backfilled["caches"]["proc"]["checked"]), (0, 0))
+                for kind, entries in files.items():
+                    self.assertEqual(backfilled["caches"][kind]["checked"], len(entries), kind)
+                    for path in entries:
+                        self.assertTrue(tpf_cache.tpf_checksum_path(path).is_file(), path)
+
+                verified = tpf_cache.run_checks(kind="all", verify_only=True)
+                self.assertTrue(verified["ok"], verified["errors"])
+                self.assertEqual((verified["checked"], verified["verified"], verified["created"]),
+                                 (9, 9, 0))
+                self.assertEqual(verified["failed"], 0)
+
+                gaia = tpf_cache.run_checks(kind="gaia", verify_only=True)
+                self.assertEqual(gaia["kind"], "gaia")
+                self.assertTrue(gaia["ok"])
+                self.assertEqual(tuple(gaia["caches"]), ("gaia_neighbors", "gaia_variability"))
+                self.assertEqual((gaia["checked"], gaia["verified"]), (2, 2))
+
+            # CLI --kind catalog --dir selects only the catalogue folder.
+            meta_sidecar = tpf_cache.tpf_checksum_path(cat / "catalog_meta.json")
+            meta_sidecar.unlink()
+            code, stdout, stderr = self._run_cli(
+                ["tpf-checksums", "--verify", "--kind", "catalog", "--dir", str(cat), "--json"],
+            )
+            self.assertEqual(code, 1)
+            data = json.loads(stdout)
+            self.assertFalse(data["ok"])
+            self.assertEqual((data["kind"], data["checked"], data["missing"], data["failed"]),
+                             ("catalog", 3, 1, 1))
+            self.assertFalse(meta_sidecar.exists())
+            code, stdout, stderr = self._run_cli(
+                ["tpf-checksums", "--kind", "catalog", "--dir", str(cat), "--json"],
+            )
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertEqual((data["checked"], data["created"], data["verified"], data["failed"]),
+                             (3, 1, 2, 0))
+            self.assertTrue(meta_sidecar.is_file())
+            code, stdout, stderr = self._run_cli(
+                ["tpf-checksums", "--verify", "--kind", "catalog", "--dir", str(cat), "--json"],
+            )
+            self.assertEqual(code, 0, stderr)
+            data = json.loads(stdout)
+            self.assertEqual((data["checked"], data["verified"], data["created"]), (3, 3, 0))
+
+    def test_catalog_cache_reads_verify_and_writes_use_shared_atomic_writer(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            cat = root / "catalogs"
+            cat.mkdir()
+            toi = cat / "toi_snapshot.json.gz"
+            planets = cat / "planets_snapshot.json.gz"
+            meta = cat / "catalog_meta.json"
+            toi.write_bytes(gzip.compress(json.dumps([{"toi": 1}]).encode("utf-8")))
+            planets.write_bytes(gzip.compress(json.dumps([{"pl_name": "x"}]).encode("utf-8")))
+            meta.write_text(json.dumps({"toi_count": 1}), encoding="utf-8")
+            with mock.patch.object(catalog, "_TOI_PATH", toi), \
+                 mock.patch.object(catalog, "_PLANETS_PATH", planets), \
+                 mock.patch.object(catalog, "_META_PATH", meta), \
+                 mock.patch.object(config, "ensure_dirs", lambda: None), \
+                 mock.patch.object(catalog, "tap_query", side_effect=AssertionError("network fallback attempted")) as tap:
+                loaded = catalog.fetch_catalogs()
+            self.assertEqual(loaded["toi"], [{"toi": 1}])
+            self.assertEqual(loaded["meta"], {"toi_count": 1})
+            self.assertEqual(tap.call_count, 0)
+            result = tpf_cache.scan_cache_checksums("catalog", cat, verify_only=True)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((result["checked"], result["verified"]), (3, 3))
+            meta_sidecar = tpf_cache.tpf_checksum_path(meta)
+            meta_sidecar.unlink()
+            with mock.patch.object(catalog, "_TOI_PATH", toi), \
+                 mock.patch.object(catalog, "_PLANETS_PATH", planets), \
+                 mock.patch.object(catalog, "_META_PATH", meta), \
+                 mock.patch.object(config, "ensure_dirs", lambda: None), \
+                 mock.patch.object(catalog, "tap_query", side_effect=AssertionError("network fallback attempted")):
+                self.assertEqual(catalog.fetch_catalogs()["meta"], {"toi_count": 1})
+            self.assertTrue(meta_sidecar.is_file())
+            meta_sidecar.write_text(f"{'0' * 64}  {meta.name}\n", encoding="utf-8")
+            before = meta_sidecar.read_text(encoding="utf-8")
+            with mock.patch.object(catalog, "_TOI_PATH", toi), \
+                 mock.patch.object(catalog, "_PLANETS_PATH", planets), \
+                 mock.patch.object(catalog, "_META_PATH", meta), \
+                 mock.patch.object(config, "ensure_dirs", lambda: None), \
+                 mock.patch.object(catalog, "tap_query", side_effect=AssertionError("network fallback attempted")):
+                with self.assertRaises(ValueError) as ctx:
+                    catalog.fetch_catalogs()
+            self.assertIn("checksum mismatch", str(ctx.exception).lower())
+            self.assertEqual(meta_sidecar.read_text(encoding="utf-8"), before)
+
+            # Sector resources download once, verify on read and backfill a missing sidecar.
+            sector_cat = root / "sector_catalogs"
+            sector_cat.mkdir()
+            tl_payload = b"# comment\nTICID,Tmag,RA,Dec\n42,10.5,1.0,2.0\n"
+            bulk_payload = (
+                b"curl -o tess2026000000000-s0109-0000000000000042-0001-s_lc.fits http://example.invalid/x\n"
+            )
+
+            def fake_http(url, **kwargs):
+                return bulk_payload if "tesscurl" in url or "archive.stsci.edu" in url else tl_payload
+
+            with mock.patch.object(config, "CATALOG_DIR", sector_cat), \
+                 mock.patch.object(config, "ensure_dirs", lambda: None), \
+                 mock.patch.object(catalog, "http_get", side_effect=fake_http) as http:
+                resources = catalog.ensure_sector_resources(109)
+            self.assertEqual(http.call_count, 2)
+            self.assertEqual(resources["targets"][0]["tic"], 42)
+            self.assertEqual(resources["files"][0]["sector"], 109)
+            tl_path = sector_cat / "targets_S109.csv"
+            sc_path = sector_cat / "tess_lc_sector_109.csv"
+            self.assertTrue(tpf_cache.tpf_checksum_path(tl_path).is_file())
+            self.assertTrue(tpf_cache.tpf_checksum_path(sc_path).is_file())
+            tpf_cache.tpf_checksum_path(tl_path).unlink()
+            with mock.patch.object(config, "CATALOG_DIR", sector_cat), \
+                 mock.patch.object(config, "ensure_dirs", lambda: None), \
+                 mock.patch.object(catalog, "http_get", side_effect=AssertionError("network used")) as http:
+                resources2 = catalog.ensure_sector_resources(109)
+            self.assertEqual(http.call_count, 0)
+            self.assertEqual(resources2["targets"][0]["tic"], 42)
+            self.assertTrue(tpf_cache.tpf_checksum_path(tl_path).is_file())
+            sc_sidecar = tpf_cache.tpf_checksum_path(sc_path)
+            good = sc_sidecar.read_text(encoding="utf-8")
+            sc_sidecar.write_text(f"{'0' * 64}  {sc_path.name}\n", encoding="utf-8")
+            with mock.patch.object(config, "CATALOG_DIR", sector_cat), \
+                 mock.patch.object(config, "ensure_dirs", lambda: None), \
+                 mock.patch.object(catalog, "http_get", side_effect=AssertionError("network used")):
+                with self.assertRaises(ValueError) as sc_ctx:
+                    catalog.ensure_sector_resources(109)
+            self.assertIn("checksum mismatch", str(sc_ctx.exception).lower())
+            sc_sidecar.write_text(good, encoding="utf-8")
+
+    def test_gaia_lookup_caches_verify_write_backfill_and_fail_without_network(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            neighbor_result = {
+                "target": {"source_id": 42}, "neighbors": [],
+                "crowding_ratio_21": 0.0, "close_neighbor_risk": False,
+                "risk_reason": None, "n_sources": 1,
+            }
+            variability_result = {"classes": [], "eclipsing_binary": False}
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(followup, "_gaia_neighbors_vizier", return_value=neighbor_result):
+                got = followup.gaia_neighbors_cached(10.0, 20.0)
+            self.assertEqual(got["target"]["source_id"], 42)
+            neighbor_path = cache / "gaia_neighbors" / "ra10.00000_dec20.00000_r40.json"
+            neighbor_sidecar = tpf_cache.tpf_checksum_path(neighbor_path)
+            self.assertTrue(neighbor_path.is_file())
+            self.assertTrue(neighbor_sidecar.is_file())
+            scan = tpf_cache.scan_cache_checksums("gaia_neighbors", cache / "gaia_neighbors", verify_only=True)
+            self.assertTrue(scan["ok"], scan)
+            self.assertEqual((scan["checked"], scan["verified"]), (1, 1))
+
+            neighbor_sidecar.unlink()
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(followup, "_gaia_neighbors_vizier", side_effect=AssertionError("network used")), \
+                 mock.patch.object(followup, "gaia_neighbors", side_effect=AssertionError("network used")), \
+                 mock.patch.object(followup, "gaia_tap_query", side_effect=AssertionError("network used")):
+                got2 = followup.gaia_neighbors_cached(10.0, 20.0)
+            self.assertEqual(got2["target"]["source_id"], 42)
+            self.assertTrue(neighbor_sidecar.is_file())
+            neighbor_sidecar.write_text(f"{'0' * 64}  {neighbor_path.name}\n", encoding="utf-8")
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(followup, "_gaia_neighbors_vizier", side_effect=AssertionError("network used")), \
+                 mock.patch.object(followup, "gaia_neighbors", side_effect=AssertionError("network used")), \
+                 mock.patch.object(followup, "gaia_tap_query", side_effect=AssertionError("network used")):
+                with self.assertRaises(ValueError) as ctx:
+                    followup.gaia_neighbors_cached(10.0, 20.0)
+            self.assertIn("checksum mismatch", str(ctx.exception).lower())
+
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(followup, "_gaia_variability_vizier", return_value=variability_result):
+                var = followup.gaia_variability_for_target(10.0, 20.0, gaia_id=42)
+            self.assertEqual(var, variability_result)
+            var_path = cache / "gaia_variability" / "ra10.00000_dec20.00000.json"
+            var_sidecar = tpf_cache.tpf_checksum_path(var_path)
+            self.assertTrue(var_path.is_file())
+            self.assertTrue(var_sidecar.is_file())
+            scan_var = tpf_cache.scan_cache_checksums("gaia_variability", cache / "gaia_variability", verify_only=True)
+            self.assertTrue(scan_var["ok"], scan_var)
+            self.assertEqual((scan_var["checked"], scan_var["verified"]), (1, 1))
+            var_sidecar.unlink()
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(followup, "_gaia_variability_vizier", side_effect=AssertionError("network used")):
+                self.assertEqual(followup.gaia_variability_for_target(10.0, 20.0, gaia_id=42),
+                                 variability_result)
+            self.assertTrue(var_sidecar.is_file())
+            var_sidecar.write_text(f"{'0' * 64}  {var_path.name}\n", encoding="utf-8")
+            with mock.patch.object(config, "CACHE_DIR", cache), \
+                 mock.patch.object(followup, "_gaia_variability_vizier", side_effect=AssertionError("network used")):
+                with self.assertRaises(ValueError) as var_ctx:
+                    followup.gaia_variability_for_target(10.0, 20.0, gaia_id=42)
+            self.assertIn("checksum mismatch", str(var_ctx.exception).lower())
+
+    def test_extension_sector_cache_verifies_reads_and_backfills(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            sectors = cache / "sectors"
+            with mock.patch.object(extension, "EXT_CACHE", cache), \
+                 mock.patch.object(extension, "EXT_SECTORS_CACHE", sectors), \
+                 mock.patch.object(extension.tess, "list_tid_products", return_value=[]) as listing:
+                self.assertEqual(extension.discover_extra_sectors(42, config.DEFAULT_CONFIG), [])
+            self.assertEqual(listing.call_count, 1)
+            path = sectors / "tic_42.json"
+            sidecar = tpf_cache.tpf_checksum_path(path)
+            self.assertTrue(path.is_file())
+            self.assertTrue(sidecar.is_file())
+            scan = tpf_cache.scan_cache_checksums("ext_sectors", sectors, verify_only=True)
+            self.assertTrue(scan["ok"], scan)
+            sidecar.unlink()
+            with mock.patch.object(extension, "EXT_CACHE", cache), \
+                 mock.patch.object(extension, "EXT_SECTORS_CACHE", sectors), \
+                 mock.patch.object(extension.tess, "list_tid_products", side_effect=AssertionError("network used")):
+                self.assertEqual(extension.discover_extra_sectors(42, config.DEFAULT_CONFIG), [])
+            self.assertTrue(sidecar.is_file())
+            sidecar.write_text(f"{'0' * 64}  {path.name}\n", encoding="utf-8")
+            with mock.patch.object(extension, "EXT_CACHE", cache), \
+                 mock.patch.object(extension, "EXT_SECTORS_CACHE", sectors), \
+                 mock.patch.object(extension.tess, "list_tid_products", side_effect=AssertionError("network used")):
+                with self.assertRaises(ValueError) as ctx:
+                    extension.discover_extra_sectors(42, config.DEFAULT_CONFIG)
+            self.assertIn("checksum mismatch", str(ctx.exception).lower())
+
+    def test_survey_vet_and_extension_caches_backfill_and_reject_bad_hash_without_network(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = pathlib.Path(td) / "cache"
+            survey_dir = cache / "survey" / "S109"
+            vet_dir = cache / "vet"
+            ext_dir = cache / "ext"
+            for directory in (survey_dir, vet_dir, ext_dir):
+                directory.mkdir(parents=True)
+            survey_path = survey_dir / "tic_42.json"
+            vet_path = vet_dir / "tic_43.json"
+            ext_path = ext_dir / "tic_44.json"
+            survey_path.write_text(json.dumps({"tic": 42, "status": "ok"}), encoding="utf-8")
+            vet_path.write_text(json.dumps({"tic": 43, "status": "ok"}), encoding="utf-8")
+            ext_path.write_text(
+                json.dumps({"tic": 44, "status": "ok", "extension": {"status": "ok"}}),
+                encoding="utf-8",
+            )
+            common_patches = [
+                mock.patch.object(pipeline, "SURVEY_CACHE", cache / "survey"),
+                mock.patch.object(pipeline, "VET_CACHE", vet_dir),
+                mock.patch.object(extension, "EXT_CACHE", ext_dir),
+                mock.patch.object(pipeline.tess, "download_lc", side_effect=AssertionError("network used")),
+                mock.patch.object(pipeline, "load_sample", side_effect=AssertionError("sample reloaded")),
+                mock.patch.object(extension, "load_extended_lightcurve", side_effect=AssertionError("light curve reloaded")),
+            ]
+            with contextlib.ExitStack() as stack:
+                for patch in common_patches:
+                    stack.enter_context(patch)
+                self.assertEqual(
+                    pipeline._survey_one(({"tic": 42}, config.SurveyConfig().as_dict()))["tic"], 42,
+                )
+                self.assertEqual(
+                    pipeline._vet_one({"tic": 43}, config.DEFAULT_CONFIG, None)["tic"], 43,
+                )
+                self.assertEqual(extension.extend_one({"tic": 44}, config.DEFAULT_CONFIG)["tic"], 44)
+                for path in (survey_path, vet_path, ext_path):
+                    self.assertTrue(tpf_cache.tpf_checksum_path(path).is_file(), path)
+                for path in (survey_path, vet_path, ext_path):
+                    tpf_cache.tpf_checksum_path(path).write_text(
+                        f"{'0' * 64}  {path.name}\n", encoding="utf-8",
+                    )
+                for call, expected in (
+                    (lambda: pipeline._survey_one(({"tic": 42}, config.SurveyConfig().as_dict())), "survey"),
+                    (lambda: pipeline._vet_one({"tic": 43}, config.DEFAULT_CONFIG, None), "vet"),
+                    (lambda: extension.extend_one({"tic": 44}, config.DEFAULT_CONFIG), "extension"),
+                ):
+                    with self.assertRaises(ValueError) as ctx:
+                        call()
+                    self.assertIn("checksum mismatch", str(ctx.exception).lower(), expected)
+
+    def test_build_prebuild_guard_checks_catalog_and_gaia_caches(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        root = pathlib.Path(__file__).resolve().parents[1]
+        script = root / "web/tests/check-export-claims.mjs"
+        with tempfile.TemporaryDirectory() as td:
+            work = pathlib.Path(td)
+            cat = work / "catalogs"
+            neighbors = work / "gaia_neighbors"
+            results = work / "results"
+            web = work / "web"
+            for directory in (cat, neighbors, results, web):
+                directory.mkdir(parents=True)
+            catalog_file = cat / "catalog_meta.json"
+            catalog_file.write_text(json.dumps({"toi_count": 1}), encoding="utf-8")
+            neighbor_file = neighbors / "ra10.00000_dec20.00000_r40.json"
+            neighbor_file.write_text(json.dumps({"target": {"source_id": 42}}), encoding="utf-8")
+            catalog_sidecar = tpf_cache.tpf_checksum_path(catalog_file)
+            neighbor_sidecar = tpf_cache.tpf_checksum_path(neighbor_file)
+
+            def run_guard():
+                return subprocess.run(
+                    [
+                        node, str(script),
+                        "--results-dir", str(results), "--web-dir", str(web),
+                        "--catalog-cache-dir", str(cat),
+                        "--gaia-neighbors-cache-dir", str(neighbors),
+                    ],
+                    cwd=root, capture_output=True, text=True, check=False,
+                )
+
+            missing = run_guard()
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("catalog cache integrity check failed", missing.stderr.lower())
+            self.assertIn("gaia-neighbor cache integrity check failed", missing.stderr.lower())
+            self.assertIn("no checksum sidecar", missing.stderr.lower())
+            self.assertFalse(catalog_sidecar.exists())
+            self.assertFalse(neighbor_sidecar.exists())
+
+            tpf_cache.write_checksum(catalog_file)
+            self.assertIn("gaia-neighbor", run_guard().stderr.lower())
+            tpf_cache.write_checksum(neighbor_file)
+            good = run_guard()
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("catalog cache integrity check passed", good.stdout.lower())
+            self.assertIn("1 cached catalog file(s) verified", good.stdout.lower())
+            self.assertIn("gaia-neighbor cache integrity check passed", good.stdout.lower())
+            self.assertIn("1 cached gaia neighbor lookup(s) verified", good.stdout.lower())
+
+            neighbor_sidecar.write_text(f"{'0' * 64}  {neighbor_file.name}\n", encoding="utf-8")
+            wrong = run_guard()
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn("gaia-neighbor cache integrity check failed", wrong.stderr.lower())
+            self.assertIn("checksum mismatch", wrong.stderr.lower())
 
 
 if __name__ == "__main__":

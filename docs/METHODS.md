@@ -53,21 +53,52 @@ Survey thresholds live in `oso/config.py`; classification thresholds are in
   the process dies between the renames, the next normal read re-hashes the file,
   writes the missing sidecar, and accepts it as verified. Readers take a shared
   directory lock around verification and loading, so a rewrite cannot replace
-  the file and sidecar between those two steps. The processed light-curve cache (`data/cache/proc/tic_*_s*.npz`)
-  uses the same sidecar rule and shared writer: reads verify it, a missing
-  sidecar is written once on read, a wrong hash raises without a network
-  fallback, and a read-only cache with no sidecar fails clearly without writing.
-  `python -m oso tpf-checksums [--dir DIR] [--kind tpf|proc|all] [--json]`
-  backfills both caches by default and reports created, verified and failed
-  counts per cache; `python -m oso tpf-checksums --verify` never creates or
-  changes a sidecar, fails on a missing or wrong sidecar, and skips cleanly when
-  a cache directory is absent. The Node `prebuild` guard
-  (`web/tests/check-export-claims.mjs`) runs `--verify` for both caches whenever a
-  cache exists, and the GitHub workflow also runs
-  `python3 -m oso tpf-checksums --verify` (stdlib only; skipped without a cache). On
-  2027-01-02 the 35 cached TPFs were backfilled, and the 1,185 cached processed
-  light curves were backfilled: both caches verified with 0 missing and 0 failed.
-  The single-event checks (§4d) add the OSO-273 Sector 108 TPF (downloaded on this
+  the file and sidecar between those two steps. The processed light-curve cache
+  (`data/cache/proc/tic_*_s*.npz`) and every other cache use the same sidecar
+  rule and shared writer: reads verify them, a missing sidecar is written once on
+  read, a wrong hash raises without a network fallback, and a read-only cache
+  with no sidecar fails clearly without writing. The other cache kinds are the
+  catalogue files in `data/catalogs/`, the Gaia neighbour and variability
+  lookups in `data/cache/gaia_neighbors/` and `data/cache/gaia_variability/`, the
+  extension files and sector lists in `data/cache/ext/` and
+  `data/cache/ext/sectors/`, the survey files in `data/cache/survey/` and the
+  vet files in `data/cache/vet/`. Catalogue, Gaia, extension, survey and vet
+  reads verify the sidecar before decoding JSON or CSV and propagate a mismatch
+  instead of refetching from the network.
+  `python -m oso tpf-checksums [--dir DIR] [--kind KIND] [--json]` accepts
+  `tpf`, `proc`, `catalog`, `gaia_neighbors`, `gaia_variability`, `ext`,
+  `ext_sectors`, `survey`, `vet` and `all`; it backfills every cache by default
+  and reports checked, created, verified, missing and failed counts per cache.
+  `python -m oso tpf-checksums --verify` never creates or changes a sidecar,
+  fails on a missing or wrong sidecar, and skips cleanly when a cache directory
+  is absent. The Node `prebuild` guard (`web/tests/check-export-claims.mjs`) runs
+  `--verify` for every cache when it exists, and the GitHub workflow also runs
+  `python3 -m oso tpf-checksums --verify` (stdlib only; skipped without a cache).
+  On 2027-01-02 the caches were backfilled and verified: 35 TPFs, 1,185
+  processed light curves, 8 catalogue files, 163 Gaia neighbour lookups, 163
+  Gaia variability lookups, 163 extension files, 163 extension sector lists,
+  356 survey files and 163 vet files (2,399 files checked, 1,179 sidecars
+  created, 1,220 verified, 0 missing and 0 failed).
+  The cache writer sweeps its own stale temp names (`<file>.<pid>.<12 hex>.tmp`)
+  in the target directory at the start of each write. `python -m oso cache-clean
+  [--dir DIR] [--kind KIND] [--json]` removes leftover temp files from all cache
+  folders (or one chosen directory), never touches a real cache file or
+  sidecar, leaves absent folders untouched, and reports removed paths in text
+  and JSON. Locks use `fcntl.flock` on the cache directory on POSIX (shared
+  readers, exclusive writers, no lock file). When `fcntl` is missing, Windows
+  uses `msvcrt` byte-range locks on a hidden `.oso-cache.lock` file, which the
+  OS releases on process death and which is not a cache entry or temp file. If
+  neither module exists, exclusive creation of `.oso-cache.lock` serializes
+  both readers and writers; that fallback leaves the lock file behind after a
+  hard kill and needs manual removal. Shared reader locks are not available in
+  the exclusive-creation fallback, and the multiprocess tests run on one local
+  filesystem; a multi-host shared filesystem and real Windows are not tested
+  here.
+  Verification covers cache entries that match the TPF pattern (`*-s_tp.fits`);
+  one older `tess2018319095959-s0005-0000000121589312-0125-s_lc.fits` light-curve
+  FITS file also sits in `data/cache/pixel/raw/` and is not a TPF cache entry, so
+  no sidecar check or cleanup command touches it. The single-event checks (§4d)
+  add the OSO-273 Sector 108 TPF (downloaded on this
   run) and reuse the OSO-045 Sector 32 TPF from cache (35 TPF files on disk), the
   earlier OSO-050 Sector 5 file remains cached, and the multi-year blend pixel
   channel (§6) uses the Sector 108 TPF of each of the four injection stars (4
@@ -1417,6 +1448,8 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso changes            # hashes of every payload and what changed since last snapshot
 .venv/bin/python -m oso manifest --write  # rebuild results/ and dashboard provenance manifest
 .venv/bin/python -m oso integrity          # CI integrity checks: draw, pair/history, manifest, export claims
+.venv/bin/python -m oso tpf-checksums --verify # verify every cache sidecar
+.venv/bin/python -m oso cache-clean --json # remove only our own leftover temp files
 .venv/bin/python -m oso rollback secondlook.json # roll one payload pair back one version, keeping run history in step
 # local review triage state/export (browser triage uses localStorage; CLI uses an optional state file)
 .venv/bin/python -m oso triage --key <queue-key> --status follow_up --note "Check neighbours" --export-json results/review_triage.json --export-csv results/review_triage.csv

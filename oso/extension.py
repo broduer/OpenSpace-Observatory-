@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from astropy.timeseries import BoxLeastSquares
 
-from . import classify, config, tess, transit
+from . import classify, config, tess, tpf_cache, transit
 from .utils import robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -70,17 +70,13 @@ def discover_extra_sectors(tic: int, cfg: config.SurveyConfig, refresh: bool = F
     """Return all public SPOC 2-minute sectors for this TIC except 108 and 109."""
     path = EXT_SECTORS_CACHE / f"tic_{int(tic)}.json"
     if path.exists() and not refresh:
-        try:
-            return [int(s) for s in _read_json(path)]
-        except Exception:
-            pass
+        return [int(s) for s in tpf_cache.read_cache_json(path, "ext_sectors")]
     excluded = {cfg.companion_sector, cfg.primary_sector}
     sectors = [s for s in range(1, cfg.latest_sector) if s not in excluded]
     products = tess.list_tid_products(tic, sectors=sectors, workers=10, timeout=15.0)
     found = sorted({int(p["sector"]) for p in products})
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(found))
+        tpf_cache.write_cache_json(path, found)
     except Exception:
         pass
     return found
@@ -380,12 +376,9 @@ def extend_one(old: dict[str, Any], cfg: config.SurveyConfig, force: bool = Fals
     tic = int(old["tic"])
     cache_file = EXT_CACHE / f"tic_{tic}.json"
     if cache_file.exists() and not force:
-        try:
-            cached = _read_json(cache_file)
-            if cached.get("status") == "ok" and (cached.get("extension") or {}).get("status"):
-                return cached
-        except Exception:
-            pass
+        cached = tpf_cache.read_cache_json(cache_file, "ext")
+        if cached.get("status") == "ok" and (cached.get("extension") or {}).get("status"):
+            return cached
 
     try:
         loaded = load_extended_lightcurve(tic, cfg)
@@ -583,9 +576,8 @@ def _unchanged_record(common: dict[str, Any], extension: dict[str, Any]) -> dict
 
 def _save(cache_file: Path, rec: dict[str, Any]) -> dict[str, Any]:
     try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
         from .utils import json_clean
-        cache_file.write_text(json.dumps(json_clean(rec), separators=(",", ":")))
+        tpf_cache.write_cache_json(cache_file, json_clean(rec), separators=(",", ":"))
     except Exception:
         pass
     return rec

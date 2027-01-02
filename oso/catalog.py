@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from . import config
+from . import config, tpf_cache
 from .utils import angular_separation_arcsec, json_clean, parse_int, utc_now_iso
 
 USER_AGENT = "OSO/1.0 (OpenSpace Observatory; public astronomy data pipeline)"
@@ -111,14 +111,28 @@ def gaia_tap_query(sql: str, timeout: float = 90.0, retries: int = 2) -> list[di
 
 
 def _write_json_gz(path: Path, obj: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt", encoding="utf-8") as fh:
-        json.dump(json_clean(obj), fh, separators=(",", ":"))
+    text = json.dumps(json_clean(obj), separators=(",", ":")).encode("utf-8")
+    tpf_cache.write_cache_bytes(Path(path), gzip.compress(text))
+
+
+def _decode_json_gz(path: Path, raw: bytes) -> Any:
+    try:
+        return json.loads(gzip.decompress(raw).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"cached catalog file {Path(path).name} is unreadable: {exc}") from exc
+
+
+def _decode_json(path: Path, raw: bytes) -> Any:
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"cached catalog file {Path(path).name} is unreadable: {exc}") from exc
 
 
 def _read_json_gz(path: Path) -> Any:
-    with gzip.open(path, "rt", encoding="utf-8") as fh:
-        return json.load(fh)
+    path = Path(path)
+    raw = tpf_cache.read_cached_bytes(path, kind="catalog")
+    return _decode_json_gz(path, raw)
 
 
 def fetch_catalogs(refresh: bool = False) -> dict[str, Any]:
@@ -128,9 +142,16 @@ def fetch_catalogs(refresh: bool = False) -> dict[str, Any]:
     (confirmed planets, ``pscomppars``), and ``meta``.
     """
     config.ensure_dirs()
-    if not refresh and _TOI_PATH.exists() and _PLANETS_PATH.exists() and _META_PATH.exists():
-        return {"toi": _read_json_gz(_TOI_PATH), "planets": _read_json_gz(_PLANETS_PATH),
-                "meta": json.loads(_META_PATH.read_text())}
+    if not refresh:
+        blobs = tpf_cache.read_existing_cache_bytes(
+            (_TOI_PATH, _PLANETS_PATH, _META_PATH), kind="catalog",
+        )
+        if all(raw is not None for raw in blobs.values()):
+            return {
+                "toi": _decode_json_gz(_TOI_PATH, blobs[_TOI_PATH]),
+                "planets": _decode_json_gz(_PLANETS_PATH, blobs[_PLANETS_PATH]),
+                "meta": _decode_json(_META_PATH, blobs[_META_PATH]),
+            }
 
     toi_rows = tap_query(
         config.EXOPLANET_TAP,
@@ -169,7 +190,7 @@ def fetch_catalogs(refresh: bool = False) -> dict[str, Any]:
         "planet_count": len(planets_compact),
         "toi_max_release_date": max(toi_releases) if toi_releases else None,
     }
-    _META_PATH.write_text(json.dumps(meta, indent=2))
+    tpf_cache.write_cache_text(_META_PATH, json.dumps(meta, indent=2))
     return {"toi": toi_compact, "planets": planets_compact, "meta": meta}
 
 
@@ -192,20 +213,29 @@ def ensure_sector_resources(sector: int, refresh: bool = False) -> dict[str, Any
     tl_path = config.CATALOG_DIR / f"targets_S{sector:03d}.csv"
     sc_path = config.CATALOG_DIR / f"tess_lc_sector_{sector:03d}.csv"
 
-    if refresh or not tl_path.exists():
+    if refresh:
+        cached_blobs: dict[Path, bytes | None] = {tl_path: None, sc_path: None}
+    else:
+        cached_blobs = tpf_cache.read_existing_cache_bytes(
+            (tl_path, sc_path), kind="catalog",
+        )
+    tl_bytes = cached_blobs[tl_path]
+    if tl_bytes is None:
         last_error: Exception | None = None
         for version in ("v1", "v2", "v3"):
             url = config.TESS_MIT_TARGET_LIST.format(sector=sector).replace("_v1.csv", f"_{version}.csv")
             try:
                 payload = http_get(url, timeout=60.0)
-                tl_path.write_bytes(payload)
+                tpf_cache.write_cache_bytes(tl_path, payload)
+                tl_bytes = payload
                 break
             except Exception as exc:
                 last_error = exc
         else:
             raise RuntimeError(f"Target list for sector {sector} not found: {last_error}")
 
-    if refresh or not sc_path.exists():
+    sc_bytes = cached_blobs[sc_path]
+    if sc_bytes is None:
         # archive.stsci.edu occasionally answers 503 under load; retry patiently.
         payload = http_get(config.TESS_BULK_SCRIPT.format(sector=sector), timeout=120.0, retries=8)
         text = payload.decode("utf-8", errors="replace")
@@ -218,12 +248,15 @@ def ensure_sector_resources(sector: int, refresh: bool = False) -> dict[str, Any
                 continue
             seen.add(filename)
             rows.append({"tic": int(m.group(2)), "sector": int(m.group(1)), "filename": filename})
-        with sc_path.open("w", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=["tic", "sector", "filename"])
-            writer.writeheader()
-            writer.writerows(rows)
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=["tic", "sector", "filename"])
+        writer.writeheader()
+        writer.writerows(rows)
+        sc_text_value = buf.getvalue()
+        tpf_cache.write_cache_text(sc_path, sc_text_value)
+        sc_bytes = sc_text_value.encode("utf-8")
 
-    targets_text = tl_path.read_text(encoding="utf-8", errors="replace")
+    targets_text = tl_bytes.decode("utf-8", errors="replace")
     targets: list[dict[str, Any]] = []
     for row in csv.DictReader(_strip_comments(targets_text)):
         try:
@@ -239,9 +272,9 @@ def ensure_sector_resources(sector: int, refresh: bool = False) -> dict[str, Any
             continue
 
     files: list[dict[str, Any]] = []
-    with sc_path.open(newline="") as fh:
-        for row in csv.DictReader(fh):
-            files.append({"tic": int(row["tic"]), "sector": int(row["sector"]), "filename": row["filename"]})
+    sc_text = sc_bytes.decode("utf-8", errors="replace")
+    for row in csv.DictReader(io.StringIO(sc_text)):
+        files.append({"tic": int(row["tic"]), "sector": int(row["sector"]), "filename": row["filename"]})
     return {"targets": targets, "files": files}
 
 

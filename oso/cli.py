@@ -317,6 +317,12 @@ def cmd_tpf_checksums(args: argparse.Namespace) -> None:
         raise SystemExit(code)
 
 
+def cmd_cache_clean(args: argparse.Namespace) -> None:
+    code = tpf_cache.run_clean_command(args)
+    if code:
+        raise SystemExit(code)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="oso", description="OpenSpace Observatory exoplanet search pipeline")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -479,10 +485,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "tpf-checksums",
-        help="backfill or verify SHA-256 sidecars for cached TPFs and processed light curves",
+        help="backfill or verify SHA-256 sidecars for every cache",
     )
     tpf_cache.add_tpf_checksums_arguments(p)
     p.set_defaults(func=cmd_tpf_checksums)
+
+    p = sub.add_parser(
+        "cache-clean",
+        help="remove only leftover cache-writer temp files (never cache files or sidecars)",
+    )
+    tpf_cache.add_cache_clean_arguments(p)
+    p.set_defaults(func=cmd_cache_clean)
 
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
@@ -520,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0
-    if args.command in ("changes", "rollback", "integrity", "triage", "manifest", "tpf-checksums"):
+    if args.command in ("changes", "rollback", "integrity", "triage", "manifest", "tpf-checksums", "cache-clean"):
         args.func(args)
         return 0
     args.func(args)

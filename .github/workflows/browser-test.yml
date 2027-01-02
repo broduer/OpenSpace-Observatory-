@@ -34,10 +34,10 @@ jobs:
       - name: CI integrity checks (stdlib Python)
         working-directory: .
         run: python3 -m oso.integrity
-      - name: TPF and light-curve cache integrity check (skips when cache is absent)
+      - name: All cache integrity check (skips when cache is absent)
         working-directory: .
         run: python3 -m oso tpf-checksums --verify
-      - name: Build (prebuild scans exports and cache checksums)
+      - name: Build (prebuild scans exports and verifies every cache sidecar)
         run: npm run build
       - name: Start server and run phone-width ranking and viewer tests
         env:

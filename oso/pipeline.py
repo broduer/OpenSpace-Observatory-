@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from . import catalog, classify, config, followup, report, tess, transit, validate, variability
+from . import catalog, classify, config, followup, report, tess, tpf_cache, transit, validate, variability
 from .utils import json_clean, robust_sigma, utc_now_iso
 
 log = logging.getLogger("oso")
@@ -76,10 +76,7 @@ def prepare_survey(cfg: config.SurveyConfig, refresh_catalogs: bool = False) -> 
     header_cache_path = config.CATALOG_DIR / f"headers_S{cfg.primary_sector:03d}.json"
     header_cache: dict[str, Any] = {}
     if header_cache_path.exists():
-        try:
-            header_cache = _read_json(header_cache_path)
-        except Exception:
-            header_cache = {}
+        header_cache = tpf_cache.read_cache_json(header_cache_path, "catalog")
 
     to_fetch = [t for t in pre if str(t["tic"]) not in header_cache]
     if to_fetch:
@@ -100,7 +97,7 @@ def prepare_survey(cfg: config.SurveyConfig, refresh_catalogs: bool = False) -> 
                 if done % 200 == 0:
                     log.info("  headers %d/%d", done, len(to_fetch))
         log.info("Header fetch done in %.0f s", time.time() - t0)
-        header_cache_path.write_text(json.dumps(header_cache, separators=(",", ":")))
+        tpf_cache.write_cache_json(header_cache_path, header_cache, separators=(",", ":"))
 
     parent: list[dict[str, Any]] = []
     for t in pre:
@@ -202,12 +199,9 @@ def _survey_one(args: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
     tic = int(target["tic"])
     cache_file = SURVEY_CACHE / f"S{cfg.primary_sector:03d}" / f"tic_{tic}.json"
     if cache_file.exists():
-        try:
-            cached = _read_json(cache_file)
-            if cached.get("status") == "ok":
-                return cached
-        except Exception:
-            pass
+        cached = tpf_cache.read_cache_json(cache_file, "survey")
+        if cached.get("status") == "ok":
+            return cached
     base = {
         "tic": tic, "sector": cfg.primary_sector, "filename": target["filename_s109"],
         "ra": target["ra"], "dec": target["dec"],
@@ -252,8 +246,7 @@ def _survey_one(args: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
         rec = {**base, "status": "error", "error": f"{type(exc).__name__}: {exc}"}
         log.warning("Survey target TIC %d failed: %s", tic, rec["error"])
     try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(json.dumps(json_clean(rec), separators=(",", ":")))
+        tpf_cache.write_cache_json(cache_file, json_clean(rec), separators=(",", ":"))
     except Exception:
         pass
     return rec
@@ -276,6 +269,7 @@ def run_survey(
             f = SURVEY_CACHE / f"S{cfg.primary_sector:03d}" / f"tic_{t['tic']}.json"
             if f.exists():
                 f.unlink()
+            tpf_cache.tpf_checksum_path(f).unlink(missing_ok=True)
     workers = workers or cfg.max_workers
     log.info("Survey: %d targets, %d worker(s), sector %d", len(sample), workers, cfg.primary_sector)
     args = [(t, cfg.as_dict()) for t in sample]
@@ -387,12 +381,9 @@ def _vet_one(
     tic = int(task["tic"])
     cache_file = VET_CACHE / f"tic_{tic}.json"
     if cache_file.exists() and not force:
-        try:
-            cached = _read_json(cache_file)
-            if cached.get("status") == "ok":
-                return cached
-        except Exception:
-            pass
+        cached = tpf_cache.read_cache_json(cache_file, "vet")
+        if cached.get("status") == "ok":
+            return cached
     sample_map = {int(t["tic"]): t for t in load_sample(only_selected=True)}
     tgt = sample_map.get(tic)
     base: dict[str, Any] = {
@@ -404,8 +395,7 @@ def _vet_one(
 
     def _save(rec: dict[str, Any]) -> dict[str, Any]:
         try:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(json_clean(rec), separators=(",", ":")))
+            tpf_cache.write_cache_json(cache_file, json_clean(rec), separators=(",", ":"))
         except Exception:
             pass
         return rec

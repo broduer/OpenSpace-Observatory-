@@ -1,10 +1,14 @@
 // Fails the build when a review/triage export carries a positive planet
 // confirmation claim, a truthy confirmation flag, a bad pixel verdict, or a
 // CSV cell that starts with a spreadsheet formula character. Also verifies
-// every cached TPF sidecar when the cache directory exists.
+// every cache sidecar (TPF, processed light curves, catalogues, Gaia lookups,
+// extension, survey and vet) when the cache directory exists.
 //
 // Usage: node tests/check-export-claims.mjs [--results-dir DIR] [--web-dir DIR]
-//        [--tpf-cache-dir DIR]
+//        [--tpf-cache-dir DIR] [--proc-cache-dir DIR] [--catalog-cache-dir DIR]
+//        [--gaia-neighbors-cache-dir DIR] [--gaia-variability-cache-dir DIR]
+//        [--ext-cache-dir DIR] [--ext-sectors-cache-dir DIR]
+//        [--survey-cache-dir DIR] [--vet-cache-dir DIR]
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -136,14 +140,53 @@ export function findTpfPython(root, env = process.env) {
   return fs.existsSync(venv) ? venv : "python3";
 }
 
+const CACHE_META = {
+  tpf: {
+    display: "TPF cache", unit: "cached TPF(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "pixel", "raw"),
+  },
+  proc: {
+    display: "Light-curve cache", unit: "cached light curve(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "proc"),
+  },
+  catalog: {
+    display: "Catalog cache", unit: "cached catalog file(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "catalogs"),
+  },
+  gaia_neighbors: {
+    display: "Gaia-neighbor cache", unit: "cached Gaia neighbor lookup(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "gaia_neighbors"),
+  },
+  gaia_variability: {
+    display: "Gaia-variability cache", unit: "cached Gaia variability lookup(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "gaia_variability"),
+  },
+  ext: {
+    display: "Extension cache", unit: "cached extension file(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "ext"),
+  },
+  ext_sectors: {
+    display: "Extension-sector cache", unit: "cached sector-list file(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "ext", "sectors"),
+  },
+  survey: {
+    display: "Survey cache", unit: "cached survey file(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "survey"),
+  },
+  vet: {
+    display: "Vet cache", unit: "cached vet file(s)",
+    dir: (repoRoot) => path.join(repoRoot, "data", "cache", "vet"),
+  },
+};
+
+const CACHE_KINDS = Object.keys(CACHE_META);
+const CACHE_DIR_FLAGS = Object.fromEntries(
+  CACHE_KINDS.map((kind) => [`--${kind.replaceAll("_", "-")}-cache-dir`, kind]),
+);
+
 function cacheMeta(kind) {
-  const isProc = kind === "proc";
-  return {
-    isProc,
-    display: isProc ? "Light-curve cache" : "TPF cache",
-    unit: isProc ? "cached light curve(s)" : "cached TPF(s)",
-    dir: (repoRoot) => path.join(repoRoot, "data", "cache", ...(isProc ? ["proc"] : ["pixel", "raw"])),
-  };
+  if (!Object.hasOwn(CACHE_META, kind)) throw new Error(`unknown cache kind: ${kind}`);
+  return CACHE_META[kind];
 }
 
 function skippedCache(kind, dir) {
@@ -237,23 +280,53 @@ export function checkProcCache({ root, cacheDir = null, env = process.env } = {}
   return checkCacheDirectory({ root, kind: "proc", cacheDir, env });
 }
 
-export function checkCaches({ root, tpfCacheDir = null, procCacheDir = null, env = process.env } = {}) {
+export function checkCaches({
+  root,
+  tpfCacheDir = null,
+  procCacheDir = null,
+  catalogCacheDir = null,
+  gaiaNeighborsCacheDir = null,
+  gaiaVariabilityCacheDir = null,
+  extCacheDir = null,
+  extSectorsCacheDir = null,
+  surveyCacheDir = null,
+  vetCacheDir = null,
+  cacheDirs = null,
+  env = process.env,
+} = {}) {
   const repoRoot = path.resolve(root || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
-  if (tpfCacheDir !== null || procCacheDir !== null) {
-    const results = [];
-    if (tpfCacheDir !== null) {
-      results.push(checkCacheDirectory({ root: repoRoot, kind: "tpf", cacheDir: tpfCacheDir, env }));
+  const custom = {
+    tpf: tpfCacheDir,
+    proc: procCacheDir,
+    catalog: catalogCacheDir,
+    gaia_neighbors: gaiaNeighborsCacheDir,
+    gaia_variability: gaiaVariabilityCacheDir,
+    ext: extCacheDir,
+    ext_sectors: extSectorsCacheDir,
+    survey: surveyCacheDir,
+    vet: vetCacheDir,
+  };
+  if (cacheDirs) {
+    for (const kind of CACHE_KINDS) {
+      if (custom[kind] === null && cacheDirs[kind]) custom[kind] = cacheDirs[kind];
     }
-    if (procCacheDir !== null) {
-      results.push(checkCacheDirectory({ root: repoRoot, kind: "proc", cacheDir: procCacheDir, env }));
+  }
+  if (CACHE_KINDS.some((kind) => custom[kind] !== null)) {
+    const results = [];
+    for (const kind of CACHE_KINDS) {
+      if (custom[kind] !== null) {
+        results.push(checkCacheDirectory({ root: repoRoot, kind, cacheDir: custom[kind], env }));
+      }
     }
     return results;
   }
-  const tpfDir = cacheMeta("tpf").dir(repoRoot);
-  const procDir = cacheMeta("proc").dir(repoRoot);
-  const tpfExists = fs.existsSync(tpfDir);
-  const procExists = fs.existsSync(procDir);
-  if (!tpfExists && !procExists) return [skippedCache("tpf", tpfDir), skippedCache("proc", procDir)];
+  const entries = CACHE_KINDS.map((kind) => {
+    const dir = cacheMeta(kind).dir(repoRoot);
+    return [kind, dir, fs.existsSync(dir)];
+  });
+  if (entries.every(([, , exists]) => !exists)) {
+    return entries.map(([kind, dir]) => skippedCache(kind, dir));
+  }
   const python = findTpfPython(repoRoot, env);
   const res = spawnSync(python, ["-m", "oso", "tpf-checksums", "--verify", "--json"], {
     cwd: repoRoot,
@@ -269,10 +342,7 @@ export function checkCaches({ root, tpfCacheDir = null, procCacheDir = null, env
   const fallback = res.error
     ? `failed to run (${python}): ${res.error.message}`
     : ((res.stderr || res.stdout || "").trim() || `exit code ${res.status}`);
-  return [
-    ["tpf", tpfDir, tpfExists],
-    ["proc", procDir, procExists],
-  ].map(([kind, dir, exists]) => {
+  return entries.map(([kind, dir, exists]) => {
     if (!exists) return skippedCache(kind, dir);
     if (!payload || !payload.caches) return failedCache(kind, dir, errorDetails(payload, fallback), res.status);
     return resultFromPayload(kind, dir, payload.caches[kind], fallback);
@@ -285,18 +355,18 @@ if (isMain) {
   let resultsDir = path.join(root, "results");
   let webDir = path.join(root, "web", "public", "data");
   let fixturesDir = path.join(root, "web", "public", "fixtures");
-  let tpfCacheDir = null;
-  let procCacheDir = null;
+  const cacheDirs = {};
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--results-dir" && args[i + 1]) resultsDir = path.resolve(args[++i]);
     else if (args[i] === "--web-dir" && args[i + 1]) webDir = path.resolve(args[++i]);
     else if (args[i] === "--fixtures-dir" && args[i + 1]) fixturesDir = path.resolve(args[++i]);
-    else if (args[i] === "--tpf-cache-dir" && args[i + 1]) tpfCacheDir = path.resolve(args[++i]);
-    else if (args[i] === "--proc-cache-dir" && args[i + 1]) procCacheDir = path.resolve(args[++i]);
+    else if (Object.hasOwn(CACHE_DIR_FLAGS, args[i]) && args[i + 1]) {
+      cacheDirs[CACHE_DIR_FLAGS[args[i]]] = path.resolve(args[++i]);
+    }
   }
   const issues = scanExportClaims({ resultsDir, webDir, fixturesDir });
-  const cacheResults = checkCaches({ root, tpfCacheDir, procCacheDir });
+  const cacheResults = checkCaches({ root, cacheDirs });
   const cacheOk = cacheResults.every((result) => result.ok);
   if (issues.length) {
     console.error("Export claim scan failed:");

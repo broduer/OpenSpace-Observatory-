@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from . import config
+from . import config, tpf_cache
 from .catalog import gaia_tap_query, http_get
 from .utils import angular_separation_arcsec, to_float
 
@@ -153,15 +153,11 @@ def gaia_neighbors(
     """
     cache_file = config.CACHE_DIR / "gaia_neighbors" / f"ra{ra:.5f}_dec{dec:.5f}_r{radius_arcsec:g}.json"
     if cache_file.exists():
-        try:
-            return json.loads(cache_file.read_text())
-        except Exception:
-            pass
+        return tpf_cache.read_cache_json(cache_file, "gaia_neighbors")
 
     def _remember(result: dict[str, Any]) -> dict[str, Any]:
         try:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(result))
+            tpf_cache.write_cache_json(cache_file, result)
         except Exception:
             pass
         return result
@@ -409,12 +405,9 @@ def gaia_neighbors_cached(ra: float, dec: float, tmag: float | None = None,
     """Cached Gaia DR3 neighbour lookup: VizieR first, ESA TAP as fallback."""
     cache_file = config.CACHE_DIR / "gaia_neighbors" / f"ra{ra:.5f}_dec{dec:.5f}_r{radius_arcsec:g}.json"
     if cache_file.exists():
-        try:
-            cached = json.loads(cache_file.read_text())
-            if (cached.get("target") or {}).get("source_id"):
-                return cached
-        except Exception:
-            pass
+        cached = tpf_cache.read_cache_json(cache_file, "gaia_neighbors")
+        if (cached.get("target") or {}).get("source_id"):
+            return cached
     result: dict[str, Any] | None = None
     try:
         result = _gaia_neighbors_vizier(ra, dec, tmag=tmag, radius_arcsec=radius_arcsec)
@@ -429,8 +422,7 @@ def gaia_neighbors_cached(ra: float, dec: float, tmag: float | None = None,
             result = None
     if result is not None and (result.get("target") or {}).get("source_id"):
         try:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(result))
+            tpf_cache.write_cache_json(cache_file, result)
         except Exception:
             pass
     return result
@@ -464,17 +456,13 @@ def gaia_variability_for_target(ra: float, dec: float, gaia_id: int | None = Non
     """Cached Gaia DR3 variability lookup for one target position."""
     cache_file = config.CACHE_DIR / "gaia_variability" / f"ra{ra:.5f}_dec{dec:.5f}.json"
     if cache_file.exists():
-        try:
-            return json.loads(cache_file.read_text())
-        except Exception:
-            pass
+        return tpf_cache.read_cache_json(cache_file, "gaia_variability")
     try:
         result = _gaia_variability_vizier(ra, dec, gaia_id=gaia_id)
     except Exception:
         return None
     try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(json.dumps(result))
+        tpf_cache.write_cache_json(cache_file, result)
     except Exception:
         pass
     return result
