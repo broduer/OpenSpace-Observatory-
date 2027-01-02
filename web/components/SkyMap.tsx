@@ -192,9 +192,7 @@ export function SkyMap({ targets }: { targets: MapTarget[] }) {
                 fill="#B9C6DD"
                 opacity={onlyVetted ? 0.08 : 0.42}
               >
-                <title>
-                  TIC {p.t.tic} · Tmag {fmtNum(p.t.tmag, 2)} · no signal above threshold
-                </title>
+                <title>{`TIC ${p.t.tic} · Tmag ${fmtNum(p.t.tmag, 2)} · no signal above threshold`}</title>
               </circle>
             ))}
 

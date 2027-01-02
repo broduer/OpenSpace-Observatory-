@@ -29,19 +29,22 @@ Survey thresholds live in `oso/config.py`; classification thresholds are in
      hand-picking.
 * **Processing cache:** cleaned, detrended light curves are cached as compressed
   NumPy files under `data/cache/proc/` so that re-vetting does not re-download FITS
-  files. The single-transit and long-period search (§4d) reads all 799 cached sector
-  light curves of the 163 flagged stars (12,332,546 cadences) and needs no network
-  access.
+  files. The single-transit and long-period search (§4d) reads all 1,185 cached sector
+  light curves of all 356 survey stars (17,769,285 cadences: 799 sectors for the 163
+  flagged stars and 386 downloaded Sector 108–109 sectors for the 193 unflagged stars)
+  and needs no network access.
 * **Target pixel files:** the pixel-level check in §4c uses the public SPOC 2-minute
   target pixel files (TPFs) for the 6 planet candidates (28 sector files), cached
   under `data/cache/pixel/raw/` with their original SPOC names. A cached TPF is
   read directly and never re-downloaded; the results record `tpf_source` per
-  sector and a top-level `cache` block. The OSO-045 single-event check (§4d) adds
-  its Sector 32 TPF (1 downloaded file), the earlier OSO-050 Sector 5 file remains
-  cached, and the multi-year blend pixel channel (§6) uses the Sector 108 TPF of
+  sector and a top-level `cache` block. The single-event checks (§4d) add the OSO-273
+  Sector 108 TPF (downloaded on this run) and reuse the OSO-045 Sector 32 TPF from cache
+  (35 TPF files on disk), the earlier OSO-050 Sector 5 file remains cached, and the
+  multi-year blend pixel channel (§6) uses the Sector 108 TPF of
   each of the four injection stars (4 additional files, 48–58 MB each, cached in the
   same ignored directory and recorded per star in `results/validation.json`). In this
-  run the cache holds 34 TPF files in total (28 + 2 + 4).
+  run the cache holds 35 TPF files in total (28 planet-candidate + 2 single-event
+  + 4 validation + 1 earlier OSO-050 file).
 
 ## 2. Cleaning and detrending
 
@@ -288,16 +291,20 @@ and an `on_target` verdict does not establish that a signal is planetary.
 ### 4d. Single-transit and long-period search
 
 `python -m oso longsearch` looks for dips that the periodic search cannot find: a star
-that dims once or twice in the archive. It reads every cached SPOC 2-minute sector of the
-163 flagged stars (799 sectors, 12,332,546 cadences, Sectors 4–109) and does not assume a
-period. `oso all` runs it after `oso report`; it needs no network access, writes
-`results/longsearch.json` (copied to `web/public/data/longsearch.json`) and does not change
-any periodic-search label. Without `--force` an existing file is reused when it satisfies
-the request (a cached file with no validation is not reused when validation is requested);
-`--limit N` restricts the run to the first N vetted stars for debugging and writes only
-`results/longsearch.limitN.json` (canonical results and web copy stay untouched);
-`--skip-validation` skips the injection test. The 193 survey stars that were not flagged
-have no cached extra sectors and are not scanned by this stage.
+that dims once or twice in the archive. It reads every cached SPOC 2-minute sector of all
+356 survey stars: the 163 flagged stars (799 sectors) and the 193 unflagged survey stars.
+For the unflagged stars, the Sector 108 and 109 FITS files listed in `survey_targets.csv`
+were downloaded and processed into the same cache (386 sectors; 1,185 total; 17,769,285
+cadences, Sectors 4–109). Unflagged stars were assigned IDs `OSO-164` to `OSO-356` sorted
+by TIC and have no stored ephemerides, so only common-mode, trend, centroid and shape
+checks can reject their events. The search does not assume a period. `oso all` runs it
+after `oso report`; it needs no network access, writes `results/longsearch.json` (copied
+to `web/public/data/longsearch.json`) and does not change any periodic-search label.
+Without `--force` an existing file is reused when it satisfies the request and has the
+current star count and score-range method (a cached file with no validation is not reused
+when validation is requested); `--limit N` restricts the run to the first N records for
+debugging and writes only `results/longsearch.limitN.json` (canonical results and web copy
+stay untouched); `--skip-validation` skips the injection test.
 
 **Detrending and scan.** Each sector is detrended with a long masked Savitzky–Golay
 filter: 1.8-day window, order 2, 5 passes, masking residuals below −2σ and above +4σ, and
@@ -323,7 +330,7 @@ in-transit ±0.45 t14 and out-of-transit wings from 0.65 to 2.0 t14, and require
 half-depth ratio ≥ 0.25. The same local measurement is made on the standard `resid` curve.
 The single-event centroid compares the in-transit mean of `cent1`/`cent2` with the
 out-of-transit local baseline; its significance combines both axes. Events enter the
-reported list at local depth SNR ≥ 7 (1,153 events in this run).
+reported list at local depth SNR ≥ 7 (1,233 events in this run, on 200 stars).
 
 **Classification (first match wins).** These classifications are separate from the 163
 star labels:
@@ -332,11 +339,12 @@ star labels:
    a stored ephemeris: the main signal, the refined extension ephemeris, every extension
    candidate and every BLS peak (candidate alternates have no independent t0 and are not
    separate ephemerides). Tolerance is
-   max(1.2 × t14, 0.5 × max(ephemeris duration, t14) + 0.01, 0.06) days. 1,024 of the 1,153
+   max(1.2 × t14, 0.5 × max(ephemeris duration, t14) + 0.01, 0.06) days. 1,024 of the 1,233
    events match, on 146 stars.
 2. `common_mode_suspect` – shallow events (depth < 2%) with SNR ≥ 5 on non-known stars form
    a coincidence pool; an event is flagged when at least 3 distinct stars in the same sector
-   dim within ±0.5 days. 41 events are flagged.
+   dim within ±0.5 days. 119 events are flagged (the larger sector pool from the 193 unflagged
+   stars raises the background coincidence count; these events are not candidates).
 3. `trend_suspect` – no positive dip of matching duration in the standard 0.75-day residual,
    or a residual that is too weak. For t14 > 0.27 days the residual needs SNR ≥ 2.0 and
    ratio ≥ 0.15; for shorter events it needs SNR ≥ 0.5. 27 events fail this test.
@@ -348,21 +356,40 @@ star labels:
 5. `known_star_dip` – the star label is `known_object` (58 events).
 6. `eclipsing_or_variable_dip` – the star label is `eclipsing_binary_candidate`, or the
    event is deep (≥ 2%), V-shaped with depth > 0.3% (ingress fraction > 0.38), asymmetric
-   (half ratio < 0.5) or longer than 0.45 days (1 event).
-7. `single_transit_candidate` – everything else (1 event). `planet_like` further requires
+   (half ratio < 0.5) or longer than 0.45 days (2 events: one existing label and OSO-168
+   in Sector 108, a 5.7% deep dip, which is an unflagged star with only sector 108–109 data).
+7. `single_transit_candidate` – everything else (2 events). `planet_like` further requires
    depth ≤ 2%, half ratio ≥ 0.6, 0.03 ≤ t14 ≤ 0.42 days, ingress ≤ 0.38 (or depth ≤ 0.3%)
    and implied radius ≤ 2.5 R♃ if the dip is on the target.
 
-**Result: OSO-045.** One event is a `single_transit_candidate`: OSO-045 (TIC 78055898, star
-label `inconsistent_signal`), Sector 32, BJD 2183.132, 2.26 hours, local depth
-2,444 ± 348 ppm, SNR 7.01. The standard 0.75-day residual confirms it (2,590 ± 356 ppm,
-ratio 1.06, 7.28σ), the half ratio is 0.94, the ingress fraction is 0.49 (warning
-`v_shaped_mild`; at 0.24% depth it is below the 0.3% hard V-shape cut), the centroid
-offset is 0.0006 px (1.0σ), `n_coincident` = 1, and no existing ephemeris predicts it.
-With R = 1.143 R☉ the implied radius is 0.55 R♃ (6.16 R⊕) if the dip is on the target. The
-star is also resolved as coherent 4.0194-day variability in §4e; its stored 12.9936-day
-ephemeris is not supported and no stored ephemeris predicts this dip. This is a marginal
-candidate (SNR 7.01), not a planet.
+**Result: two single-transit candidates (OSO-273 and OSO-045).**
+
+- **OSO-273** (TIC 143205487, new ID `OSO-273`, star label `unflagged_survey`), Sector 108,
+  BJD 4291.136, 2.28 hours, local depth 1,740 ± 134 ppm, SNR 13.02. It was found only after
+  the 193 unflagged survey stars were downloaded and searched (its star has Sector 108 and
+  109 light curves and no stored ephemerides). The standard 0.75-day residual confirms it
+  (1,718 ppm, ratio 0.99, 12.75σ), the half ratio is 0.71, the ingress fraction is 0.21,
+  the light-curve centroid offset is 0.0078 px (13.2σ; flag `centroid_high_sigma` because
+  the offset is below the 0.02 px hard cut but the significance is above 4σ), and the
+  implied radius is 0.68 R♃ (7.64 R⊕) if on target. Its Sector 108–109 multi-sector check
+  finds no clean matching dip in Sector 109 because Sector 109 does not cover this event
+  time. **The single-event pixel check is `off_target`**: the difference image places the
+  dimming source 3.69 ± 0.36 px (10.2σ; 74.6″) from the target, with amplitude
+  3,100 ± 328 ppm (9.5σ) and 61 of 62 in-transit cadences used. The light-curve centroid
+  alone did not flag a hard blend because the offset was small; the pixel difference image
+  reveals an off-target source. OSO-273 is therefore the top-ranked search candidate
+  (score 55.1, range 52.6–57.6) but is a likely blend and must not get radial-velocity time
+  until imaging resolves the off-target source.
+- **OSO-045** (TIC 78055898, star label `inconsistent_signal`), Sector 32, BJD 2183.132,
+  2.26 hours, local depth 2,444 ± 348 ppm, SNR 7.01. The standard 0.75-day residual
+  confirms it (2,590 ± 356 ppm, ratio 1.06, 7.28σ), the half ratio is 0.94, the ingress
+  fraction is 0.49 (warning `v_shaped_mild`; at 0.24% depth it is below the 0.3% hard
+  V-shape cut), the centroid offset is 0.0006 px (1.0σ), `n_coincident` = 1, and no
+  existing ephemeris predicts it. With R = 1.143 R☉ the implied radius is 0.55 R♃
+  (6.16 R⊕) if the dip is on the target. The star is also resolved as coherent
+  4.0194-day variability in §4e; its stored 12.9936-day ephemeris is not supported and no
+  stored ephemeris predicts this dip. It is rank #3 (score 46.0, range 44.4–50.0), a
+  marginal candidate (SNR 7.01), not a planet.
 
 **OSO-050 is no longer a single-transit candidate.** With the 3.5σ matched-filter scan and
 multi-duration fit, the Sector 5 event of OSO-050 (TIC 682491) refines to 4.96 hours,
@@ -370,21 +397,29 @@ multi-duration fit, the Sector 5 event of OSO-050 (TIC 682491) refines to 4.96 h
 OSO-008 at BJD 1443.81 and a 6.1σ refined residual dip on OSO-025 at BJD 1444.07. It is
 therefore classified `common_mode_suspect` and excluded from single-transit candidates.
 
-**Pixel-level check of OSO-045.** `python -m oso pixel-event` reuses the difference-image
-code and TPF cache of §4c at the single event epoch (period fixed to one epoch, BJD
-2183.132, duration 2.26 h, Sector 32; the TIC 78055898 Sector 32 TPF was downloaded on
-this run and is now cached under `data/cache/pixel/raw/`). The same per-pixel linear time
-+ POS_CORR1/2 detrending and PSF + gradients + background fit is used, with the 400
-random control epochs (at least 2.5 durations clear of the event) setting the uncertainty
-rather than transit-to-transit scatter. The fitted amplitude is 3,333 ± 835 ppm (SNR 4.0;
-formal out-of-transit error 355 ppm) and the first-order centroid offset is
-0.053 ± 0.082 px = 1.08″ ± 1.67″ (0.65σ); the aperture difference-image depth is
-3,580 ppm. The verdict is **on_target**: the single-epoch pixel amplitude reaches the 3σ
-detection threshold and the offset is consistent with the target on the 20.36″ pixel
-scale. All 61 expected in-transit cadences are used (100%), with no gaps or excluded
-cadences. The check is exported to `results/single_event_pixel.json` (and the web copy)
-and shown on the dashboard and `/methods`. It is a first-pass localisation screen and
-does not confirm a planet.
+**Pixel-level check of both single-transit candidates.** `python -m oso pixel-event` reuses
+the difference-image code and TPF cache of §4c at each single event epoch (period fixed to
+one epoch; 400 random control epochs at least 2.5 durations clear of the event set the
+uncertainty instead of transit-to-transit scatter). The check was run with `--force` for
+OSO-273 (TIC 143205487, Sector 108, BJD 4291.136, 2.28 h; one TPF downloaded on this run)
+and OSO-045 (TIC 78055898, Sector 32, BJD 2183.132, 2.26 h; TPF from cache). Results:
+
+- **OSO-273: `off_target`.** Fitted pixel amplitude 3,100 ± 328 ppm (SNR 9.45; formal
+error from the sector file 283 ppm, control-epoch error 328 ppm; 400 controls), centroid offset 3.69 ± 0.36 px
+= 74.6″ ± 7.3″ (10.2σ), aperture depth 3,100 ppm; 61 of 62 expected in-transit cadences
+used (1 data-gap cadence missing). On the 20.36″ pixel scale this source is clearly off
+the target star. The single-epoch TPF is a localisation screen, but a 10σ offset at
+3.7 px is strong evidence that this single dip is a blend or a neighbouring variable,
+not a planet on OSO-273.
+- **OSO-045: `on_target`.** Fitted pixel amplitude 3,333 ± 835 ppm (SNR 3.99; formal
+out-of-transit error 355 ppm; 400 controls), centroid offset 0.053 ± 0.082 px
+= 1.08″ ± 1.67″ (0.65σ), aperture depth 3,580 ppm. All 61 expected in-transit cadences
+are used (100%), with no gaps or excluded cadences. This is the only one of the two
+single-transit candidates with an on-target pixel result.
+
+The check is exported to `results/single_event_pixel.json` (and the web copy), shown on
+the dashboard and `/methods`, and shown with the follow-up plan in the interactive event
+viewer. It is a first-pass localisation screen and does not confirm a planet.
 
 **Long-period pairing.** Clean events are those with SNR ≥ 7, a passing residual check, no
 common-mode flag, no hard centroid rejection and no existing-ephemeris match. Events matched
@@ -422,7 +457,12 @@ sectors lowers the chance roughly from p to p^(k+1), assuming the sectors are in
 In this run OSO-045 was searched in sectors 5, 6, 32, 107, 108 and 109. No clean unmatched
 matching dip appears in the other 5 sectors; the similar Sector 5 dip is already matched to
 an existing ephemeris, is not independent support, and none of the other 5 sectors covers
-BJD 2183.132, so its false-alarm rate stays at the single-sector value.
+BJD 2183.132, so its false-alarm rate stays at the single-sector value. OSO-273 (Sector 108)
+was searched in sectors 108 and 109. Sector 109 has no clean matching dip and does not cover
+BJD 4291.136, so its false-alarm rate stays at the single-sector value. No expected sector
+is missing for any of the four candidates; the payload still records `missing_sectors: []`
+and `n_missing_sectors: 0`, and the code reports a missing expected sector as
+`single_sector_missing_data` rather than counting it as no support.
 Long-period pairs record the sectors of both defining events plus any consistent extra
 epochs; OSO-122 has two consistent sectors (98 and 109) and OSO-118 has two (106 and 107).
 OSO-122's extra epoch at BJD 4045.186 in Sector 98 is weak: 600 ± 145 ppm (SNR 4.15)
@@ -430,25 +470,45 @@ versus 1397 ppm mean depth for the defining dips (43% of the mean). The pair mul
 text therefore says this epoch gives only partial support and is not independent sector
 confirmation. The multi-sector check sees only the events kept per star by the search (up
 to 15 strongest peaks); a faint matching dip in another sector could be dropped before the
-check. The three candidate stars in this run have 8, 5 and 10 reported events.
+check. The four candidate stars in this run have 8 (OSO-273), 8 (OSO-045), 5 (OSO-122) and
+10 (OSO-118) reported events. A duplicate row for the same event is skipped by sector and
+rounded mid-time, so one event cannot be counted twice even if its duration differs.
 Every single-transit and long-period candidate is ranked by a transparent 0–100
 explain-away score. Single-transit scores use local SNR, residual consistency, an
 on-target centroid, planet-like shape, residual veto and multi-sector matches; pair scores
-use status, extra epochs, misses and shape. The score never uses the candidate label. A
-weak extra epoch (SNR below 5 or depth below half the pair mean) earns 3 points instead of
-10. In this run the order is #1 OSO-122 (score 48.0; two clean dips and one weak extra
-epoch, known-object label, 10 alias periods; trial P 30.812 d with dip gap 308.12 d), #2
-OSO-045 (score 46.0; unmatched SNR 7.01 dip with residual and centroid agreement but a
-mild V-shape, local SNR near the cut, and no multi-sector confirmation) and #3 OSO-118
-(score 25.0; pair-only on a known object). The dashboard shows the rank, the reason each
-candidate survives, its main risk, its rank factors and its multi-sector check next to
-every candidate.
+use status, extra epochs, misses and shape. The score never uses the candidate label or
+the later pixel-event check. A weak extra epoch (SNR below 5 or depth below half the pair
+mean) earns 3 points instead of 10. Each score has a per-candidate range computed by
+re-running the score with plus or minus one sigma measurement uncertainty: for single
+transits, local SNR and standard-residual SNR each move by ±1; for pairs, extra-epoch depth
+and SNR each move by ±1σ (depth ± depth_err, SNR ±1), changing a strong epoch (10 points)
+to weak (3 points) only when the shifted value crosses the strong threshold. Flags, centroid
+status, multi-sector counts and the candidate label stay fixed. The range is a ranking aid,
+not a probability. In this run the order is #1 OSO-273 (score 55.1, range 52.6–57.6;
+unflagged star with an SNR 13.0 dip and residual confirmation, but `centroid_high_sigma` and
+a later pixel check that is `off_target`), #2 OSO-122 (score 48.0, range 48.0–55.0; two
+clean dips and one weak extra epoch, known-object label, 10 alias periods; trial P 30.812 d
+with dip gap 308.12 d), #3 OSO-045 (score 46.0, range 44.4–50.0; unmatched SNR 7.01 dip
+with residual and centroid agreement but a mild V-shape, local SNR near the cut, and no
+multi-sector confirmation) and #4 OSO-118 (score 25.0, range 25.0–25.0; pair-only on a
+known object). The dashboard shows the rank, the point score with its range beside it, the
+reason each candidate survives, its main risk, its rank factors, its single-event pixel
+verdict and its multi-sector check next to every candidate. Ranked single-transit candidates
+link to `/events/[id]`, an interactive viewer with the light curve around the event (dip
+band and mid-time marked, hover readout, detrending and zoom toggles, with a robust local
+linear baseline from the out-of-transit wings removed so the dip is visible against
+stellar variability), the pixel-centroid result and a follow-up plan. The plan puts the pixel-centroid check first and radial
+velocity second; for OSO-273 the off-target pixel result sets pixel priority low and puts RV
+on hold until imaging resolves the blend, while OSO-045 has both priorities high. The OSO-045
+pixel check remains the stronger follow-up path despite its lower search rank. The viewer
+data are exported by `python -m oso eventviewer` to `results/single_event_viewer.json` and
+`web/public/data/single_event_viewer.json`.
 
 **Data integrity pass.** Three risks were checked. (1) An injected test signal must be
 found and classified by the pipeline: the `strong_injection_probe` injects a 5000 ppm,
-4.08 h dip at every valid position in a validation sector with no existing ephemeris
-(Sector 109, TIC 139638029). The first validation sector was skipped because its star has
-a 0.687 d ephemeris whose aliases cover those epochs. The probe runs scan, multi-duration
+4.08 h dip at every valid position in a validation sector with no existing   ephemeris (Sector 106, TIC 139638029). The first pinned validation sector (Sector 107,
+TIC 100656225) was skipped because its star has a 0.687 d ephemeris whose aliases cover
+those epochs, so the probe used Sector 106, TIC 139638029. The probe runs scan, multi-duration
 refinement, the SNR ≥ 7 cut, the background check, existing-ephemeris matching, residual
 and centroid flags and classification; this run found 3/3, all classified
 `single_transit_candidate` with `resid_ok` true. Weak injections are still incomplete and
@@ -461,28 +521,90 @@ unit tests force the peak filter to return no peaks and check that the site coun
 non-zero. The site count still uses the same detrending, local-depth aperture and
 background-consistency thresholds, so it is scan-filter-independent, not independent of
 every filter. A `background_gate_probe` also adds a pre-existing 5000 ppm dip to the real
-baseline (Sector 109) and requires the gate to flag it while leaving the clean baseline
-unflagged; it passed. (3) A payload or dashboard reload must not change a result: the
-unit tests compare the results and web payloads byte for byte, round-trip the payload
-through JSON, verify that reserialization is byte-identical, recompute the ranking from
-the candidate fields and compare the stored rank, score, reason and main risk, and check
-that every candidate is ranked once. A manual Playwright browser reload at 390 px in this
-round showed the same ranked candidate text and no page horizontal overflow. The payload
-`passed` flag covers only probes (1) and (2); reload determinism is checked by the tests
-and the manual browser check. What could not be tested: the strong-injection probe uses
-one real sector, one duration and one depth, and does not exercise long-period pairing,
-multi-sector matching, candidate ranking or payload export; the background probes use one
-real sector and one injected dip; real stellar variability can add background events not
-covered by the probes; `n_background_sites` still depends on detrending, the local-depth
-aperture and the background-consistency thresholds; multi-sector matching sees only up to
-15 kept peaks per star; and the browser reload check is a manual check of this build, not
-a permanent CI browser test.
+baseline (Sector 106, TIC 139638029) and requires the gate to flag it while leaving the clean
+baseline unflagged; it passed. (3) A stored score must match a fresh recompute for every
+candidate, not just one: the test recomputes `_rank_candidates` from deep copies of all
+single-transit and long-period candidates and compares the stored ranking, and the payload
+write guard recomputes it before every write. It checks that every candidate appears once,
+that score, range, rank, reason, main risk and fingerprint match, and that each candidate's
+evidence fingerprint matches. The fingerprint is a SHA-256 of **every** candidate field
+except the derived ranking fields (rank, score, score range, reason, main risk, factors
+and the fingerprint itself), so new evidence fields are covered automatically. (4) A
+multi-sector check must not count one event twice and must report a missing sector as
+missing, not as no support: matching skips duplicate rows with the same sector and
+rounded mid-time (even if the duration differs). Expected sectors come from
+`sectors_expected` when present; otherwise they are `sectors_used` plus
+`extension.extra_sectors_expected` for flagged stars (the 193 unflagged stars carry
+`sectors_expected = [108, 109]`). Expected sectors with no searched light curve are listed
+in `missing_sectors` with `n_missing_sectors`, and a single-transit candidate with no
+match and a missing sector gets `multi_sector_support = single_sector_missing_data` and an
+explicit sentence that the missing sector is reported as missing and not counted as no
+support. The canonical cache has every expected sector, so real candidates carry
+`missing_sectors: []`; the caller helper and dedupe are covered by tests on synthetic
+rows. (5) A payload write must not drop a candidate or change its evidence: before every
+write, `run_longsearch` takes a snapshot of the candidate set, evidence fingerprints,
+events, counts and ranking from the search result, and `_verify_payload_integrity`
+refuses a dropped or duplicated candidate in either list, a changed score, range or
+evidence field, a wrong fingerprint, a changed events/counts/ranking block, or internal
+counts that do not match the candidate and event lists. `_write_payload` writes to a
+temporary file and renames it. Tests drop the last candidate from both candidate lists
+and ranking with counts adjusted, and change fields that the old hand-picked fingerprint
+missed (`resid_depth_ppm`, `implied_radius_rjup`, `n_other_clean_events`), events and
+counts; every case is rejected and the existing file is unchanged. (6) A
+browser test must repeat the phone-width ranking check every run instead of a manual
+check: `npm run test:phone` (Node + Playwright, run in `.github/workflows/browser-test.yml`
+on every push and pull request) opens `/` at 390×844, checks every ranking row is visible
+and inside the viewport, compares each displayed point score and score range with
+`longsearch.json`, and checks that the page and ranking panel do not scroll sideways.
+The payload `passed` flag still covers only probes (1) and (2). What could not be tested:
+the strong-injection probe uses one real sector, one duration and one depth, and does not
+exercise long-period pairing, multi-sector matching, candidate ranking or payload export;
+the background probes use one real sector and one injected dip; real stellar variability
+can add background events not covered by the probes; `n_background_sites` still depends
+on detrending, the local-depth aperture and the background-consistency thresholds;
+multi-sector matching sees only up to 15 kept peaks per star; duplicate-row,
+missing-sector and expected-sector-helper tests are synthetic because the canonical
+results contain no duplicate event and no missing expected sector; the write guard checks
+one process, not a crash or disk failure during the atomic rename, and it cannot detect a
+candidate that was already missing before the snapshot was taken (upstream search data
+loss); the phone test covers the ranking panel at 390×844, not every page or screen size;
+and the viewer chart is checked by payload tests and a manual desktop/phone browser view,
+with no automated viewer browser test.
+
+**Sensitivity pass (detrending window and local-depth aperture).** The pass tests five
+alternatives on the same 10 pinned cached sectors, the same 3 sampled-time positions, the
+same 0.96–12 h duration grid and the same 300, 600, 1200 and 2400 ppm depths (120
+injections per depth) with the real background coincidence check: 2.4-day and 1.4-day
+detrending windows (same aperture), `in_frac` 0.40 and 0.35 (same wings), and wider wings
+`out_in = 0.60`, `out_out = 2.5`. The rule is: keep a variant only if its background
+coincidence count (`n_background`) and `n_background_sites` do not rise at any of the four
+depths, recovery does not fall at 300, 600 or 1200 ppm, and recovery rises at one of those
+three depths. Every variant failed:
+
+| Configuration | Recovery at 300/600/1200/2400 ppm | Background excluded | Background sites | Decision |
+| --- | --- | --- | --- | --- |
+| Baseline 1.8 d, in_frac 0.45 | 2 / 16 / 53 / 70 | 5 / 7 / 6 / 7 | 15 / 14 / 13 / 11 | kept |
+| Window 2.4 d | 1 / 13 / 48 / 67 | 5 / 9 / 7 / 8 | 18 / 18 / 17 / 12 | rejected: 600 background count rose; recovery fell at all three target depths |
+| Window 1.4 d | 2 / 18 / 47 / 71 | 5 / 8 / 5 / 6 | 10 / 10 / 8 / 8 | rejected: 600 background count rose; 1200 recovery fell |
+| in_frac 0.40 | 2 / 14 / 51 / 71 | 5 / 8 / 6 / 6 | 15 / 14 / 13 / 11 | rejected: 600 background count rose; 600 and 1200 recovery fell |
+| in_frac 0.35 | 2 / 14 / 47 / 70 | 5 / 8 / 7 / 6 | 13 / 12 / 11 / 9 | rejected: 600 and 1200 background counts rose; recovery fell |
+| Wings 0.60–2.5 | 1 / 15 / 55 / 72 | 6 / 8 / 4 / 7 | 14 / 14 / 12 / 10 | rejected: 300 and 600 background counts rose; 300 and 600 recovery fell |
+
+The wider-wing variant gains 2 recoveries at 1200 ppm and lowers the 1200 ppm background
+count from 6 to 4, but it raises the 300 and 600 ppm background counts (5→6 and 7→8) and
+loses recovery there, so it is rejected. No production constant changed. The pass is stored
+in `validation.sensitivity_pass` with each variant's full summary and the rejection reason.
+The hidden risk is that the rule uses the same small pinned grid for every variant; a
+change that helps only at other noise levels or transit shapes would not be kept. Also,
+the pass is a validation step recorded after the search; `selected_config` is stored for
+review but production search constants are not changed automatically, so a future
+accepted variant would need separate wiring into `_search_star` and a fresh search.
 
 **Validation.** Box dips are injected at three positions (30%, 50% and 70% of the longest
 segment; if a position lands inside a short data gap it is moved to the nearest sampled
-time with enough in-transit and out-of-transit cadences) in 10 real cached sectors picked
-evenly through the sorted cache file list (median noise near 1000 ppm, close to the
-archive median of 1059 ppm), then processed by the same detrending, 3.5σ matched filter,
+time with enough in-transit and out-of-transit cadences) in the same 10 pinned real cached
+sectors used in the previous round (so counts stay comparable across rounds; median noise
+near 1000 ppm, close to the archive median of 1059 ppm), then processed by the same detrending, 3.5σ matched filter,
 residual veto and multi-duration trapezoid refinement. Recovery requires the
 matched-filter peak within 0.5 duration, the refined time within 0.5 duration, a fitted
 duration within 0.5–1.8× the injected duration and local SNR ≥ 7. A recovery is excluded
@@ -516,9 +638,11 @@ kept. The block is stored in `validation.injection_recovery.attenuation_check`.
 Single-dip sensitivity is therefore low and complete only for deep events. Individual
 transits of OSO-001 (724 ppm) are below the per-event threshold and remain detected only by
 the stacked periodic pipeline. The validation block also records the existing-ephemeris
-counts (1,024 of 1,153 events on 146 stars) and the systematics control counts (41
+counts (1,024 of 1,233 events on 146 stars) and the systematics control counts (119
 common-mode, 27 trend-vetoed, 1 event ending as `blend_or_off_target`; 22 existing-signal
-events also carry a hard centroid flag).
+events also carry a hard centroid flag). The sensitivity pass on the detrending window and
+local-depth aperture is stored in `validation.sensitivity_pass`; all five alternatives were
+rejected and the baseline was kept (see the sensitivity table above).
 
 ### 4e. Global period-alias and harmonic search (inconsistent signals)
 
@@ -1059,8 +1183,10 @@ up:
     `results/validation.json`, `results/summary.json` and the web copies.
 * **Single-dip injection–recovery (`oso longsearch`):** box dips at 300, 600, 1200 and
   2400 ppm and durations 1.92, 4.08, 7.92 and 12 hours are injected at three valid
-  sampled-time positions in each of 10 real cached sectors and recovered with the same
-  single-event search. Rates across all durations are 2/120 (1.6%), 16/120 (13.3%),
+  sampled-time positions in each of 10 pinned real cached sectors and recovered with the same
+  single-event search. A sensitivity pass tests five detrending-window and aperture
+  alternatives on the same grid and rejects all five because background counts rose or
+  300–1200 ppm recovery fell (baseline kept). Rates across all durations are 2/120 (1.6%), 16/120 (13.3%),
   53/120 (44.1%) and 70/120 (58.3%) (clean 1, 12, 47 and 65; 25 background coincidences
   excluded; 53 background sites counted before detection cuts); details are in
   `results/longsearch.json` and §4d. Shallow single dips are largely missed.
@@ -1108,7 +1234,8 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m oso report     # results/ and web/public/data/
 .venv/bin/python -m oso pixel      # TPF difference-image check for planet candidates (cached after first run)
 .venv/bin/python -m oso longsearch # single-transit and long-period search over all cached sectors (no network)
-.venv/bin/python -m oso pixel-event # single-event pixel-level check at the unmatched candidate epoch (uses the TPF cache)
+.venv/bin/python -m oso pixel-event # single-event pixel check for both single-transit candidates (uses the TPF cache)
+.venv/bin/python -m oso eventviewer # interactive viewer payloads for ranked single-transit candidates
 .venv/bin/python -m oso aliassearch # global period-alias and harmonic search for inconsistent signals (no network)
 .venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z # follow-up dossiers for planet candidates (no network)
 cd web && npm install && npm run build && npm run start
@@ -1135,9 +1262,11 @@ reads the cached sectors in `data/cache/proc/` (no network), writes
 `--limit N` restricts the run to the first N vetted stars and writes only
 `results/longsearch.limitN.json`; `--skip-validation` skips the single-dip injection test;
 a cached file without validation is not reused when validation is requested. The full run
-takes about 7.5 minutes on one CPU core
-(≈ 343 s scan, a few seconds pairing, ≈ 99 s injection validation and write in this
-environment).
+takes about 15.5 minutes on one CPU core in this round
+(`scope.search_runtime_s` = 668.6 s search, about 930 s end to end with injection
+validation, sensitivity pass and write). `oso eventviewer` rebuilds its payload when the
+method, candidate evidence fingerprints, scores or pixel results change (checked with an
+`input_signature`), and `oso all` also runs `pixel-event` and `eventviewer`.
 `oso aliassearch` also reads the cached sectors in `data/cache/proc/` (no network), writes
 `results/aliassearch.json` and copies it to `web/public/data/`; `--force` recomputes,
 `--limit N` restricts the run to the first N inconsistent signals and writes only
@@ -1166,9 +1295,10 @@ are present.
 * Only 2-minute SPOC light curves were used: Sectors 108 and 109 for the full sample of
   356 stars, plus every other public SPOC 2-minute sector (1–107) for the 163 flagged
   stars. Full-frame image (QLP) light curves, 20-second/200-second cadences and Kepler/K2
-  data were not used. The dedicated single-transit search (§4d) covers the same 799
-  cached sectors of the 163 flagged stars (the 193 unflagged survey stars were not
-  scanned), but its injection–recovery is low: 1.6% at 300 ppm, 13.3% at 600 ppm, 44.1%
+  data were not used. The dedicated single-transit search (§4d) covers all 1,185 cached
+  sectors of all 356 survey stars (163 flagged plus 193 unflagged with Sectors 108–109
+  downloaded and searched; the unflagged stars have no stored ephemerides), but its
+  injection–recovery is low: 1.6% at 300 ppm, 13.3% at 600 ppm, 44.1%
   at 1200 ppm and 58.3% at 2400 ppm for single dips of 1.9–12 hours in real sectors whose
   median noise is about 1000 ppm per 2-minute cadence (25 background coincidences were
   excluded, 53 background sites were counted before detection cuts, and real centroids
@@ -1294,8 +1424,9 @@ are present.
 * Catalogue lookups can fail transiently. Missing catalogue data lowers the chance of
   flagging a known object, so each candidate page lists every check that was tried.
 * The pixel-level check (§4c) is a first-pass localisation screen based on SPOC
-  2-minute TPFs for the planet candidates only, plus the separate single-event check of
-  OSO-045 in §4d (`oso pixel-event`, exported to `results/single_event_pixel.json`): it
+  2-minute TPFs for the planet candidates, plus the separate single-event checks of
+  OSO-273 and OSO-045 in §4d (`oso pixel-event`, exported to
+  `results/single_event_pixel.json`): it
   fits the target PSF plus
   gradients to a local difference image, uses first-order centroid offsets (which
   over-shoot for offsets near a pixel), calibrates errors from at most 400 control
@@ -1314,7 +1445,13 @@ are present.
   offset 0.053 ± 0.082 px, 0.65σ; 61/61 cadences used) with a 20.36″ pixel scale: the
   difference image detects the dimming at just above 3σ and agrees with the target, but
   the light-curve event is marginal (SNR 7.01) and mildly V-shaped, so this remains a
-  first-pass screen and does not confirm a planet.
+  first-pass screen and does not confirm a planet. For OSO-273 the single-event pixel fit
+  is `off_target`: amplitude 3,100 ± 328 ppm (9.45σ) and offset 3.69 ± 0.36 px (10.2σ;
+  74.6″), using 61 of 62 expected in-transit cadences (one data gap); the light-curve
+  centroid alone had offset 0.0078 px at 13.2σ and only a warning, showing that a small
+  light-curve offset does not rule out an off-target source. OSO-273 is therefore a
+  likely blend despite being rank #1 by the search-evidence score, and its follow-up plan
+  holds radial velocity until imaging resolves the off-target source.
 * The follow-up dossiers (§4f) are planning aids, not observations or confirmations.
   Transit dates assume a constant period and drift if the period is slightly off or if
   transit-timing variations exist; they should be refined with fresh observations.
@@ -1337,14 +1474,18 @@ are present.
 
 ## 9. Limits at a glance
 
-* **Single-event pixel check is marginal:** the OSO-045 Sector 32 difference image gives
-  3,333 ± 835 ppm (4.0σ; 400 control epochs; formal error 355 ppm) and an offset of
-  0.053 ± 0.082 px (0.65σ), verdict on_target, using all 61 expected in-transit cadences.
-  The light-curve candidate itself has only SNR 7.01, a mild V-shape warning and a
-  super-Earth-to-sub-Neptune implied radius if on the target; the on_target verdict only
-  locates the dimming within the 20.36″ pixel and does not confirm a planet. The earlier
-  OSO-050 Sector 5 event is now a common-mode suspect (three pool stars in ±0.5 days),
-  not a single-transit candidate.
+* **Two single-transit candidates remain, and the top-ranked one is off target at pixel level:**
+  OSO-273 (Sector 108, new unflagged star, SNR 13.02, local depth 1,740 ± 134 ppm)
+  has a light-curve centroid warning and its single-event difference image is
+  **off_target** at offset 3.69 ± 0.36 px (10.2σ; amplitude 3,100 ± 328 ppm, 9.45σ),
+  so it is a likely blend and radial velocity is on hold until imaging settles it. The
+  OSO-045 Sector 32 difference image gives 3,333 ± 835 ppm (4.0σ; 400 control epochs;
+  formal error 355 ppm) and an offset of 0.053 ± 0.082 px (0.65σ), verdict on_target,
+  using all 61 expected in-transit cadences. The light-curve candidate itself has only
+  SNR 7.01, a mild V-shape warning and a super-Earth-to-sub-Neptune implied radius if on
+  the target; the on_target verdict only locates the dimming within the 20.36″ pixel and
+  does not confirm a planet. The earlier OSO-050 Sector 5 event is a common-mode
+  suspect (three pool stars in ±0.5 days), not a single-transit candidate.
 * **Shallow blends (3000-6000 ppm) fall below the 0.02 px centroid threshold:** the
   injected centroid shift is 0.009-0.018 px, so the light-curve centroid channel
   recovers 0/32 of these cases (all 32 are labelled `planet_candidate`). The

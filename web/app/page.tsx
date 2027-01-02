@@ -7,6 +7,7 @@ import {
   getPixelCheck,
   getRecentPlanets,
   getSingleEventPixel,
+  getSingleEventViewer,
   getSummary,
   getTargets,
   getValidation,
@@ -50,7 +51,9 @@ export default function HomePage() {
   const pixelCheck = getPixelCheck();
   const singleEventPixel = getSingleEventPixel();
   const longSearch = getLongSearch();
+  const eventViewer = getSingleEventViewer();
   const longSearchAtt = longSearch?.validation?.injection_recovery.attenuation_check ?? null;
+  const longSearchSensitivity = longSearch?.validation?.sensitivity_pass ?? null;
   const aliasSearch = getAliasSearch();
   const followupDossiers = getDossiers();
   const aliasVariability = aliasSearch?.stars.filter((s) => s.outcome === "resolved_variability") ?? [];
@@ -525,9 +528,10 @@ export default function HomePage() {
             </h2>
             <p className="mt-4 text-base leading-relaxed text-mist-300">
               A periodic search misses a star that dims only once or twice in the archive. We scanned all{" "}
-              {fmtNum(longSearch.scope.n_sectors_searched)} cached 2-minute sectors of the {longSearch.scope.n_stars}{" "}
-              flagged stars (the other 193 survey stars were not scanned) with a long 1.8-day detrending window and a
-              box matched filter, and kept events with local depth SNR ≥{" "}
+              {fmtNum(longSearch.scope.n_sectors_searched)} cached 2-minute sectors of all {longSearch.scope.n_stars}{" "}
+              survey stars ({longSearch.scope.n_flagged_stars ?? longSearch.scope.n_stars - (longSearch.scope.n_unflagged_stars ?? 0)}{" "}
+              flagged and {longSearch.scope.n_unflagged_stars ?? 0} unflagged, with Sectors 108–109 downloaded for the
+              unflagged stars) with a long 1.8-day detrending window and a box matched filter, and kept events with local depth SNR ≥{" "}
               {fmtNum(Number(longSearch.settings.detection_snr), 1)}. Each event was compared with the main signal,
               the refined extension ephemeris, every extension candidate and every BLS peak at primary and secondary
               phase, and tested for common-mode coincidence, trends in the standard flattened residual, and an
@@ -577,12 +581,23 @@ export default function HomePage() {
                     <code>{cand.star_label}</code>
                   </p>
                 </div>
-                <Link
-                  href={`/candidates/${cand.id}`}
-                  className="link-underline inline-flex min-h-8 items-center text-sm font-semibold text-mist-100"
-                >
-                  Candidate page
-                </Link>
+                <div className="flex flex-wrap items-center gap-4">
+                  {eventViewer?.events.some((e) => e.id === cand.id && e.sector === cand.sector) && (
+                    <Link
+                      href={`/events/${cand.id}?sector=${cand.sector}`}
+                      className="link-underline inline-flex min-h-8 items-center text-sm font-semibold text-signal-200"
+                      data-testid={`event-viewer-link-${cand.id}`}
+                    >
+                      Open event viewer
+                    </Link>
+                  )}
+                  <Link
+                    href={`/candidates/${cand.id}`}
+                    className="link-underline inline-flex min-h-8 items-center text-sm font-semibold text-mist-100"
+                  >
+                    Candidate page
+                  </Link>
+                </div>
               </div>
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t hairline pt-4 sm:grid-cols-3 lg:grid-cols-6">
                 <div>
@@ -637,7 +652,11 @@ export default function HomePage() {
                   </div>
                   {cand.explain_away_score != null && (
                     <p className="tnum text-[11px] text-mist-500 sm:col-span-2">
-                      Explain-away score {fmtNum(cand.explain_away_score, 1)} / 100 (higher is harder to explain away)
+                      Explain-away score {fmtNum(cand.explain_away_score, 1)} / 100
+                      {cand.explain_away_score_low != null && cand.explain_away_score_high != null
+                        ? ` · range ${fmtNum(cand.explain_away_score_low, 1)}–${fmtNum(cand.explain_away_score_high, 1)}`
+                        : ""}{" "}
+                      (higher is harder to explain away)
                     </p>
                   )}
                 </div>
@@ -735,7 +754,11 @@ export default function HomePage() {
             );
           })}
           {longSearch.candidate_ranking && longSearch.candidate_ranking.length > 0 && (
-            <div className="mt-6 rounded-2xl border hairline bg-night-950/40 p-5 sm:p-6">
+            <div
+              id="candidate-ranking"
+              className="mt-6 rounded-2xl border hairline bg-night-950/40 p-5 sm:p-6"
+              data-testid="candidate-ranking"
+            >
               <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-signal-300">
                 Candidate ranking · hardest to explain away first
               </p>
@@ -745,8 +768,10 @@ export default function HomePage() {
               <p className="mt-2 max-w-3xl text-xs leading-relaxed text-mist-400">
                 The explain-away score adds points for local SNR, residual consistency, an on-target centroid,
                 planet-like shape and matching dips in other sectors. For pairs, a weak extra epoch (SNR below 5 or
-                depth below half the pair mean) earns 3 points instead of 10. It is a transparent ranking aid, not a
-                probability and not a planet confirmation. Scores do not use the candidate label.
+                depth below half the pair mean) earns 3 points instead of 10. The range beside each point score comes
+                from plus or minus one sigma measurement uncertainty in those inputs; flags and counts stay fixed.
+                It is a transparent ranking aid, not a probability and not a planet confirmation. Scores do not use the
+                candidate label.
               </p>
               <div className="mt-4 space-y-3">
                 {longSearch.candidate_ranking.map((r) => {
@@ -754,8 +779,20 @@ export default function HomePage() {
                     ? longSearch.single_transit_candidates.find((s) => s.id === r.id && s.sector === r.sector)
                     : longSearch.long_period_candidates.find((c) => c.id === r.id);
                   const ms = detail?.multi_sector;
+                  const hasViewer = r.kind === "single_transit" && eventViewer?.events.some(
+                    (e) => e.id === r.id && e.sector === r.sector,
+                  );
+                  const pxEvent = r.kind === "single_transit"
+                    ? singleEventPixel?.candidates.find((p) => p.id === r.id && p.sector === r.sector) ?? null
+                    : null;
                   return (
-                    <article key={`${r.kind}-${r.id}-${r.sector ?? r.period_days ?? 0}`} className="rounded-xl border hairline bg-night-950/50 p-4">
+                    <article
+                      key={`${r.kind}-${r.id}-${r.sector ?? r.period_days ?? 0}`}
+                      className="rounded-xl border hairline bg-night-950/50 p-4"
+                      data-testid="ranking-row"
+                      data-rank={r.rank}
+                      data-candidate-id={r.id}
+                    >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="tnum text-[11px] text-mist-500">
@@ -772,9 +809,42 @@ export default function HomePage() {
                             </span>
                           </h4>
                         </div>
-                        <span className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200">
-                          score {fmtNum(r.score, 1)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="tnum rounded-full border hairline px-2.5 py-1 text-xs font-semibold text-mist-200"
+                            data-testid="ranking-score"
+                          >
+                            score {fmtNum(r.score, 1)}
+                          </span>
+                          {r.score_low != null && r.score_high != null && (
+                            <span
+                              className="tnum rounded-full border hairline px-2.5 py-1 text-[11px] text-mist-400"
+                              data-testid="ranking-score-range"
+                            >
+                              range {fmtNum(r.score_low, 1)}–{fmtNum(r.score_high, 1)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                        {hasViewer && (
+                          <Link
+                            href={`/events/${r.id}?sector=${r.sector}`}
+                            className="link-underline inline-flex min-h-8 items-center text-xs font-semibold text-signal-200"
+                            data-testid={`ranking-viewer-link-${r.id}`}
+                          >
+                            Open interactive single-event viewer →
+                          </Link>
+                        )}
+                        {pxEvent && (
+                          <span
+                            className={`tnum text-[11px] ${pxEvent.verdict === "off_target" ? "text-coral-300" : "text-mist-400"}`}
+                            data-testid={`ranking-pixel-verdict-${r.id}`}
+                          >
+                            Single-event pixel check: {pxEvent.verdict.replace(/_/g, " ")}
+                            {pxEvent.offset_px != null ? ` (offset ${fmtNum(pxEvent.offset_px, 2)} px)` : ""} · not used in score
+                          </span>
+                        )}
                       </div>
                       <div className="mt-3 grid gap-3 sm:grid-cols-2">
                         <div>
@@ -843,6 +913,14 @@ export default function HomePage() {
                       : ""}{" "}
                     Shallow single transits below about 1000 ppm are therefore incomplete; the periodic pipeline remains
                     the main way to find them.{" "}
+                    {longSearchSensitivity && (
+                      <>
+                        {" "}Sensitivity pass: kept {longSearchSensitivity.selected === "baseline" ? "the baseline 1.8-day detrending and aperture" : longSearchSensitivity.selected} after testing{" "}
+                        {longSearchSensitivity.variants.length} alternatives on the same injection grid and background check ({
+                          longSearchSensitivity.variants.map((v) => `${v.name}: ${v.decision}`).join(", ")
+                        }). A variant is kept only if background counts do not rise and 300–1200 ppm recovery improves.
+                      </>
+                    )}{" "}
                     {longSearch.validation.data_integrity && (
                       <>
                         Integrity probes: strong injection {

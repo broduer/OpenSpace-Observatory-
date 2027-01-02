@@ -12,6 +12,7 @@ import type {
   PixelCheckPayload,
   RecentPlanetsPayload,
   SingleEventPixelPayload,
+  SingleEventViewerPayload,
   Summary,
   ValidationPayload,
 } from "./types";
@@ -68,6 +69,10 @@ export function getSingleEventPixel(): SingleEventPixelPayload | null {
 
 export function getLongSearch(): LongSearchPayload | null {
   return cached("longsearch", () => readJson<LongSearchPayload>("longsearch.json"));
+}
+
+export function getSingleEventViewer(): SingleEventViewerPayload | null {
+  return cached("single_event_viewer", () => readJson<SingleEventViewerPayload>("single_event_viewer.json"));
 }
 
 export function getAliasSearch(): AliasSearchPayload | null {

@@ -1075,6 +1075,8 @@ export type MultiSectorMatch = {
 
 export type MultiSectorSingle = {
   sectors_searched: number[];
+  missing_sectors?: number[];
+  n_missing_sectors?: number;
   n_sectors_searched: number;
   n_other_sectors: number;
   other_sector_matches: MultiSectorMatch[];
@@ -1094,6 +1096,8 @@ export type MultiSectorSingle = {
 
 export type MultiSectorPair = {
   sectors_searched: number[];
+  missing_sectors?: number[];
+  n_missing_sectors?: number;
   n_sectors_searched: number;
   defining_sectors: number[];
   extra_detected_sectors: number[];
@@ -1115,6 +1119,9 @@ export type CandidateRankingEntry = {
   classification: string;
   planet_like: boolean;
   score: number;
+  score_low: number;
+  score_high: number;
+  evidence_fingerprint?: string;
   survives_reason: string;
   main_risk: string;
   rank_factors: string[];
@@ -1171,6 +1178,9 @@ export type LongSearchEvent = {
   multi_sector?: MultiSectorSingle | null;
   rank?: number;
   explain_away_score?: number;
+  explain_away_score_low?: number;
+  explain_away_score_high?: number;
+  evidence_fingerprint?: string;
   survives_reason?: string;
   main_risk?: string;
   rank_factors?: string[];
@@ -1216,9 +1226,54 @@ export type LongPeriodPair = {
   multi_sector?: MultiSectorPair | null;
   rank?: number;
   explain_away_score?: number;
+  explain_away_score_low?: number;
+  explain_away_score_high?: number;
+  evidence_fingerprint?: string;
   survives_reason?: string;
   main_risk?: string;
   rank_factors?: string[];
+};
+
+/** Added for the data-integrity pass; older fixtures may lack it. */
+export type SensitivityPass = {
+  method: string;
+  grid: {
+    n_sectors: number;
+    sectors: Array<{ sector: number; tic: number }>;
+    positions_fraction: number[];
+    durations_hours: number[];
+    depths_ppm: number[];
+  };
+  baseline: Array<{
+    depth_ppm: number;
+    n: number;
+    n_recovered: number;
+    n_background: number;
+    n_background_sites: number;
+    rate: number | null;
+    n_clean: number;
+    clean_rate: number | null;
+  }>;
+  variants: Array<{
+    name: string;
+    config: Record<string, unknown>;
+    summary: Array<{
+      depth_ppm: number;
+      n: number;
+      n_recovered: number;
+      n_background: number;
+      n_background_sites: number;
+      rate: number | null;
+      n_clean: number;
+      clean_rate: number | null;
+    }>;
+    decision: string;
+    reason: string;
+  }>;
+  selected: string;
+  selected_config: Record<string, unknown>;
+  error: string | null;
+  note: string;
 };
 
 export type LongSearchValidation = {
@@ -1269,6 +1324,7 @@ export type LongSearchValidation = {
     };
     runtime_s: number;
   };
+  sensitivity_pass?: SensitivityPass | null;
   existing_ephemeris: {
     n_events_snr_ge_7: number;
     n_events_matched: number;
@@ -1325,10 +1381,13 @@ export type LongSearchPayload = {
   generated_at: string;
   survey_name: string;
   method: string;
+  score_uncertainty_method?: string;
   settings: Record<string, number | number[]>;
   scope: {
     n_stars: number;
     n_stars_with_sectors: number;
+    n_flagged_stars?: number;
+    n_unflagged_stars?: number;
     n_sectors_searched: number;
     sectors: number[];
     n_cadences: number;
@@ -1336,6 +1395,8 @@ export type LongSearchPayload = {
   };
   counts: {
     n_stars: number;
+    n_flagged_stars?: number;
+    n_unflagged_stars?: number;
     n_sectors_searched: number;
     n_raw_peaks: number;
     n_kept_peaks: number;
@@ -1734,6 +1795,86 @@ export type DossierPayload = {
   };
   dossiers: Dossier[];
   notes: string[];
+};
+
+export type EventViewerPixelSummary = {
+  verdict: string;
+  amplitude_ppm: number | null;
+  amplitude_err_ppm: number | null;
+  amplitude_snr: number | null;
+  offset_px: number | null;
+  offset_err_px: number | null;
+  offset_arcsec: number | null;
+  offset_snr: number | null;
+  pixel_scale_arcsec: number | null;
+  n_controls: number | null;
+  formal_amplitude_err_ppm: number | null;
+  in_transit_used: number | null;
+  in_transit_expected: number | null;
+  tpf_file: string | null;
+  tpf_source: string | null;
+};
+
+export type EventViewerFollowUpStep = {
+  priority: string;
+  reason: string;
+  actions: string[];
+};
+
+export type EventViewerEvent = {
+  id: string;
+  tic: number;
+  star_label: string | null;
+  sector: number;
+  tc_btjd: number;
+  t14_days: number;
+  duration_hours: number;
+  depth_ppm: number | null;
+  depth_err_ppm: number | null;
+  snr: number | null;
+  resid_snr: number | null;
+  implied_radius_rjup: number | null;
+  planet_like: boolean;
+  classification: string;
+  flags: string[];
+  rank: number | null;
+  score: number | null;
+  score_low: number | null;
+  score_high: number | null;
+  survives_reason: string | null;
+  main_risk: string | null;
+  rank_factors: string[];
+  multi_sector: MultiSectorSingle | null;
+  window_half_days: number;
+  light_curve: {
+    t_btjd: number[];
+    detrended_ppm: number[];
+    residual_ppm: number[];
+    binned_detrended: { t: number[]; ppm: number[]; err_ppm: number[] };
+    binned_residual: { t: number[]; ppm: number[]; err_ppm: number[] };
+  };
+  pixel_check: EventViewerPixelSummary | null;
+  follow_up_plan: {
+    priority_order: string[];
+    order_note: string;
+    pixel_centroid: EventViewerFollowUpStep;
+    radial_velocity: EventViewerFollowUpStep;
+    other: string[];
+  };
+};
+
+export type SingleEventViewerPayload = {
+  generated_at: string;
+  survey_name: string;
+  method: string;
+  not_confirmed_note: string;
+  score_uncertainty_method?: string | null;
+  counts: {
+    n_ranked_single_transits: number;
+    n_viewers: number;
+    n_with_pixel_check: number;
+  };
+  events: EventViewerEvent[];
 };
 
 export type ValidationPayload = {

@@ -17,7 +17,7 @@ import astropy.units as u
 from astropy.io import fits
 from astropy.time import Time
 
-from oso import aliassearch, classify, cli, config, dossiers, extension, followup, longsearch, pixel, report, tess, transit, validate
+from oso import aliassearch, classify, cli, config, dossiers, eventviewer, extension, followup, longsearch, pixel, report, tess, transit, validate
 from oso import transit as transit_mod
 from oso.utils import angular_separation_arcsec, robust_sigma, weighted_mean
 
@@ -1595,14 +1595,15 @@ class TestPixelWebData(unittest.TestCase):
 
 
 class TestSingleEventPixelWebData(unittest.TestCase):
-    """Repo-level checks that the OSO-045 single-event pixel check is current."""
+    """Repo-level checks that both single-event pixel checks are current."""
 
     @classmethod
     def setUpClass(cls):
         cls.results = json.loads((config.RESULTS_DIR / "single_event_pixel.json").read_text())
         cls.web = json.loads((config.WEB_DATA_DIR / "single_event_pixel.json").read_text())
         cls.longsearch = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
-        cls.candidate = cls.web["candidates"][0]
+        cls.candidate = next(c for c in cls.web["candidates"] if c["id"] == "OSO-045")
+        cls.candidate273 = next(c for c in cls.web["candidates"] if c["id"] == "OSO-273")
 
     def test_web_payload_matches_results_and_schema(self):
         p = self.web
@@ -1610,13 +1611,13 @@ class TestSingleEventPixelWebData(unittest.TestCase):
         self.assertEqual(p["method"], pixel.SINGLE_EVENT_METHOD)
         self.assertEqual(p["quality_policy"], pixel.QUALITY_POLICY)
         self.assertEqual(p["counts"], {
-            "checked": 1, "on_target": 1, "off_target": 0, "inconclusive": 0, "no_data": 0,
+            "checked": 2, "on_target": 1, "off_target": 1, "inconclusive": 0, "no_data": 0,
         })
         self.assertEqual(p["thresholds"]["detection_snr_min"], pixel.DETECTION_SNR_MIN)
         self.assertEqual(p["cache"]["tpf_dir"], "data/cache/pixel/raw")
-        self.assertEqual(p["cache"]["tpfs_from_cache"] + p["cache"]["tpfs_downloaded"], 1)
-        self.assertGreaterEqual(p["cache"]["tpfs_cached_total"], 34)
-        self.assertEqual([c["id"] for c in p["candidates"]], ["OSO-045"])
+        self.assertEqual(p["cache"]["tpfs_from_cache"] + p["cache"]["tpfs_downloaded"], 2)
+        self.assertGreaterEqual(p["cache"]["tpfs_cached_total"], 35)
+        self.assertEqual(sorted(c["id"] for c in p["candidates"]), ["OSO-045", "OSO-273"])
         c = self.candidate
         self.assertTrue(c["single_event"])
         self.assertEqual((c["tic"], c["sector"], c["status"]), (78055898, 32, "ok"))
@@ -1663,6 +1664,44 @@ class TestSingleEventPixelWebData(unittest.TestCase):
         )
         self.assertEqual((it["no_pointing"], it["invalid_flux"]), (0, 0))
         self.assertAlmostEqual(it["coverage"], 1.0, places=9)
+        self.assertEqual(
+            it["used"] + it["missing_data_gap"] + it["manual_exclude"]
+            + it["other_quality"] + it["no_pointing"] + it["invalid_flux"],
+            it["expected"],
+        )
+
+    def test_oso273_sector108_pixel_result_is_off_target(self):
+        c = self.candidate273
+        self.assertTrue(c["single_event"])
+        self.assertEqual((c["tic"], c["sector"], c["status"], c["verdict"]),
+                         (143205487, 108, "ok", "off_target"))
+        self.assertEqual(c["star_label"], "unflagged_survey")
+        event = next(s for s in self.longsearch["single_transit_candidates"] if s["id"] == "OSO-273")
+        self.assertAlmostEqual(c["tc_btjd"], event["tc_btjd"], places=9)
+        self.assertAlmostEqual(c["duration_hours"], event["duration_hours"], places=9)
+        self.assertAlmostEqual(c["amplitude_ppm"], 3100.11, delta=3.0)
+        self.assertAlmostEqual(c["amplitude_err_ppm"], 328.02, delta=3.0)
+        self.assertAlmostEqual(c["amplitude_snr"], 9.45, delta=0.03)
+        self.assertGreaterEqual(c["offset_px"], 1.0)
+        self.assertAlmostEqual(c["offset_px"], 3.685, delta=0.01)
+        self.assertAlmostEqual(c["offset_err_px"], 0.3617, delta=0.01)
+        self.assertAlmostEqual(c["offset_snr"], 10.19, delta=0.03)
+        self.assertAlmostEqual(c["offset_arcsec"], 74.64, delta=0.2)
+        self.assertIn("off_target_dimming", [f["code"] for f in c["flags"]])
+        self.assertEqual(c["sectors_used"], [108])
+        sec = c["sectors"][0]
+        self.assertEqual((sec["sector"], sec["calibration"], sec["n_controls"]),
+                         (108, "control_epochs", 400))
+        self.assertEqual(sec["tpf_file"],
+                         "tess2026250081459-s0108-0000000143205487-0310-s_tp.fits")
+        self.assertAlmostEqual(sec["formal_amplitude_err_ppm"], 283.28, delta=0.5)
+        it = c["in_transit"]
+        self.assertEqual(
+            (it["expected"], it["used"], it["missing_data_gap"], it["manual_exclude"], it["other_quality"]),
+            (62, 61, 1, 0, 0),
+        )
+        self.assertEqual((it["no_pointing"], it["invalid_flux"]), (0, 0))
+        self.assertAlmostEqual(it["coverage"], 61 / 62, places=9)
         self.assertEqual(
             it["used"] + it["missing_data_gap"] + it["manual_exclude"]
             + it["other_quality"] + it["no_pointing"] + it["invalid_flux"],
@@ -1990,7 +2029,8 @@ class TestLongSearch(unittest.TestCase):
                 with mock.patch.object(longsearch, "_search_star", side_effect=AssertionError("cache miss")):
                     with self.assertRaises(AssertionError):
                         longsearch.run_longsearch(validate=True)
-                with mock.patch.object(longsearch, "_injection_recovery", return_value=stub_validation):
+                with mock.patch.object(longsearch, "_injection_recovery", return_value=stub_validation), \
+                     mock.patch.object(longsearch, "_sensitivity_pass", return_value={"selected": "baseline", "variants": []}):
                     refreshed = longsearch.run_longsearch(validate=True)
                 self.assertIsNotNone(refreshed["validation"])
                 self.assertEqual(refreshed["validation"]["injection_recovery"]["method"], "stub")
@@ -2546,10 +2586,21 @@ class TestLongSearchWebData(unittest.TestCase):
         self.assertEqual(p["method"], longsearch.METHOD)
         counts, scope = p["counts"], p["scope"]
         events, singles, pairs = p["events"], p["single_transit_candidates"], p["long_period_candidates"]
-        self.assertEqual(scope["n_stars"], 163)
-        self.assertEqual(scope["n_stars_with_sectors"], 163)
-        self.assertEqual(scope["n_sectors_searched"], 799)
-        self.assertEqual(scope["n_cadences"], 12332546)
+        self.assertEqual(scope["n_stars"], 356)
+        self.assertEqual(scope["n_stars_with_sectors"], 356)
+        self.assertEqual(scope["n_flagged_stars"], 163)
+        self.assertEqual(scope["n_unflagged_stars"], 193)
+        self.assertEqual(scope["n_sectors_searched"], 1185)
+        self.assertEqual(scope["n_cadences"], 17769285)
+        self.assertEqual(counts["n_flagged_stars"], 163)
+        self.assertEqual(counts["n_unflagged_stars"], 193)
+        self.assertEqual(p["score_uncertainty_method"], longsearch.SCORE_RANGE_NOTE)
+        self.assertIsNotNone(p["validation"]["sensitivity_pass"])
+        self.assertEqual(p["validation"]["sensitivity_pass"]["selected"], "baseline")
+        for r in p["candidate_ranking"]:
+            self.assertLessEqual(r["score_low"], r["score"])
+            self.assertLessEqual(r["score"], r["score_high"])
+            self.assertTrue(r["rank_factors"] is not None)
         self.assertEqual(counts["n_stars"], scope["n_stars"])
         self.assertEqual(counts["n_sectors_searched"], scope["n_sectors_searched"])
         self.assertEqual(counts["n_events_snr_ge_7"], len(events))
@@ -2658,7 +2709,8 @@ class TestLongSearchWebData(unittest.TestCase):
         caveats = " ".join(summary["caveats"])
         self.assertNotIn("single-transit search were not used", caveats)
         self.assertIn("dedicated single-transit search", caveats)
-        self.assertIn("193 unflagged survey stars were not scanned", caveats)
+        self.assertIn("all 356 survey stars", caveats)
+        self.assertIn("193 unflagged with Sectors 108-109 downloaded", caveats)
         self.assertIn("1.6% at 300 ppm", caveats)
         self.assertIn("13.3% at 600 ppm", caveats)
         self.assertIn("44.1% at 1200 ppm", caveats)
@@ -4425,7 +4477,8 @@ class TestValidationWebData(unittest.TestCase):
         self.assertIn("31/48 (64.5%, truncated)", caveats)
         self.assertIn("22/48 (45.8%)", caveats)
         self.assertIn("dedicated single-transit search", caveats)
-        self.assertIn("193 unflagged survey stars were not scanned", caveats)
+        self.assertIn("all 356 survey stars", caveats)
+        self.assertIn("193 unflagged with Sectors 108-109 downloaded", caveats)
         self.assertIn("1.6% at 300 ppm", caveats)
         self.assertIn("13.3% at 600 ppm", caveats)
         self.assertIn("44.1% at 1200 ppm", caveats)
@@ -5327,8 +5380,10 @@ class TestDataIntegrity(unittest.TestCase):
             ms = s["multi_sector"]
             self.assertEqual(ms["n_sectors_searched"], len(ms["sectors_searched"]))
             self.assertIn("false-alarm", ms["false_alarm_effect"])
-            self.assertEqual(ms["multi_sector_support"],
-                             "supported" if ms["n_matching_other_sectors"] else "single_sector")
+            expected_support = ("supported" if ms["n_matching_other_sectors"] else
+                                "single_sector_missing_data" if ms.get("n_missing_sectors") else "single_sector")
+            self.assertEqual(ms["multi_sector_support"], expected_support)
+            self.assertEqual(ms["n_missing_sectors"], len(ms.get("missing_sectors") or []))
             self.assertEqual(ms["n_existing_signal_matches"],
                              len(ms.get("existing_signal_matches") or []))
             self.assertGreaterEqual(ms["n_existing_signal_sectors"], 0)
@@ -5360,6 +5415,305 @@ class TestDataIntegrity(unittest.TestCase):
         for cell in inj["cells"]:
             self.assertGreaterEqual(cell["n_background_sites"], 0)
             self.assertGreaterEqual(cell["n_recovered"] + cell["n_background"], 0)
+
+    def test_sensitivity_rule_rejects_background_rise_and_recovery_loss(self):
+        def rows(rec, bg, sites):
+            return [
+                {"depth_ppm": d, "n": 120, "n_recovered": rec[i], "n_background": bg[i],
+                 "n_background_sites": sites[i], "n_clean": rec[i]}
+                for i, d in enumerate((300.0, 600.0, 1200.0, 2400.0))
+            ]
+        base = rows([2, 16, 53, 70], [5, 7, 6, 7], [15, 14, 13, 11])
+        better = rows([3, 18, 55, 72], [5, 7, 6, 7], [15, 14, 13, 11])
+        decision, reason = longsearch._sensitivity_decision(base, better)
+        self.assertEqual(decision, "accepted")
+        self.assertIn("300, 600, 1200", reason)
+        bg_rise = rows([3, 18, 55, 72], [5, 8, 6, 7], [15, 14, 13, 11])
+        decision, reason = longsearch._sensitivity_decision(base, bg_rise)
+        self.assertEqual(decision, "rejected")
+        self.assertIn("background count rose", reason)
+        site_rise = rows([3, 18, 55, 72], [5, 7, 6, 7], [15, 15, 13, 11])
+        decision, reason = longsearch._sensitivity_decision(base, site_rise)
+        self.assertEqual(decision, "rejected")
+        self.assertIn("background sites rose", reason)
+        rec_loss = rows([3, 18, 52, 72], [5, 7, 6, 7], [15, 14, 13, 11])
+        decision, reason = longsearch._sensitivity_decision(base, rec_loss)
+        self.assertEqual(decision, "rejected")
+        self.assertIn("recovery fell", reason)
+        no_gain = rows([2, 16, 53, 70], [5, 7, 6, 7], [15, 14, 13, 11])
+        self.assertEqual(longsearch._sensitivity_decision(base, no_gain)[0], "rejected")
+
+    def test_sensitivity_payload_keeps_baseline_when_no_variant_passes(self):
+        val = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())["validation"]
+        sens = val.get("sensitivity_pass")
+        self.assertIsNotNone(sens)
+        self.assertEqual(sens["selected"], "baseline")
+        self.assertIsNone(sens["error"])
+        self.assertEqual([round(r["depth_ppm"]) for r in sens["baseline"]], [300, 600, 1200, 2400])
+        self.assertEqual(sens["grid"]["n_sectors"], 10)
+        self.assertEqual(len(sens["variants"]), 5)
+        for variant in sens["variants"]:
+            self.assertEqual(variant["decision"], "rejected")
+            self.assertTrue(variant["reason"])
+            self.assertEqual(len(variant["summary"]), 4)
+        self.assertIn("background", sens["method"])
+        inj = val["injection_recovery"]
+        self.assertEqual([int(r["n_recovered"]) for r in sens["baseline"]],
+                         [int(r["n_recovered"]) for r in inj["summary"]])
+        self.assertEqual(json.loads((config.RESULTS_DIR / "longsearch.json").read_text())["score_uncertainty_method"],
+                         longsearch.SCORE_RANGE_NOTE)
+
+    def test_multi_sector_deduplicates_same_event_and_reports_missing(self):
+        ev = {
+            "sector": 5, "tc": 2000.0, "t14": 0.2, "depth": 0.0012, "depth_err": 4e-5,
+            "snr": 10.0, "flags": [], "resid_ok": True, "common_mode": False, "centroid_hard": False,
+            "ephemeris_match": None, "classification": "single_transit_candidate",
+        }
+        match = dict(ev, sector=6, tc=2030.0)
+        ranges = {5: (1000.0, 1027.0), 6: (1030.0, 1057.0)}
+        out = longsearch._multi_sector_check_single(
+            ev, [ev, match, dict(match), dict(ev, t14=0.25)], ranges)
+        self.assertEqual(out["n_matching_other_sectors"], 1)
+        self.assertEqual(out["matching_sectors"], [6])
+        self.assertEqual(len(out["other_sector_matches"]), 1)
+        self.assertEqual(out["other_sector_matches"][0]["sector"], 6)
+        self.assertEqual(out["multi_sector_support"], "supported")
+
+        missing = longsearch._multi_sector_check_single(ev, [], {5: (1000.0, 1027.0)},
+                                                       missing_sectors=[6, 7])
+        self.assertEqual(missing["missing_sectors"], [6, 7])
+        self.assertEqual(missing["n_missing_sectors"], 2)
+        self.assertEqual(missing["multi_sector_support"], "single_sector_missing_data")
+        self.assertIn("reported as missing", missing["false_alarm_effect"])
+        self.assertIn("not counted as no support", missing["false_alarm_effect"])
+        both = longsearch._multi_sector_check_single(ev, [match], ranges, missing_sectors=[7, 6])
+        self.assertEqual(both["missing_sectors"], [7])
+        self.assertEqual(both["n_matching_other_sectors"], 1)
+        self.assertIn("Sector(s) 7", both["false_alarm_effect"])
+        flagged = {"id": "OSO-045", "tic": 1, "sectors_used": [108, 109],
+                   "extension": {"extra_sectors_expected": [5, 6, 32]}}
+        self.assertEqual(longsearch._expected_sectors(flagged), [5, 6, 32, 108, 109])
+        self.assertEqual(longsearch._expected_sectors({"sectors_used": [5],
+                                                      "sectors_expected": [5, 6]}), [5, 6])
+        flagged_missing = longsearch._multi_sector_check_single(
+            ev, [], {5: (1000.0, 1027.0)}, missing_sectors=[6, 32])
+        self.assertEqual(flagged_missing["missing_sectors"], [6, 32])
+        self.assertEqual(flagged_missing["multi_sector_support"], "single_sector_missing_data")
+        self.assertIn("reported as missing", flagged_missing["false_alarm_effect"])
+        pair = longsearch._multi_sector_check_pair(
+            {"defining_events": [{"sector": 5}, {"sector": 6}], "extra_epochs": []}, ranges,
+            missing_sectors=[7],
+        )
+        self.assertEqual(pair["missing_sectors"], [7])
+        self.assertIn("reported as missing", pair["false_alarm_effect"])
+
+    def test_score_range_and_fingerprint_match_every_candidate(self):
+        p = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        self.assertEqual(len(p["candidate_ranking"]),
+                         len(p["single_transit_candidates"]) + len(p["long_period_candidates"]))
+        for s in p["single_transit_candidates"]:
+            self.assertLessEqual(s["explain_away_score_low"], s["explain_away_score"])
+            self.assertLessEqual(s["explain_away_score"], s["explain_away_score_high"])
+            self.assertGreaterEqual(s["explain_away_score_low"], 0.0)
+            self.assertLessEqual(s["explain_away_score_high"], 100.0)
+            self.assertEqual(s["evidence_fingerprint"],
+                             longsearch._evidence_fingerprint("single_transit", s))
+        for c in p["long_period_candidates"]:
+            self.assertLessEqual(c["explain_away_score_low"], c["explain_away_score"])
+            self.assertLessEqual(c["explain_away_score"], c["explain_away_score_high"])
+            self.assertEqual(c["evidence_fingerprint"],
+                             longsearch._evidence_fingerprint("long_period", c))
+        for r in p["candidate_ranking"]:
+            self.assertLessEqual(r["score_low"], r["score"])
+            self.assertLessEqual(r["score"], r["score_high"])
+            self.assertTrue(r.get("evidence_fingerprint"))
+        by_id = {r["id"]: r for r in p["candidate_ranking"] if r["kind"] == "single_transit"}
+        self.assertNotEqual(by_id["OSO-045"]["score_low"], by_id["OSO-045"]["score_high"])
+
+    def test_payload_write_guard_rejects_drop_and_evidence_change(self):
+        cand = {
+            "id": "OSO-045", "tic": 78055898, "sector": 32, "tc_btjd": 2183.132,
+            "t14_days": 0.094, "duration_hours": 2.256, "depth_ppm": 2444.0,
+            "depth_err_ppm": 348.0, "snr": 7.01, "resid_snr": 7.28, "resid_ratio": 0.8,
+            "resid_depth_ppm": 2590.0, "implied_radius_rjup": 0.55, "n_other_clean_events": 0,
+            "flags": ["v_shaped_mild"], "classification": "single_transit_candidate",
+            "planet_like": True, "centroid": {"significance": 0.65, "offset_px": 0.053},
+            "multi_sector": {"n_matching_other_sectors": 0, "missing_sectors": [],
+                             "n_missing_sectors": 0},
+            "coverage": 0.9, "half_ratio": 0.8, "ingress_frac": 0.3, "flat_frac": 0.5,
+            "n_coincident": 1,
+        }
+        ranking = longsearch._rank_candidates([cand], [])
+        events = [{"id": "OSO-045", "sector": 32, "classification": "single_transit_candidate",
+                   "depth_ppm": 2444.0, "snr": 7.01}]
+        counts = {
+            "n_ranked_candidates": 1, "n_single_transit_candidates": 1,
+            "n_long_period_candidates": 0, "n_events_snr_ge_7": 1,
+            "n_raw_peaks": 10, "events_by_classification": {"single_transit_candidate": 1},
+        }
+        payload = {"candidate_ranking": ranking, "single_transit_candidates": [cand],
+                   "long_period_candidates": [], "events": events, "counts": counts}
+        expected = longsearch._payload_guard_snapshot(payload)
+        longsearch._verify_payload_integrity(payload, expected=expected)
+        for label, bad in (
+            ("drop", {**payload, "candidate_ranking": []}),
+            ("drop_candidate", {**payload, "single_transit_candidates": []}),
+            ("evidence_depth", {**payload, "single_transit_candidates": [dict(cand, depth_ppm=3000.0)]}),
+            ("evidence_resid", {**payload, "single_transit_candidates": [dict(cand, resid_depth_ppm=1.0)]}),
+            ("evidence_radius", {**payload, "single_transit_candidates": [dict(cand, implied_radius_rjup=1.0)]}),
+            ("evidence_other_events", {**payload, "single_transit_candidates": [dict(cand, n_other_clean_events=2)]}),
+            ("score", {**payload, "candidate_ranking": [dict(ranking[0], score=99.0)]}),
+            ("fingerprint", {**payload, "single_transit_candidates": [dict(cand, evidence_fingerprint="0" * 16)]}),
+            ("events_empty", {**payload, "events": []}),
+            ("counts_mismatch", {**payload, "counts": {**counts, "n_ranked_candidates": 2}}),
+            ("events_changed_self_consistent", {**payload, "events": [{**events[0], "snr": 99.0}]}),
+            ("counts_changed_self_consistent", {**payload, "counts": {**counts, "n_raw_peaks": 11}}),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError):
+                    longsearch._verify_payload_integrity(bad, expected=expected)
+        clean_drop = {
+            "candidate_ranking": [], "single_transit_candidates": [], "long_period_candidates": [],
+            "events": [], "counts": {**counts, "n_ranked_candidates": 0,
+                                      "n_single_transit_candidates": 0,
+                                      "n_events_snr_ge_7": 0, "events_by_classification": {}},
+        }
+        with self.assertRaises(ValueError):
+            longsearch._verify_payload_integrity(clean_drop, expected=expected)
+        with tempfile.TemporaryDirectory() as td:
+            results_dir, web_dir = pathlib.Path(td) / "results", pathlib.Path(td) / "web"
+            results_dir.mkdir()
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir):
+                longsearch._write_payload(payload, expected=expected)
+                path = results_dir / "longsearch.json"
+                web_path = web_dir / "longsearch.json"
+                before = path.read_text()
+                web_before = web_path.read_text()
+                self.assertEqual(json.loads(before), payload)
+                self.assertEqual(web_before, before)
+                for label, bad in (("drop_ranking", {**payload, "candidate_ranking": []}),
+                                   ("drop_last_both", clean_drop),
+                                   ("evidence", {**payload, "single_transit_candidates": [dict(cand, depth_ppm=3000.0)]}),
+                                   ("events", {**payload, "events": [{**events[0], "snr": 99.0}]})):
+                    with self.subTest(write_case=label):
+                        with self.assertRaises(ValueError):
+                            longsearch._write_payload(bad, expected=expected)
+                        self.assertEqual(path.read_text(), before)
+                        self.assertEqual(web_path.read_text(), web_before)
+
+    def test_event_viewer_payload_contains_curve_pixel_and_follow_up_plan(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            results_dir, web_dir, proc_dir = root / "results", root / "web", root / "proc"
+            results_dir.mkdir()
+            proc_dir.mkdir()
+            self._write(proc_dir, 601, 5, self._arrays(2003.4, 0.0012))
+            cand = {
+                "id": "OSO-045", "tic": 601, "star_label": "inconsistent_signal",
+                "sector": 5, "tc_btjd": 2003.4, "t14_days": 0.17, "duration_hours": 4.08,
+                "depth_ppm": 1200.0, "depth_err_ppm": 100.0, "snr": 12.0, "resid_snr": 8.0,
+                "implied_radius_rjup": 0.5, "planet_like": True,
+                "classification": "single_transit_candidate", "flags": [],
+                "multi_sector": {"sectors_searched": [5], "n_sectors_searched": 1,
+                                 "n_other_sectors": 0, "n_matching_other_sectors": 0,
+                                 "missing_sectors": [], "n_missing_sectors": 0,
+                                 "multi_sector_support": "single_sector",
+                                 "false_alarm_effect": "This star has only one searched sector."},
+                "coverage": 0.9, "half_ratio": 0.8, "ingress_frac": 0.2, "flat_frac": 0.6,
+                "n_coincident": 1,
+            }
+            ranking = longsearch._rank_candidates([cand], [])
+            long_payload = {
+                "survey_name": "test", "score_uncertainty_method": longsearch.SCORE_RANGE_NOTE,
+                "candidate_ranking": ranking, "single_transit_candidates": [cand],
+                "long_period_candidates": [],
+            }
+            (results_dir / "longsearch.json").write_text(json.dumps(long_payload))
+            pixel_payload = {
+                "candidates": [{
+                    "id": "OSO-045", "tic": 601, "sector": 5, "verdict": "on_target",
+                    "amplitude_ppm": 1500.0, "amplitude_err_ppm": 400.0, "amplitude_snr": 3.8,
+                    "offset_px": 0.05, "offset_err_px": 0.08, "offset_arcsec": 1.0,
+                    "offset_snr": 0.6, "pixel_scale_arcsec": 21.0,
+                    "sectors": [{"n_controls": 200, "formal_amplitude_err_ppm": 200.0,
+                                 "in_transit_used": 50, "in_transit_expected": 50,
+                                 "tpf_file": "tpf.fits", "tpf_source": "cache"}],
+                }],
+            }
+            pixel_path = results_dir / "single_event_pixel.json"
+            pixel_path.write_text(json.dumps(pixel_payload))
+            with mock.patch.object(config, "RESULTS_DIR", results_dir), \
+                 mock.patch.object(config, "WEB_DATA_DIR", web_dir), \
+                 mock.patch.object(longsearch, "PROC_DIR", proc_dir):
+                payload = eventviewer.run_event_viewer(force=True)
+                cached = eventviewer.run_event_viewer(force=False)
+                self.assertEqual(cached["generated_at"], payload["generated_at"])
+                self.assertEqual(payload["input_signature"],
+                                 eventviewer._viewer_input_signature(long_payload, pixel_payload))
+                pixel_payload["candidates"][0]["verdict"] = "off_target"
+                pixel_path.write_text(json.dumps(pixel_payload))
+                rebuilt = eventviewer.run_event_viewer(force=False)
+                self.assertNotEqual(rebuilt["input_signature"], payload["input_signature"])
+                self.assertEqual(rebuilt["events"][0]["pixel_check"]["verdict"], "off_target")
+                self.assertEqual(rebuilt["events"][0]["follow_up_plan"]["radial_velocity"]["priority"],
+                                 "hold until imaging rules out the off-target source")
+            self.assertEqual(payload["counts"]["n_viewers"], 1)
+            self.assertEqual(payload["counts"]["n_with_pixel_check"], 1)
+            ev = payload["events"][0]
+            self.assertEqual(ev["id"], "OSO-045")
+            self.assertEqual(ev["sector"], 5)
+            self.assertEqual(ev["follow_up_plan"]["priority_order"],
+                             ["pixel_centroid", "radial_velocity"])
+            self.assertIn("pixel-centroid", ev["follow_up_plan"]["order_note"].lower())
+            self.assertTrue(ev["follow_up_plan"]["pixel_centroid"]["priority"])
+            self.assertTrue(ev["follow_up_plan"]["radial_velocity"]["priority"])
+            self.assertEqual(ev["pixel_check"]["verdict"], "on_target")
+            lc = ev["light_curve"]
+            self.assertGreater(len(lc["t_btjd"]), 100)
+            self.assertEqual(len(lc["t_btjd"]), len(lc["detrended_ppm"]))
+            self.assertEqual(len(lc["t_btjd"]), len(lc["residual_ppm"]))
+            self.assertLess(min(lc["detrended_ppm"]), -300.0)
+            self.assertIn("t14_days", ev)
+            self.assertEqual((results_dir / "single_event_viewer.json").read_text(),
+                             (web_dir / "single_event_viewer.json").read_text())
+            self.assertEqual(json.loads((results_dir / "single_event_viewer.json").read_text()), rebuilt)
+            self.assertEqual(rebuilt["events"][0]["pixel_check"]["verdict"], "off_target")
+
+    def test_repo_event_viewer_payload_matches_results_and_candidates(self):
+        results = json.loads((config.RESULTS_DIR / "single_event_viewer.json").read_text())
+        web = json.loads((config.WEB_DATA_DIR / "single_event_viewer.json").read_text())
+        long_p = json.loads((config.RESULTS_DIR / "longsearch.json").read_text())
+        self.assertEqual(results, web)
+        self.assertEqual(results["counts"]["n_viewers"], len(results["events"]))
+        self.assertIn("input_signature", results)
+        self.assertEqual(results["input_signature"]["candidates"][0]["evidence_fingerprint"],
+                         next(c["evidence_fingerprint"] for c in long_p["single_transit_candidates"]
+                              if c["id"] == results["input_signature"]["candidates"][0]["id"]))
+        ranked_single = [r for r in long_p["candidate_ranking"] if r["kind"] == "single_transit"]
+        self.assertEqual(results["counts"]["n_ranked_single_transits"], len(ranked_single))
+        self.assertEqual(results["counts"]["n_viewers"], len(ranked_single))
+        self.assertTrue(any(e["id"] == "OSO-045" and e["sector"] == 32 for e in results["events"]))
+        for ev in results["events"]:
+            self.assertEqual(ev["follow_up_plan"]["priority_order"],
+                             ["pixel_centroid", "radial_velocity"])
+            self.assertIsNotNone(ev["pixel_check"])
+            self.assertTrue(ev["pixel_check"]["verdict"])
+            self.assertGreater(len(ev["light_curve"]["t_btjd"]), 100)
+            self.assertIsNotNone(ev["score_low"])
+            self.assertIsNotNone(ev["score_high"])
+        oso045 = next(e for e in results["events"] if e["id"] == "OSO-045" and e["sector"] == 32)
+        self.assertEqual(oso045["pixel_check"]["verdict"], "on_target")
+        self.assertEqual(oso045["follow_up_plan"]["pixel_centroid"]["priority"], "high")
+        self.assertIn("pixel-centroid", oso045["follow_up_plan"]["order_note"].lower())
+        self.assertLessEqual(oso045["score"], oso045["score_high"])
+        self.assertGreaterEqual(oso045["score"], oso045["score_low"])
+        o273 = next(e for e in results["events"] if e["id"] == "OSO-273" and e["sector"] == 108)
+        self.assertEqual(o273["pixel_check"]["verdict"], "off_target")
+        self.assertTrue(o273["follow_up_plan"]["pixel_centroid"]["priority"].startswith("low"))
+        self.assertTrue(o273["follow_up_plan"]["radial_velocity"]["priority"].startswith("hold"))
+        self.assertIn("off target", o273["follow_up_plan"]["order_note"].lower())
+        self.assertGreater(len(o273["light_curve"]["t_btjd"]), 100)
 
 
 if __name__ == "__main__":

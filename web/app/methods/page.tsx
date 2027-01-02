@@ -68,7 +68,7 @@ const STEPS: Array<{ title: string; text: string }> = [
   },
   {
     title: "Search for single transits and long periods",
-    text: "Independently of the periodic search, every cached 2-minute sector of the flagged stars (799 sectors in this run) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips at matched-filter SNR ≥ 3.5. Each kept peak is fitted from every duration in the grid and the valid fit with the highest local-depth SNR is kept. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This stage covers the 163 flagged stars (799 sectors); the other 193 survey stars were not scanned. This run found one unmatched single-transit candidate (OSO-045 in Sector 32; the earlier OSO-050 Sector 5 event is now a common-mode suspect) and no new long-period candidate. That candidate's Sector 32 epoch was then checked with the same TPF difference-image code (`oso pixel-event`); the single-epoch pixel result is shown on its card and exported to `single_event_pixel.json`.",
+    text: "Independently of the periodic search, every cached 2-minute sector of all 356 survey stars (1,185 sectors in this run: 799 for the 163 flagged stars plus 386 Sector 108–109 sectors downloaded for the 193 unflagged stars) is detrended with a 1.8-day window and scanned with a box matched filter for 0.96–12 hour dips at matched-filter SNR ≥ 3.5. Each kept peak is fitted from every duration in the grid and the valid fit with the highest local-depth SNR is kept. Each event is compared with the main signal, the refined extension ephemeris, every extension candidate and every BLS peak, checked for common-mode coincidence, a matching dip in the standard 0.75-day flattened residual, and a centroid shift, then measured with a trapezoid fit and local baseline. Events at local SNR ≥ 7 not predicted by an existing ephemeris are reported; clean unmatched events on the same star are paired across sectors to test periods ≥ 20 days with alias and missed-epoch checks. This run found two unmatched single-transit candidates: OSO-273 (new unflagged star, Sector 108) and OSO-045 (Sector 32), and no new long-period candidate. Each event epoch was checked with the same TPF difference-image code (`oso pixel-event`): OSO-273 is off_target (offset 3.69 ± 0.36 px, 10.2σ; amplitude 3,100 ± 328 ppm, 9.45σ) and OSO-045 is on_target (offset 0.053 ± 0.082 px, 0.65σ; amplitude 3,333 ± 835 ppm, 3.99σ). Both results are shown on the dashboard and `/methods` and exported to `single_event_pixel.json`; the interactive viewer (`/events/[id]`) shows each light curve, pixel check and follow-up plan. The sensitivity pass on the detrending window and local-depth aperture tested five alternatives on the same pinned injection grid and rejected all five because background counts rose or 300–1200 ppm recovery fell; the baseline was kept.",
   },
   {
     title: "Check the pixels for planet candidates",
@@ -411,8 +411,10 @@ export default function MethodsPage() {
                   Events are classified in a fixed priority order: already predicted by an existing ephemeris
                   (primary or secondary phase of the main signal, the refined extension ephemeris, every extension
                   candidate and every BLS peak) → common-mode suspect → trend suspect → off-target blend → dip on
-                  a known object → eclipsing-binary-like dip → single-transit candidate. The 193 survey stars that were
-                  not flagged have no cached extra sectors and are not scanned by this stage.
+                  a known object → eclipsing-binary-like dip → single-transit candidate. All 356 survey stars are
+                  searched in this stage: the 163 flagged stars use every cached sector, and the 193 unflagged stars
+                  were downloaded and processed for Sectors 108–109 (386 sectors, 1,185 total). The unflagged stars
+                  have no stored ephemerides, so only common-mode, trend, centroid and shape checks can reject them.
                 </p>
                 <ul className="mt-3 space-y-2">
                   <li><strong className="text-mist-100">Existing ephemeris:</strong> tolerance is max(1.2 × duration, 0.5 × (longer of ephemeris and event duration) + 0.01, 0.06) days. {longSearch.counts.n_events_matched_existing_ephemeris} of {longSearch.counts.n_events_snr_ge_7} events (on {longSearch.validation?.existing_ephemeris.n_stars_matched ?? "many"} stars) are already predicted.</li>
@@ -424,14 +426,20 @@ export default function MethodsPage() {
               {longSearch.single_transit_candidates.length > 0 && (
                 <div className="panel rounded-2xl p-5">
                   <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
-                    Only unmatched candidate (not confirmed)
+                    Single-transit candidate{longSearch.single_transit_candidates.length === 1 ? "" : "s"} (not confirmed)
                   </p>
                   {longSearch.single_transit_candidates.map((cand) => {
                     const px = singleEventPixel?.candidates.find((c) => c.id === cand.id) ?? null;
                     return (
                     <div key={`${cand.id}-${cand.sector}-${cand.tc_btjd}`} className="mt-2">
                       <h3 className="font-display text-2xl text-mist-50">
-                        {cand.id} · Sector {cand.sector}
+                        {cand.id} · Sector {cand.sector}{" "}
+                        <Link
+                          href={`/events/${cand.id}?sector=${cand.sector}`}
+                          className="link-underline font-sans text-xs font-semibold text-signal-200"
+                        >
+                          Open event viewer →
+                        </Link>
                       </h3>
                       <p className="tnum mt-1 text-xs text-mist-400">
                         TIC {cand.tic} · BJD {fmtNum(cand.tc_btjd, 3)} · {fmtNum(cand.duration_hours, 2)} h · depth{" "}
@@ -616,47 +624,81 @@ export default function MethodsPage() {
                   trend-vetoed matches, are recorded separately and are not counted as independent support. Candidate
                   scores run from 0 to 100 and add points for local SNR, residual consistency, an on-target centroid,
                   planet-like shape and multi-sector matches; for pairs a weak extra epoch (SNR below 5 or depth below
-                  half the pair mean) earns 3 points instead of 10. The multi-sector check sees only the events kept
-                  per star by the search (up to 15 strongest peaks), so a faint matching dip in another sector could be
-                  dropped before the check; the candidate stars in this run have 8, 5 and 10 reported events.
+                  half the pair mean) earns 3 points instead of 10. Each score has a per-candidate range from plus or
+                  minus one sigma measurement uncertainty in local SNR and residual SNR (single transits) or extra-epoch
+                  depth and SNR (pairs); flags, centroid status, multi-sector counts and labels stay fixed. The range is
+                  a ranking aid, not a probability. A duplicate row for the same event (same sector and mid-time) is
+                  skipped, and expected sectors with no searched light curve are listed as missing rather than counted
+                  as no support. The multi-sector check sees only the events kept per star by the search (up to 15
+                  strongest peaks), so a faint matching dip in another sector could be dropped before the check.
                 </p>
                 <p className="mt-3 text-xs leading-relaxed text-mist-400">
                   {longSearch?.candidate_ranking?.length
                     ? longSearch.candidate_ranking.map((r) =>
-                        `#${r.rank} ${r.id} (${r.kind === "single_transit" ? `Sector ${r.sector}` : `trial P ${fmtNum(r.period_days ?? 0, 3)} d, dip gap ${fmtNum(r.dt_days ?? 0, 2)} d`}, score ${fmtNum(r.score, 1)}): ${r.survives_reason} Main risk: ${r.main_risk}`
+                        `#${r.rank} ${r.id} (${r.kind === "single_transit" ? `Sector ${r.sector}` : `trial P ${fmtNum(r.period_days ?? 0, 3)} d, dip gap ${fmtNum(r.dt_days ?? 0, 2)} d`}, score ${fmtNum(r.score, 1)} [${fmtNum(r.score_low, 1)}–${fmtNum(r.score_high, 1)}]): ${r.survives_reason} Main risk: ${r.main_risk}`
                       ).join(" ")
                     : "No candidate survived to rank in this run."}
                 </p>
                 <p className="mt-3 text-xs leading-relaxed text-mist-500">
                   The score is a transparent ranking aid, not a probability and not a planet confirmation. It does not
                   use the candidate label. Every single-transit and long-period candidate appears in the dashboard
-                  ranking with the reason it survives and the main reason it could be wrong.
+                  ranking with its score range, the reason it survives and the main reason it could be wrong. Ranked
+                  single-transit candidates link to an interactive event viewer with the light curve, dip marker,
+                  pixel-centroid check and follow-up plan (pixel-centroid priority first, radial velocity second).
                 </p>
               </div>
               <div className="panel rounded-2xl p-5">
                 <h3 className="font-display text-2xl text-mist-50">Data integrity pass</h3>
                 <p className="mt-2 text-sm leading-relaxed text-mist-300">
                   Risks checked: an injected test signal must be found by the search and classification path; the
-                  background count must not become zero through a filtering bug; and a payload or dashboard reload
-                  must not change any result. Fixes: a strong 5000 ppm injection in a sector with no existing
-                  ephemeris is run through scan, multi-duration refinement, the SNR cut, the background check,
-                  existing-ephemeris matching, residual and centroid flags and classification; background sites are
-                  counted before any detection cut and independent of the peak scan (still using the same detrending
-                  and local-depth thresholds); a pre-existing injected dip probes the background gate; and the tests
-                  plus a browser reload compare payload and ranked candidate fields before and after reload. The
-                  payload flag covers only the strong-injection and background-gate probes; reload determinism is a
-                  test and a manual browser check, not part of that flag.
+                  background count must not become zero through a filtering bug; stored scores must match a fresh
+                  recompute for every candidate; multi-sector checks must not count one event twice and must report a
+                  missing expected sector as missing, not as no support; and a payload write must not drop a candidate
+                  or change its evidence. Fixes: a strong 5000 ppm injection in a sector with no existing ephemeris is
+                  run through scan, multi-duration refinement, the SNR cut, the background check, existing-ephemeris
+                  matching, residual and centroid flags and classification; background sites are counted before any
+                  detection cut and independent of the peak scan (still using the same detrending and local-depth
+                  thresholds); a pre-existing injected dip probes the background gate; every ranking row is recomputed
+                  from candidate fields and compared with stored scores, ranges and reasons; an evidence fingerprint
+                  (SHA-256 of every candidate field except derived ranking fields), a pre-write snapshot of the
+                  candidate set, evidence, events, counts and ranking, and internal count checks run before every
+                  payload write, which refuses a dropped candidate or changed evidence, events or counts; multi-sector
+                  matching skips duplicate sector and mid-time rows, derives expected sectors for flagged stars from
+                  `sectors_used` plus `extension.extra_sectors_expected`, and carries explicit `missing_sectors` plus a
+                  `single_sector_missing_data` support value; and the sensitivity pass records its alternatives and
+                  keeps the baseline unless background counts do not rise and 300–1200 ppm recovery improves (all five
+                  variants were rejected this round; an accepted variant would need separate wiring into the search).
+                  The payload flag covers only the strong-injection and background-gate probes; score recompute, write
+                  guard, multi-sector dedupe and reload determinism are checked by the tests.
                 </p>
                 <p className="mt-3 text-xs leading-relaxed text-mist-400">
                   {lsIntegrity
                     ? `Probe result: strong injection ${lsIntegrity.strong_injection_probe.n_found}/${lsIntegrity.strong_injection_probe.n_probes} found in Sector ${lsIntegrity.strong_injection_probe.sector ?? "—"} (TIC ${lsIntegrity.strong_injection_probe.tic ?? "—"}); background gate ${lsIntegrity.background_gate_probe.passed ? "passed" : "failed"}; overall ${lsIntegrity.passed ? "passed" : "failed"}.`
                     : "Probe result is unavailable in this build."}
                 </p>
+                {longSearch?.validation?.sensitivity_pass && (
+                  <p className="mt-2 text-xs leading-relaxed text-mist-400">
+                    Sensitivity pass: selected {longSearch.validation.sensitivity_pass.selected}. Variants:{" "}
+                    {longSearch.validation.sensitivity_pass.variants.map((v) => `${v.name} (${v.decision}: ${v.reason})`).join("; ")}.
+                    A variant is kept only if its background count and background sites do not rise at any tested
+                    depth, 300–1200 ppm recovery does not fall, and it raises recovery at one of those depths.
+                  </p>
+                )}
                 {lsIntegrity && (
                   <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
                     Could not test: {lsIntegrity.not_tested.join(" ")}
                   </p>
                 )}
+                <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
+                  Could not test in the data-integrity pass: the write guard checks candidates, evidence, events and
+                  counts inside one process, not a crash or disk failure during the write, and it cannot detect a
+                  candidate missing before its snapshot (upstream data loss); multi-sector dedupe and expected-sector
+                  reporting are tested on synthetic rows because the canonical cache has every expected sector and no
+                  duplicate event; the phone-width browser test checks the ranking panel layout and score range, not
+                  every page, and the viewer chart has no automated browser test; and the sensitivity pass runs on the
+                  same 10 pinned sectors and injection grid, so it does not cover other noise levels or real transits
+                  of different shapes.
+                </p>
               </div>
             </div>
           </div>
@@ -1497,9 +1539,7 @@ python3 -m venv .venv
 .venv/bin/python -m oso pixel
 #    single-transit and long-period search over all cached 2-minute sectors:
 .venv/bin/python -m oso longsearch
-#    single-event pixel-level check at the unmatched candidate epoch (uses the TPF cache):
-.venv/bin/python -m oso pixel-event
-#    global period-alias and harmonic search for inconsistent signals:
+#        single-event pixel-level check for both single-transit candidates (uses the TPF cache): .venv/bin/python -m oso pixel-event #    interactive viewer payloads for ranked single-transit candidates: .venv/bin/python -m oso eventviewer #    global period-alias and harmonic search for inconsistent signals:
 .venv/bin/python -m oso aliassearch
 #    follow-up dossiers for the planet candidates (--start gives a reproducible window):
 .venv/bin/python -m oso dossier --start 2026-12-30T00:00:00Z

@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from . import aliassearch, config, dossiers, extension, longsearch, pixel, pipeline, report, validate
+from . import aliassearch, config, dossiers, eventviewer, extension, longsearch, pixel, pipeline, report, validate
 
 log = logging.getLogger("oso")
 
@@ -121,6 +121,20 @@ def cmd_dossier(args: argparse.Namespace) -> None:
         )
 
 
+def cmd_eventviewer(args: argparse.Namespace) -> None:
+    t0 = time.time()
+    try:
+        payload = eventviewer.run_event_viewer(force=args.force)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+    counts = payload.get("counts") or {}
+    log.info(
+        "Event viewer finished in %.0f s: %d ranked single transits, %d viewers (%d with pixel check)",
+        time.time() - t0, counts.get("n_ranked_single_transits", 0),
+        counts.get("n_viewers", 0), counts.get("n_with_pixel_check", 0),
+    )
+
+
 def cmd_pixel(args: argparse.Namespace) -> None:
     t0 = time.time()
     try:
@@ -222,6 +236,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_dossier)
 
+    p = sub.add_parser(
+        "eventviewer",
+        help="export interactive single-event viewer data for ranked single-transit candidates",
+    )
+    p.add_argument("--force", action="store_true", help="recompute even if single_event_viewer.json exists")
+    p.set_defaults(func=cmd_eventviewer)
+
     p = sub.add_parser("pixel", help="pixel-level TPF difference-image check for planet candidates")
     p.add_argument("--id", default=None, help="only this OSO id (e.g. OSO-001); comma-separated ids allowed")
     p.add_argument("--limit", type=int, default=None, help="limit candidates (debugging)")
@@ -236,7 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="replace the existing single-event pixel file instead of merging")
     p.set_defaults(func=cmd_pixel_event)
 
-    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, aliassearch, dossier")
+    p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=None)
@@ -259,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
         validate.run_validation(config.DEFAULT_CONFIG)
         pipeline.build_and_write_report(config.DEFAULT_CONFIG)
         longsearch.run_longsearch(force=args.force, validate=True)
+        pixel.run_single_event_pixel_checks(force=args.force)
+        eventviewer.run_event_viewer(force=args.force)
         aliassearch.run_aliassearch(force=args.force)
         dossiers.run_dossiers()
         ok = [v for v in vetted if v.get("status") == "ok"]
