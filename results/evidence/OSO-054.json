@@ -1,0 +1,390 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-054",
+  "tic": 93240259,
+  "label": "inconsistent_signal",
+  "confidence": "low",
+  "status": "ok",
+  "reason": "Signal is not a consistent, transit-shaped dip across epochs or sectors; it may be stellar variability, a blend, or a systematic.",
+  "survey_snr": 15.260659201189485,
+  "survey_reason": "bls",
+  "flags": [
+   {
+    "code": "phase_curve_modulation",
+    "severity": "warning",
+    "detail": "Out-of-transit folded light curve varies by half-range 44 ppm (68% of the transit depth, 10.8 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline"
+   },
+   {
+    "code": "secondary_eclipse_scan",
+    "severity": "warning",
+    "detail": "Deepest off-primary dip 5.9 sigma at phase 0.614870349260913 (depth ratio 0.37; phase-scan look-elsewhere)"
+   },
+   {
+    "code": "inconsistent_transit_depths",
+    "severity": "hard",
+    "detail": "Transit depths vary between epochs (reduced chi2 7.7, RMS scatter 156% of the mean)"
+   },
+   {
+    "code": "sector_inconsistent",
+    "severity": "hard",
+    "detail": "Transit depth differs between sectors 109 and 33 (154 vs 19 ppm, 5.7 sigma)"
+   }
+  ]
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-054",
+   "tic": 93240259,
+   "ra_deg": 85.8374,
+   "dec_deg": -20.1893
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    6,
+    32,
+    33,
+    98,
+    107,
+    108,
+    109
+   ],
+   "pixel_checked": []
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000093240259-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000093240259-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [],
+   "unresolved_light_curve_sectors": [
+    6,
+    32,
+    33,
+    98,
+    107
+   ]
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": [
+   "inputs.file_names.light_curves.sector_6",
+   "inputs.file_names.light_curves.sector_32",
+   "inputs.file_names.light_curves.sector_33",
+   "inputs.file_names.light_curves.sector_98",
+   "inputs.file_names.light_curves.sector_107"
+  ]
+ },
+ "light_curve_summary": {
+  "status": "recorded",
+  "signal": {
+   "period_days": 2.283575679122833,
+   "t0": 1470.317426224349,
+   "duration_hours": 4.6656,
+   "depth_ppm": 98.3208894441757,
+   "depth_err_ppm": 6.368129177889948,
+   "bls_depth_ppm": 64.80998719632164,
+   "snr": 14.578235230775155,
+   "n_transits": 76,
+   "n_odd": 41,
+   "n_even": 35,
+   "odd_depth_ppm": 94.80365759987852,
+   "even_depth_ppm": 102.64945302191671,
+   "odd_even_sigma": 0.612717852186647,
+   "odd_even_fraction": 0.07979784831475575,
+   "depth_chi2_red": 7.701105336517171,
+   "shape_depth_ratio": 1.1577557878093665,
+   "amplitude_ppm": 181.3608000411922,
+   "power": 0.16788885399755218,
+   "fap": 6.204454267629807e-55
+  },
+  "shape": {
+   "flat_frac": 0.32285585749300666,
+   "ingress_frac": 0.33857207125349664,
+   "rchi2": 1.056372312783027,
+   "t14_days": 0.31777841985904687,
+   "depth": 0.00011383157881655927,
+   "n_points": 23996
+  },
+  "secondary": {
+   "phase": 0.614870349260913,
+   "snr": 5.887203572736812,
+   "snr_half": -2.2462551901207055,
+   "depth": 3.6729902451793226e-05,
+   "depth_half": -1.3794172124001188e-05
+  },
+  "centroid": {
+   "significance": 3.5584991417538707,
+   "dx": -2.7706763170145828e-05,
+   "dy": 0.00014106013049785483
+  },
+  "keplerian": {
+   "duration_ratio": 1.3944033333669552,
+   "a_over_rstar": 5.601781938624489,
+   "expected_t14_days": 0.1394144687897423,
+   "observed_t14_days": 0.19440000000000002
+  },
+  "ls": {
+   "period": 0.7663062213387702,
+   "power": 0.16788885399755218,
+   "fap": 6.204454267629807e-55,
+   "amplitude_ppm": 181.3608000411922,
+   "n_bins": 1478,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 2877.00524287863,
+  "n_points": 119462,
+  "per_sector": [
+   {
+    "sector": 6,
+    "n_clean": 14625,
+    "raw_scatter_ppm": 412.65820558513605,
+    "flat_scatter_ppm": 399.9959915168836,
+    "baseline_days": 21.771925238394715
+   },
+   {
+    "sector": 32,
+    "n_clean": 17493,
+    "raw_scatter_ppm": 454.5445669097036,
+    "flat_scatter_ppm": 403.6850308954954,
+    "baseline_days": 25.830941454331878
+   },
+   {
+    "sector": 33,
+    "n_clean": 17456,
+    "raw_scatter_ppm": 435.6122088187576,
+    "flat_scatter_ppm": 405.5148451476283,
+    "baseline_days": 25.83838646388631
+   },
+   {
+    "sector": 98,
+    "n_clean": 27118,
+    "raw_scatter_ppm": 628.8304522379472,
+    "flat_scatter_ppm": 469.239081224564,
+    "baseline_days": 57.37280057476937
+   },
+   {
+    "sector": 107,
+    "n_clean": 15036,
+    "raw_scatter_ppm": 482.3020376373684,
+    "flat_scatter_ppm": 444.73863860774503,
+    "baseline_days": 26.250322374638017
+   },
+   {
+    "sector": 108,
+    "n_clean": 13711,
+    "raw_scatter_ppm": 463.03431957675843,
+    "flat_scatter_ppm": 401.43488685219864,
+    "baseline_days": 27.354704867952023
+   },
+   {
+    "sector": 109,
+    "n_clean": 14023,
+    "raw_scatter_ppm": 477.0984720751234,
+    "flat_scatter_ppm": 413.28104945914396,
+    "baseline_days": 26.716904666022856
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 6, 32, 33, 98, 107, 108, 109 (MAST); extended baseline with all public SPOC 2-minute sectors available for this star (5 extra sector(s))",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": []
+ },
+ "pixel_check": {
+  "status": "missing",
+  "source_payload": null,
+  "verdict": null,
+  "check_status": null,
+  "label": null,
+  "confidence": null,
+  "amplitude_ppm": null,
+  "amplitude_err_ppm": null,
+  "amplitude_snr": null,
+  "offset_px": null,
+  "offset_err_px": null,
+  "offset_arcsec": null,
+  "offset_snr": null,
+  "n_sectors": null,
+  "n_sectors_used": null,
+  "n_transits": null,
+  "quality_policy": null,
+  "flags": [],
+  "thresholds": {
+   "detection_snr_min": null,
+   "off_target_snr_min": null,
+   "off_target_min_px": null,
+   "partial_coverage_fraction": null,
+   "in_frac": null,
+   "out_in": null,
+   "out_out": null
+  },
+  "sectors": [],
+  "missing": [
+   "pixel_check"
+  ]
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "inconsistent_signal",
+  "confidence": "low",
+  "reason": "Signal is not a consistent, transit-shaped dip across epochs or sectors; it may be stellar variability, a blend, or a systematic.",
+  "reasons": [
+   "Signal is not a consistent, transit-shaped dip across epochs or sectors; it may be stellar variability, a blend, or a systematic.",
+   "Out-of-transit folded light curve varies by half-range 44 ppm (68% of the transit depth, 10.8 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline",
+   "Deepest off-primary dip 5.9 sigma at phase 0.614870349260913 (depth ratio 0.37; phase-scan look-elsewhere)",
+   "Transit depths vary between epochs (reduced chi2 7.7, RMS scatter 156% of the mean)",
+   "Transit depth differs between sectors 109 and 33 (154 vs 19 ppm, 5.7 sigma)"
+  ],
+  "flags": [
+   {
+    "code": "phase_curve_modulation",
+    "severity": "warning",
+    "detail": "Out-of-transit folded light curve varies by half-range 44 ppm (68% of the transit depth, 10.8 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline"
+   },
+   {
+    "code": "secondary_eclipse_scan",
+    "severity": "warning",
+    "detail": "Deepest off-primary dip 5.9 sigma at phase 0.614870349260913 (depth ratio 0.37; phase-scan look-elsewhere)"
+   },
+   {
+    "code": "inconsistent_transit_depths",
+    "severity": "hard",
+    "detail": "Transit depths vary between epochs (reduced chi2 7.7, RMS scatter 156% of the mean)"
+   },
+   {
+    "code": "sector_inconsistent",
+    "severity": "hard",
+    "detail": "Transit depth differs between sectors 109 and 33 (154 vs 19 ppm, 5.7 sigma)"
+   }
+  ],
+  "survey_snr": 15.260659201189485,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 6,
+   "crowding_ratio_21": 1.1655647374997987e-05,
+   "close_neighbor_risk": false,
+   "risk_reason": null,
+   "target": {
+    "source_id": 2966779995793890560,
+    "ruwe": 0.905,
+    "g_mag": 8.370288,
+    "separation_arcsec": 0.04953113549243225
+   },
+   "neighbors": [
+    {
+     "source_id": 2966780000090663552,
+     "ruwe": 1.174,
+     "g_mag": 20.703947,
+     "delta_g": 12.333658999999999,
+     "separation_arcsec": 19.124888777436407
+    },
+    {
+     "source_id": 2966779931371189248,
+     "ruwe": 1.038,
+     "g_mag": 19.909504,
+     "delta_g": 11.539215999999998,
+     "separation_arcsec": 22.381402945845355
+    },
+    {
+     "source_id": 2966780000092107520,
+     "ruwe": 1.01,
+     "g_mag": 15.766577,
+     "delta_g": 7.3962889999999994,
+     "separation_arcsec": 37.85132330218242
+    },
+    {
+     "source_id": 2966779892714977792,
+     "ruwe": 0.993,
+     "g_mag": 19.37848,
+     "delta_g": 11.008192,
+     "separation_arcsec": 38.87624277942955
+    },
+    {
+     "source_id": 2966779823995500544,
+     "ruwe": 0.994,
+     "g_mag": 18.037937,
+     "delta_g": 9.667648999999999,
+     "separation_arcsec": 39.91554655236919
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=93240259",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "inputs.file_names.light_curves.sector_6",
+  "inputs.file_names.light_curves.sector_32",
+  "inputs.file_names.light_curves.sector_33",
+  "inputs.file_names.light_curves.sector_98",
+  "inputs.file_names.light_curves.sector_107",
+  "pixel_check"
+ ]
+}

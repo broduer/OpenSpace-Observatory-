@@ -668,6 +668,124 @@ try {
   check((await page.getByTestId("review-planet-confirmation").innerText()).trim() === "false",
     "corrupt TPF entry rendered planet_confirmation true");
 
+  // Candidate page: "what would qualify" panel uses stored rule data.
+  await page.unroute("**/data/review_queue.json");
+  const queuePayload = await page.evaluate(async () => {
+    const res = await fetch("/data/review_queue.json");
+    if (!res.ok) throw new Error(`review queue fetch failed: ${res.status}`);
+    return res.json();
+  });
+  await page.goto(`${baseUrl}/candidates/OSO-001`, { waitUntil: "networkidle" });
+  const qualifyPanel = page.getByTestId("what-would-qualify");
+  await qualifyPanel.scrollIntoViewIfNeeded();
+  await qualifyPanel.waitFor({ state: "visible" });
+  const qualifyRule = await page.getByTestId("qualify-rule-text").innerText();
+  check(/secondlook\.json/.test(qualifyRule) && /single_transit_candidate/.test(qualifyRule)
+    && /review_queue\.json/.test(qualifyRule), `qualify rule text lacks documented rule: ${qualifyRule}`);
+  check((await page.getByTestId("qualify-queue-entries").innerText()).trim() === String(queuePayload.counts.n_entries),
+    "qualify panel queue entry count does not match stored review_queue.json");
+  check((await page.getByTestId("qualify-queue-single").innerText()).trim() === String(queuePayload.counts.n_single_transit_candidates),
+    "qualify panel queue single-transit count does not match stored review_queue.json");
+  check((await page.getByTestId("qualify-new-dips").innerText()).trim() === String(secondPayload.unflagged_search.n_new_events_vs_canonical),
+    "qualify panel new dip count does not match stored secondlook.json");
+  check((await page.getByTestId("qualify-new-single").innerText()).trim() === String(secondPayload.unflagged_search.n_new_single_transit_candidates),
+    "qualify panel new single-transit count does not match stored secondlook.json");
+  check(await page.getByTestId("qualify-row-OSO-045").isVisible(), "qualify panel lacks the OSO-045 row");
+  check(await page.getByTestId("qualify-row-OSO-273").isVisible(), "qualify panel lacks the OSO-273 row");
+  const row045Text = await page.getByTestId("qualify-row-OSO-045").innerText();
+  const row273Text = await page.getByTestId("qualify-row-OSO-273").innerText();
+  check(row045Text.includes("on_target") && /not a new lower-threshold dip/.test(row045Text),
+    `qualify row OSO-045 lacks stored verdict or shortfall: ${row045Text}`);
+  check(row273Text.includes("off_target") && /not in review_queue\.json/.test(row273Text),
+    `qualify row OSO-273 lacks stored verdict or shortfall: ${row273Text}`);
+  check(/not a promise/i.test(await page.getByTestId("qualify-not-promise").innerText()),
+    "qualify panel does not say it is not a promise");
+  check((await page.locator('a[href="/candidates/OSO-273/evidence"]').count()) === 0,
+    "qualify panel links OSO-273 to a missing evidence page");
+  check((await page.locator('[data-testid="qualify-row-OSO-045"] a[href="/candidates/OSO-045/evidence"]').count()) === 1,
+    "qualify panel lacks the OSO-045 evidence link");
+  check((await page.locator('[data-testid="qualify-row-OSO-273"]').innerText()).includes("no candidate evidence page"),
+    "qualify panel does not mark OSO-273 as having no candidate evidence page");
+  const qualifyText = await qualifyPanel.innerText();
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(qualifyText),
+    "qualify panel contains a positive planet-confirmation phrase");
+  const candidateOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+    panelWidth: document.querySelector('[data-testid="what-would-qualify"]')?.scrollWidth ?? 0,
+    panelClientWidth: document.querySelector('[data-testid="what-would-qualify"]')?.clientWidth ?? 0,
+  }));
+  check(candidateOverflow.documentWidth <= candidateOverflow.viewportWidth + 1,
+    `candidate page scrolls sideways at 390 px: ${candidateOverflow.documentWidth} > ${candidateOverflow.viewportWidth}`);
+  check(candidateOverflow.panelWidth <= candidateOverflow.panelClientWidth + 1,
+    `qualify panel scrolls sideways: ${candidateOverflow.panelWidth} > ${candidateOverflow.panelClientWidth}`);
+  const evidenceHref = await page.locator('a[href="/candidates/OSO-001/evidence"]').first().getAttribute("href");
+  check(evidenceHref === "/candidates/OSO-001/evidence", "candidate page lacks the evidence page link");
+  check((await page.locator('a[href="/data/evidence/OSO-001.json"]').count()) > 0,
+    "candidate page lacks the evidence JSON download link");
+
+  // Evidence page: readable sections, download, missing markers and no overflow.
+  await page.goto(`${baseUrl}/candidates/OSO-001/evidence`, { waitUntil: "networkidle" });
+  await page.getByTestId("evidence-page").waitFor({ state: "visible" });
+  const evidenceText = await page.getByTestId("evidence-page").innerText();
+  for (const heading of ["Exact inputs", "Light-curve summary", "Pixel check", "Validation stage and reasons", "Triage notes", "Archive comparison", "Missing markers"]) {
+    check(evidenceText.includes(heading), `evidence page lacks section: ${heading}`);
+  }
+  check(/not a planet confirmation/i.test(evidenceText), "evidence page lacks the not-a-planet-confirmation guard");
+  check(evidenceText.includes("planet_confirmation: false"), "evidence page does not show planet_confirmation: false");
+  check(evidenceText.includes("0c762519") === false, "OSO-001 evidence page shows the wrong TPF checksum block");
+  const o1Packet = await page.evaluate(async () => {
+    const res = await fetch("/data/evidence/OSO-001.json");
+    if (!res.ok) throw new Error(`evidence packet fetch failed: ${res.status}`);
+    return res.json();
+  });
+  const o1Checksum = o1Packet.pixel_check.sectors.find((row) => row.sector === 5)?.tpf_checksum?.sha256;
+  check(Boolean(o1Checksum) && (await page.getByTestId("evidence-pixel").innerText()).includes(o1Checksum),
+    "evidence page does not show the stored OSO-001 TPF checksum");
+  check((await page.getByTestId("evidence-pixel").innerText()).includes("TPF source: cache")
+    || (await page.getByTestId("evidence-pixel").innerText()).includes("TPF source:"),
+    "evidence page pixel section lacks the TPF source");
+  check((await page.getByTestId("evidence-schema-link").getAttribute("href")) === "/data/evidence_packet.schema.json",
+    "evidence page schema link is wrong");
+  const [packetDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("evidence-json-download").click(),
+  ]);
+  check(packetDownload.suggestedFilename() === "OSO-001.json",
+    `evidence JSON download has wrong file name: ${packetDownload.suggestedFilename()}`);
+  const downloadedText = fs.readFileSync(await packetDownload.path(), "utf8");
+  const downloadedPacket = JSON.parse(downloadedText);
+  check(downloadedPacket.planet_confirmation === false && downloadedPacket.schema_version === 1
+    && downloadedPacket.packet_type === "candidate_evidence_packet"
+    && downloadedPacket.candidate.id === "OSO-001", "downloaded evidence packet lost guard or identity fields");
+  check(JSON.stringify(downloadedPacket) === JSON.stringify(o1Packet),
+    "downloaded evidence packet differs from the served JSON");
+  const evidenceOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(evidenceOverflow.documentWidth <= evidenceOverflow.viewportWidth + 1,
+    `evidence page scrolls sideways at 390 px: ${evidenceOverflow.documentWidth} > ${evidenceOverflow.viewportWidth}`);
+  check(!/(planet is confirmed|confirmed as a planet|planet confirmed|confirmed planet candidate|confirmed as an exoplanet)/i.test(evidenceText),
+    "evidence page contains a positive planet-confirmation phrase");
+
+  // Missing pixel check and triage are marked missing / not applicable, never invented.
+  await page.goto(`${baseUrl}/candidates/OSO-010/evidence`, { waitUntil: "networkidle" });
+  await page.getByTestId("evidence-page").waitFor({ state: "visible" });
+  await page.getByTestId("evidence-pixel-missing").waitFor({ state: "visible" });
+  const missingPixelText = await page.getByTestId("evidence-pixel-missing").innerText();
+  check(/missing/i.test(missingPixelText), "missing pixel check is not marked missing");
+  check((await page.getByTestId("evidence-missing").innerText()).includes("pixel_check"),
+    "missing markers do not list pixel_check");
+  const noPixelTriage = await page.getByTestId("evidence-triage").innerText();
+  check(noPixelTriage.includes("not_applicable"), "candidate without queue entry did not show triage not_applicable");
+  const noPixelOverflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+  }));
+  check(noPixelOverflow.documentWidth <= noPixelOverflow.viewportWidth + 1,
+    `missing-evidence page scrolls sideways at 390 px: ${noPixelOverflow.documentWidth} > ${noPixelOverflow.viewportWidth}`);
+
   check(pageErrors.length === 0, `page errors: ${pageErrors.join("; ")}`);
 
   console.log(`phone ranking test passed: ${ranking.length} candidates at ${WIDTH}x${HEIGHT}, no horizontal overflow; changes and review pages checked`);

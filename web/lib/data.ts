@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { HISTORY_HASHED_PAYLOADS, MANIFEST_BUNDLE_PAYLOADS, PAYLOAD_RULES, checkPayload } from "./payloadVersion";
 import { comparePayloadHashes } from "./historyAlert";
+import { importEvidencePacket, type EvidencePacket } from "./evidence";
 import type {
   AliasSearchPayload,
   Candidate,
@@ -335,6 +336,23 @@ export function getPixelCandidate(id: string): PixelCandidate | null {
   const payload = getPixelCheck();
   if (!payload) return null;
   return payload.candidates.find((c) => c.id.toLowerCase() === id.toLowerCase()) ?? null;
+}
+
+export function getEvidencePacket(id: string): EvidencePacket | null {
+  const normalized = id.trim().toUpperCase();
+  if (!/^OSO-[0-9]{3}$/.test(normalized)) return null;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(dataPath(`evidence/${normalized}.json`), "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const packet = importEvidencePacket(raw);
+    return packet.candidate.id.toUpperCase() === normalized ? packet : null;
+  } catch {
+    return null;
+  }
 }
 
 export function getCandidate(id: string): Candidate | null {

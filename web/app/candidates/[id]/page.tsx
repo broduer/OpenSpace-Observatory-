@@ -1,9 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getAliasSearch, getCandidate, getCandidateIds, getCandidatePayload, getDossiers, getPixelCandidate } from "@/lib/data";
+import {
+  getAliasSearch,
+  getCandidate,
+  getCandidateIds,
+  getCandidatePayload,
+  getDossiers,
+  getEvidencePacket,
+  getLongSearch,
+  getPixelCandidate,
+  getReviewQueue,
+  getSecondLook,
+  getSingleEventPixel,
+} from "@/lib/data";
 import { LightCurveChart } from "@/components/LightCurveChart";
 import { PixelCheckDetail } from "@/components/PixelCheck";
+import { WhatWouldQualify } from "@/components/WhatWouldQualify";
+import { buildWhatWouldQualify } from "@/lib/evidence";
 import {
   aliasRelationLabel,
   cx,
@@ -434,6 +448,16 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
 
   const payload = getCandidatePayload();
   const pixel = getPixelCandidate(c.id);
+  const evidencePacket = getEvidencePacket(c.id);
+  const qualify = buildWhatWouldQualify({
+    longsearch: getLongSearch(),
+    secondlook: getSecondLook(),
+    reviewQueue: getReviewQueue(),
+    singleEventPixel: getSingleEventPixel(),
+    candidates: payload?.candidates ?? [],
+    candidateId: c.id,
+    availableEvidenceIds: (payload?.candidates ?? []).map((item) => item.id),
+  });
   const alias = getAliasSearch()?.stars.find((s) => s.id === c.id) ?? null;
   const dossierPayload = getDossiers();
   const dossier =
@@ -1118,10 +1142,27 @@ export default async function CandidatePage({ params }: { params: Promise<{ id: 
             </ol>
           </section>
 
+          {/* What would qualify */}
+          {qualify && <WhatWouldQualify view={qualify} />}
+
           {/* Data links */}
           <section className="rounded-2xl border hairline p-5 text-xs text-mist-400 sm:p-6">
             <p className="font-semibold text-mist-200">Data for this target</p>
             <ul className="mt-2 space-y-1.5">
+              {evidencePacket && (
+                <li>
+                  <Link href={`/candidates/${c.id}/evidence`} className="link-underline">
+                    Evidence packet (readable page)
+                  </Link>
+                </li>
+              )}
+              {evidencePacket && (
+                <li>
+                  <a href={`/data/evidence/${c.id}.json`} download className="link-underline">
+                    Evidence packet (JSON download)
+                  </a>
+                </li>
+              )}
               <li>
                 <a href="/data/candidates.csv" className="link-underline">Candidate table (CSV)</a>
               </li>

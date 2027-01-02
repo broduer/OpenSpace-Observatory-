@@ -1,0 +1,484 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-073",
+  "tic": 143350469,
+  "label": "known_object",
+  "confidence": "known",
+  "status": "ok",
+  "reason": "Target matches a known variable/eclipsing star in VSX, ASAS-SN or Gaia DR3.",
+  "survey_snr": 337.17434610250297,
+  "survey_reason": "bls",
+  "flags": [
+   {
+    "code": "known_vsx",
+    "severity": "hard",
+    "detail": "AAVSO VSX match within 8 arcsec: ASAS J052919-1617.3 (EA/RS), Gaia DR3 2971766457119024896 (ROT)"
+   },
+   {
+    "code": "known_asassn",
+    "severity": "hard",
+    "detail": "ASAS-SN variable within 8 arcsec or same TIC: J052919.32-161717.8 (EA)"
+   },
+   {
+    "code": "known_gaia_eb",
+    "severity": "hard",
+    "detail": "Gaia DR3 classifies the source as an eclipsing/variable star (ECL)"
+   },
+   {
+    "code": "deep_transit",
+    "severity": "hard",
+    "detail": "Depth 40.86% exceeds the 3% planet-candidate limit"
+   },
+   {
+    "code": "large_implied_radius",
+    "severity": "hard",
+    "detail": "Implied radius 7.24 R_jup exceeds 2.5 R_jup"
+   },
+   {
+    "code": "secondary_eclipse",
+    "severity": "hard",
+    "detail": "Secondary dip at phase 0.5: 1925.3 sigma, depth ratio 0.65"
+   },
+   {
+    "code": "phase_curve_modulation",
+    "severity": "warning",
+    "detail": "Out-of-transit folded light curve varies by half-range 135905 ppm (38% of the transit depth, 217.6 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline"
+   },
+   {
+    "code": "v_shaped",
+    "severity": "hard",
+    "detail": "Trapezoid fit is V-shaped (ingress fraction 0.47 > 0.38)"
+   },
+   {
+    "code": "depth_scatter",
+    "severity": "warning",
+    "detail": "Transit depths vary moderately (reduced chi2 148.0)"
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 198.5 sigma, but the fitted offset is only 8.10 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   },
+   {
+    "code": "close_bright_neighbor",
+    "severity": "hard",
+    "detail": "Bright Gaia neighbour inside the aperture: neighbour Gaia DR3 2971766457119024896 at 2.9 arcsec, delta_G=0.83"
+   },
+   {
+    "code": "crowded_aperture",
+    "severity": "warning",
+    "detail": "Gaia neighbours contribute ~47% of the target's G-band flux within 21 arcsec"
+   }
+  ]
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-073",
+   "tic": 143350469,
+   "ra_deg": 82.3307,
+   "dec_deg": -16.2884
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    5,
+    98,
+    107,
+    108,
+    109
+   ],
+   "pixel_checked": []
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000143350469-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000143350469-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [],
+   "unresolved_light_curve_sectors": [
+    5,
+    98,
+    107
+   ]
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": [
+   "inputs.file_names.light_curves.sector_5",
+   "inputs.file_names.light_curves.sector_98",
+   "inputs.file_names.light_curves.sector_107"
+  ]
+ },
+ "light_curve_summary": {
+  "status": "recorded",
+  "signal": {
+   "period_days": 0.6608520470652869,
+   "t0": 1438.6188519467994,
+   "duration_hours": 1.44,
+   "depth_ppm": 408618.4983281428,
+   "depth_err_ppm": 114.21130674911768,
+   "bls_depth_ppm": 360052.1002713431,
+   "snr": 994.1370595581263,
+   "n_transits": 188,
+   "n_odd": 95,
+   "n_even": 93,
+   "odd_depth_ppm": 411223.3413918009,
+   "even_depth_ppm": 405975.34021961485,
+   "odd_even_sigma": 22.974351020304493,
+   "odd_even_fraction": 0.012843278494875227,
+   "depth_chi2_red": 148.01418124061044,
+   "shape_depth_ratio": 1.3195542248913412,
+   "amplitude_ppm": 130436.77076127725,
+   "power": 0.5096603759991292,
+   "fap": 1.5813218105093646e-202
+  },
+  "shape": {
+   "flat_frac": 0.06865149109119249,
+   "ingress_frac": 0.46567425445440375,
+   "rchi2": 0.3680754504255949,
+   "t14_days": 0.09187559386824101,
+   "depth": 0.5391942658376563,
+   "n_points": 23994
+  },
+  "secondary": {
+   "phase": 0.46966441121413216,
+   "snr": 2353.346946318331,
+   "snr_half": 1925.2515854714197,
+   "depth": 0.18889782766026247,
+   "depth_half": 0.2655920309736485
+  },
+  "centroid": {
+   "significance": 198.52425975232254,
+   "dx": -0.0025322419121462793,
+   "dy": -0.00769018250543178
+  },
+  "keplerian": {
+   "duration_ratio": 0.6563125573632795,
+   "a_over_rstar": 2.5790970208764814,
+   "expected_t14_days": 0.0914198567844696,
+   "observed_t14_days": 0.06
+  },
+  "ls": {
+   "period": 0.3303374715483696,
+   "power": 0.5096603759991292,
+   "fap": 1.5813218105093646e-202,
+   "amplitude_ppm": 130436.77076127725,
+   "n_bins": 1339,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 2907.1850268787402,
+  "n_points": 85833,
+  "per_sector": [
+   {
+    "sector": 5,
+    "n_clean": 17141,
+    "raw_scatter_ppm": 21906.02470545841,
+    "flat_scatter_ppm": 27651.966802578852,
+    "baseline_days": 25.56435789378702
+   },
+   {
+    "sector": 98,
+    "n_clean": 28227,
+    "raw_scatter_ppm": 41628.85938735081,
+    "flat_scatter_ppm": 35486.556806169356,
+    "baseline_days": 57.3725315850611
+   },
+   {
+    "sector": 107,
+    "n_clean": 14524,
+    "raw_scatter_ppm": 31316.086681713456,
+    "flat_scatter_ppm": 21959.47272546129,
+    "baseline_days": 25.836569417112514
+   },
+   {
+    "sector": 108,
+    "n_clean": 13318,
+    "raw_scatter_ppm": 30185.828256400528,
+    "flat_scatter_ppm": 29176.46165532575,
+    "baseline_days": 24.75879316728151
+   },
+   {
+    "sector": 109,
+    "n_clean": 12623,
+    "raw_scatter_ppm": 29721.162166696093,
+    "flat_scatter_ppm": 33241.99525143302,
+    "baseline_days": 26.716930573787067
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 5, 98, 107, 108, 109 (MAST); extended baseline with all public SPOC 2-minute sectors available for this star (3 extra sector(s))",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": []
+ },
+ "pixel_check": {
+  "status": "missing",
+  "source_payload": null,
+  "verdict": null,
+  "check_status": null,
+  "label": null,
+  "confidence": null,
+  "amplitude_ppm": null,
+  "amplitude_err_ppm": null,
+  "amplitude_snr": null,
+  "offset_px": null,
+  "offset_err_px": null,
+  "offset_arcsec": null,
+  "offset_snr": null,
+  "n_sectors": null,
+  "n_sectors_used": null,
+  "n_transits": null,
+  "quality_policy": null,
+  "flags": [],
+  "thresholds": {
+   "detection_snr_min": null,
+   "off_target_snr_min": null,
+   "off_target_min_px": null,
+   "partial_coverage_fraction": null,
+   "in_frac": null,
+   "out_in": null,
+   "out_out": null
+  },
+  "sectors": [],
+  "missing": [
+   "pixel_check"
+  ]
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "known_object",
+  "confidence": "known",
+  "reason": "Target matches a known variable/eclipsing star in VSX, ASAS-SN or Gaia DR3.",
+  "reasons": [
+   "Target matches a known variable/eclipsing star in VSX, ASAS-SN or Gaia DR3.",
+   "AAVSO VSX match within 8 arcsec: ASAS J052919-1617.3 (EA/RS), Gaia DR3 2971766457119024896 (ROT)",
+   "ASAS-SN variable within 8 arcsec or same TIC: J052919.32-161717.8 (EA)",
+   "Gaia DR3 classifies the source as an eclipsing/variable star (ECL)",
+   "Depth 40.86% exceeds the 3% planet-candidate limit",
+   "Implied radius 7.24 R_jup exceeds 2.5 R_jup",
+   "Secondary dip at phase 0.5: 1925.3 sigma, depth ratio 0.65",
+   "Out-of-transit folded light curve varies by half-range 135905 ppm (38% of the transit depth, 217.6 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline",
+   "Trapezoid fit is V-shaped (ingress fraction 0.47 > 0.38)",
+   "Transit depths vary moderately (reduced chi2 148.0)",
+   "Centroid-shift significance is 198.5 sigma, but the fitted offset is only 8.10 millipixels (< 0.02 px); a mild blend warning, not a blend flag",
+   "Bright Gaia neighbour inside the aperture: neighbour Gaia DR3 2971766457119024896 at 2.9 arcsec, delta_G=0.83",
+   "Gaia neighbours contribute ~47% of the target's G-band flux within 21 arcsec"
+  ],
+  "flags": [
+   {
+    "code": "known_vsx",
+    "severity": "hard",
+    "detail": "AAVSO VSX match within 8 arcsec: ASAS J052919-1617.3 (EA/RS), Gaia DR3 2971766457119024896 (ROT)"
+   },
+   {
+    "code": "known_asassn",
+    "severity": "hard",
+    "detail": "ASAS-SN variable within 8 arcsec or same TIC: J052919.32-161717.8 (EA)"
+   },
+   {
+    "code": "known_gaia_eb",
+    "severity": "hard",
+    "detail": "Gaia DR3 classifies the source as an eclipsing/variable star (ECL)"
+   },
+   {
+    "code": "deep_transit",
+    "severity": "hard",
+    "detail": "Depth 40.86% exceeds the 3% planet-candidate limit"
+   },
+   {
+    "code": "large_implied_radius",
+    "severity": "hard",
+    "detail": "Implied radius 7.24 R_jup exceeds 2.5 R_jup"
+   },
+   {
+    "code": "secondary_eclipse",
+    "severity": "hard",
+    "detail": "Secondary dip at phase 0.5: 1925.3 sigma, depth ratio 0.65"
+   },
+   {
+    "code": "phase_curve_modulation",
+    "severity": "warning",
+    "detail": "Out-of-transit folded light curve varies by half-range 135905 ppm (38% of the transit depth, 217.6 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline"
+   },
+   {
+    "code": "v_shaped",
+    "severity": "hard",
+    "detail": "Trapezoid fit is V-shaped (ingress fraction 0.47 > 0.38)"
+   },
+   {
+    "code": "depth_scatter",
+    "severity": "warning",
+    "detail": "Transit depths vary moderately (reduced chi2 148.0)"
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 198.5 sigma, but the fitted offset is only 8.10 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   },
+   {
+    "code": "close_bright_neighbor",
+    "severity": "hard",
+    "detail": "Bright Gaia neighbour inside the aperture: neighbour Gaia DR3 2971766457119024896 at 2.9 arcsec, delta_G=0.83"
+   },
+   {
+    "code": "crowded_aperture",
+    "severity": "warning",
+    "detail": "Gaia neighbours contribute ~47% of the target's G-band flux within 21 arcsec"
+   }
+  ],
+  "survey_snr": 337.17434610250297,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 2,
+   "matches": [
+    {
+     "name": "ASAS J052919-1617.3",
+     "type": "EA/RS",
+     "period_days": 0.660855,
+     "max_mag": 11.252,
+     "min_mag": 0.191,
+     "separation_arcsec": 0.834651947274139
+    },
+    {
+     "name": "Gaia DR3 2971766457119024896",
+     "type": "ROT",
+     "period_days": null,
+     "max_mag": 12.08,
+     "min_mag": 12.1,
+     "separation_arcsec": 2.479120008763399
+    }
+   ]
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 1,
+   "matches": [
+    {
+     "name": "J052919.32-161717.8",
+     "type": "EA",
+     "period_days": 0.66085,
+     "amplitude_mag": 0.47,
+     "vmag": 11.15,
+     "tic": 143350469,
+     "tic_match": true,
+     "separation_arcsec": 0.8266756042115155
+    }
+   ]
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 6,
+   "crowding_ratio_21": 0.46827667037935267,
+   "close_neighbor_risk": true,
+   "risk_reason": "neighbour Gaia DR3 2971766457119024896 at 2.9 arcsec, delta_G=0.83",
+   "target": {
+    "source_id": 2971766457120866176,
+    "ruwe": 0.999,
+    "g_mag": 11.253936,
+    "separation_arcsec": 0.3409272840578311
+   },
+   "neighbors": [
+    {
+     "source_id": 2971766457119024896,
+     "ruwe": 1.164,
+     "g_mag": 12.085403,
+     "delta_g": 0.831467,
+     "separation_arcsec": 2.911075563125429
+    },
+    {
+     "source_id": 2971766452825537408,
+     "ruwe": 2.138,
+     "g_mag": 17.451342,
+     "delta_g": 6.197406000000001,
+     "separation_arcsec": 10.284312575768457
+    },
+    {
+     "source_id": 2971766388401389568,
+     "ruwe": 1.009,
+     "g_mag": 16.443556,
+     "delta_g": 5.1896200000000015,
+     "separation_arcsec": 33.28925893887995
+    },
+    {
+     "source_id": 2971766418465771008,
+     "ruwe": 1.068,
+     "g_mag": 19.25294,
+     "delta_g": 7.999003999999999,
+     "separation_arcsec": 36.34850117042662
+    },
+    {
+     "source_id": 2971766560200081152,
+     "ruwe": 1.054,
+     "g_mag": 18.127552,
+     "delta_g": 6.873616000000002,
+     "separation_arcsec": 36.721902599153786
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=143350469",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "inputs.file_names.light_curves.sector_5",
+  "inputs.file_names.light_curves.sector_98",
+  "inputs.file_names.light_curves.sector_107",
+  "pixel_check"
+ ]
+}

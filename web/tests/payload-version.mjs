@@ -1,10 +1,15 @@
 // Node test for payload schema/version checks. Run with `npm run test:payloads`.
+import assert from "node:assert";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HISTORY_HASHED_PAYLOADS, MANIFEST_BUNDLE_PAYLOADS, PAYLOAD_RULES, checkPayload, checkPayloadText } from "../lib/payloadVersion.ts";
 import { comparePayloadHashes } from "../lib/historyAlert.ts";
+import {
+  buildWhatWouldQualify, exportEvidencePacket, importEvidencePacket, validateEvidencePacket,
+  WHAT_WOULD_QUALIFY_NOT_PROMISE, WHAT_WOULD_QUALIFY_RULE,
+} from "../lib/evidence.ts";
 import {
   TRIAGE_STATUSES, buildTriageExport, csvSafe, defaultTriageState, hasConfirmationClaim,
   inspectConfirmationClaims, sanitizeTriageNote, sanitizeTriageState,
@@ -342,6 +347,183 @@ check("triage CSV prefixes formula-leading note", triageCsv.includes("'=HYPERLIN
   && csvSafe("-1") === "'-1" && csvSafe(" =2+2") === "' =2+2");
 check("triage export guard text has no positive claim",
   !/\bconfirmed\b|planet confirmed|confirmed planet/i.test(buildTriageExport(triageQueue, cleared).guard_text));
+
+// --- Evidence packets, schema copies and "what would qualify" helper ---
+const repoRoot = path.resolve(root, "..");
+const schemaCopies = [
+  path.join(repoRoot, "docs", "evidence_packet.schema.json"),
+  path.join(root, "lib", "evidence_packet.schema.json"),
+  path.join(dataDir, "evidence_packet.schema.json"),
+];
+const schemaTexts = schemaCopies.map((file) => fs.readFileSync(file, "utf8"));
+check("evidence schema copies are identical",
+  schemaTexts.every((text) => text === schemaTexts[0]) && JSON.parse(schemaTexts[0]).additionalProperties === false);
+
+const candidateIds = JSON.parse(fs.readFileSync(path.join(dataDir, "candidates.json"), "utf8")).candidates.map((c) => c.id);
+const evidenceDir = path.join(dataDir, "evidence");
+const evidenceFiles = fs.readdirSync(evidenceDir).filter((name) => /^OSO-[0-9]{3}\.json$/.test(name)).sort();
+check("evidence packets exist for every candidate",
+  evidenceFiles.length === candidateIds.length && candidateIds.every((id) => evidenceFiles.includes(`${id}.json`)));
+let invalidPackets = 0;
+let copyMismatches = 0;
+let truthyFlags = 0;
+const evidenceById = new Map();
+for (const id of candidateIds) {
+  const webFile = path.join(evidenceDir, `${id}.json`);
+  const resultFile = path.join(repoRoot, "results", "evidence", `${id}.json`);
+  const webText = fs.readFileSync(webFile, "utf8");
+  if (!fs.existsSync(resultFile) || fs.readFileSync(resultFile, "utf8") !== webText) copyMismatches += 1;
+  const packet = JSON.parse(webText);
+  evidenceById.set(id, packet);
+  if (validateEvidencePacket(packet).length) invalidPackets += 1;
+  if (packet.planet_confirmation !== false || packet.packet_type !== "candidate_evidence_packet"
+    || packet.schema_version !== 1 || !packet.not_confirmed_note.includes("not a planet confirmation")) truthyFlags += 1;
+}
+check("all evidence packets validate against the strict schema", invalidPackets === 0, `${invalidPackets} invalid`);
+check("evidence results and web copies match", copyMismatches === 0, `${copyMismatches} mismatches`);
+check("all evidence packets keep planet_confirmation false", truthyFlags === 0);
+
+const completePacket = structuredClone(evidenceById.get("OSO-001"));
+check("complete evidence packet passes", validateEvidencePacket(completePacket).length === 0);
+const missingTop = structuredClone(completePacket);
+delete missingTop.inputs.commit;
+const missingTopErrors = validateEvidencePacket(missingTop);
+check("missing required inputs field fails",
+  missingTopErrors.some((error) => error.includes("$.inputs: missing required field 'commit'")));
+const missingNested = structuredClone(completePacket);
+delete missingNested.candidate.tic;
+check("missing required nested field fails",
+  validateEvidencePacket(missingNested).some((error) => error.includes("$.candidate: missing required field 'tic'")));
+const unknownRoot = { ...structuredClone(completePacket), extra_field: true };
+check("unknown root field is rejected",
+  validateEvidencePacket(unknownRoot).some((error) => error === "$: unknown field 'extra_field'"));
+const unknownNested = structuredClone(completePacket);
+unknownNested.pixel_check.extra_field = true;
+check("unknown nested field is rejected",
+  validateEvidencePacket(unknownNested).some((error) => error.includes("$.pixel_check: unknown field 'extra_field'")));
+check("export and re-import preserves every value",
+  assert.deepStrictEqual(importEvidencePacket(exportEvidencePacket(completePacket)), completePacket) === undefined
+  && JSON.stringify(importEvidencePacket(exportEvidencePacket(completePacket))) === JSON.stringify(completePacket));
+let rejectedInvalidExport = false;
+try { exportEvidencePacket(missingTop); } catch (err) { rejectedInvalidExport = /invalid evidence packet/.test(String(err)); }
+check("export rejects an invalid packet", rejectedInvalidExport);
+const integralPacket = structuredClone(completePacket);
+integralPacket.candidate.tic = 1.0;
+check("validator accepts an integral float for an integer field like Python", validateEvidencePacket(integralPacket).length === 0);
+const nanPacket = structuredClone(completePacket);
+nanPacket.candidate.survey_snr = Number.NaN;
+check("validator rejects a non-finite number", validateEvidencePacket(nanPacket).length > 0);
+
+const pixelSidecar = fs.readFileSync(
+  path.join(repoRoot, "data", "cache", "pixel", "raw", "tess2018319095959-s0005-0000000121589312-0125-s_tp.fits.sha256"),
+  "utf8",
+).split(/\s+/)[0];
+const pixelSector5 = completePacket.pixel_check.sectors.find((row) => row.sector === 5);
+check("OSO-001 TPF checksum matches stored sidecar",
+  pixelSector5?.tpf_checksum.status === "recorded" && pixelSector5?.tpf_checksum.sha256 === pixelSidecar);
+const o45 = evidenceById.get("OSO-045");
+check("OSO-045 pixel block matches single_event_pixel.json",
+  o45.pixel_check.source_payload === "single_event_pixel.json"
+  && o45.pixel_check.verdict === "on_target" && o45.pixel_check.sectors[0].sector === 32
+  && o45.pixel_check.sectors[0].tpf_file === "tess2020324010417-s0032-0000000078055898-0200-s_tp.fits"
+  && o45.pixel_check.sectors[0].tpf_checksum.sha256 === "0c762519d64508459d021b65428bfadf2ebd70edb13b8579ca8497249cdb1607");
+const noPixel = evidenceById.get("OSO-010");
+check("candidate without pixel check marks pixel data missing",
+  noPixel.pixel_check.status === "missing" && noPixel.missing.includes("pixel_check"));
+check("triage is not_applicable for a candidate with no queue entry",
+  noPixel.triage.status === "not_applicable" && noPixel.triage.entries.length === 0);
+
+const storedLong = JSON.parse(fs.readFileSync(path.join(dataDir, "longsearch.json"), "utf8"));
+const storedSecond = JSON.parse(fs.readFileSync(path.join(dataDir, "secondlook.json"), "utf8"));
+const storedQueue = JSON.parse(fs.readFileSync(path.join(dataDir, "review_queue.json"), "utf8"));
+const storedPixel = JSON.parse(fs.readFileSync(path.join(dataDir, "single_event_pixel.json"), "utf8"));
+const storedCandidates = JSON.parse(fs.readFileSync(path.join(dataDir, "candidates.json"), "utf8")).candidates;
+const availableEvidenceIds = storedCandidates.map((c) => c.id);
+const qualify = buildWhatWouldQualify({
+  longsearch: storedLong, secondlook: storedSecond, reviewQueue: storedQueue,
+  singleEventPixel: storedPixel, candidates: storedCandidates, candidateId: "OSO-001",
+  availableEvidenceIds,
+});
+const us = storedSecond.unflagged_search;
+check("what-would-qualify view appears when rule data is present", Boolean(qualify));
+check("what-would-qualify numbers come from stored records",
+  qualify.queueEntries === storedQueue.counts.n_entries
+  && qualify.queueSingleTransit === storedQueue.counts.n_single_transit_candidates
+  && qualify.newDips === us.n_new_events_vs_canonical
+  && qualify.newSingleDips === us.n_new_single_transit_candidates
+  && qualify.newDips === us.new_events.length
+  && qualify.queueEntries === storedQueue.entries.length);
+check("what-would-qualify classifications come from stored records",
+  JSON.stringify(qualify.newDipClassifications)
+    === JSON.stringify(Object.entries(us.new_events_by_classification).sort(([a], [b]) => a.localeCompare(b)).map(([classification, count]) => ({ classification, count })))
+  && qualify.queueClassifications.length === 1
+  && qualify.queueClassifications[0].classification === "common_mode_suspect"
+  && qualify.queueClassifications[0].count === storedQueue.entries.length);
+check("what-would-qualify rows match ranked longsearch candidates",
+  qualify.rows.length === storedLong.single_transit_candidates.length
+  && qualify.rows.map((row) => row.id).join(",") === storedLong.single_transit_candidates.map((row) => row.id).join(",")
+  && qualify.rows.every((row) => row.inQueue === false && row.newDipClassification === null));
+const evidenceRow045 = qualify.rows.find((row) => row.id === "OSO-045");
+const evidenceRow273 = qualify.rows.find((row) => row.id === "OSO-273");
+check("what-would-qualify marks evidence links only for candidates with packets",
+  evidenceRow045?.evidenceAvailable === true && evidenceRow273?.evidenceAvailable === false
+  && availableEvidenceIds.includes("OSO-045") && !availableEvidenceIds.includes("OSO-273"));
+const row045 = qualify.rows.find((row) => row.id === "OSO-045");
+const row273 = qualify.rows.find((row) => row.id === "OSO-273");
+check("what-would-qualify shows how ranked candidates fall short",
+  row045?.pixelVerdict === "on_target" && row273?.pixelVerdict === "off_target"
+  && /not a new lower-threshold dip/.test(row045?.shortfall ?? "")
+  && /not in review_queue\.json/.test(row273?.shortfall ?? ""));
+check("what-would-qualify names this candidate from stored label",
+  qualify.thisCandidate?.id === "OSO-001" && qualify.thisCandidate?.label === storedCandidates[0].label
+  && qualify.thisCandidate?.inQueue === false && /no review_queue\.json entry/.test(qualify.thisCandidate?.shortfall ?? ""));
+check("what-would-qualify states the documented rule and says it is not a promise",
+  qualify.ruleText === WHAT_WOULD_QUALIFY_RULE && /secondlook\.json/.test(qualify.ruleText)
+  && /single_transit_candidate/.test(qualify.ruleText) && qualify.notPromise === WHAT_WOULD_QUALIFY_NOT_PROMISE
+  && /not a promise/i.test(qualify.notPromise) && /description of the documented rule/i.test(qualify.notPromise));
+const baseInput = {
+  longsearch: storedLong, secondlook: storedSecond, reviewQueue: storedQueue,
+  singleEventPixel: storedPixel, candidates: storedCandidates, candidateId: "OSO-001",
+  availableEvidenceIds,
+};
+const qualifyingSecond = structuredClone(storedSecond);
+qualifyingSecond.unflagged_search.new_events.push({
+  id: "OSO-045", sector: 32, classification: "single_transit_candidate", flags: [],
+});
+const qualifyingDipView = buildWhatWouldQualify({ ...baseInput, secondlook: qualifyingSecond });
+const qualifyingDipRow = qualifyingDipView?.rows.find((row) => row.id === "OSO-045");
+check("what-would-qualify qualifying new-dip branch is not self-contradictory",
+  qualifyingDipView !== null && qualifyingDipRow?.newDipClassification === "single_transit_candidate"
+  && /classification single_transit_candidate, but not in review_queue\.json/.test(qualifyingDipRow?.shortfall ?? "")
+  && !/not single_transit_candidate/.test(qualifyingDipRow?.shortfall ?? ""));
+const qualifyingQueue = structuredClone(storedQueue);
+qualifyingQueue.entries.push({
+  ...structuredClone(storedQueue.entries[0]), key: "OSO-045-32-qualify", id: "OSO-045", sector: 32,
+  classification: "single_transit_candidate",
+});
+const qualifyingQueueView = buildWhatWouldQualify({ ...baseInput, reviewQueue: qualifyingQueue });
+const qualifyingQueueRow = qualifyingQueueView?.rows.find((row) => row.id === "OSO-045");
+check("what-would-qualify qualifying queue branch reports the stored queue classification",
+  qualifyingQueueView !== null && qualifyingQueueRow?.inQueue === true
+  && qualifyingQueueRow?.queueClassification === "single_transit_candidate"
+  && /Stored in review_queue\.json with classification single_transit_candidate/.test(qualifyingQueueRow?.shortfall ?? "")
+  && !/not single_transit_candidate/.test(qualifyingQueueRow?.shortfall ?? ""));
+const missingSecond = structuredClone(storedSecond);
+delete missingSecond.unflagged_search.new_events_by_classification;
+const missingQueueCounts = structuredClone(storedQueue);
+delete missingQueueCounts.counts.n_single_transit_candidates;
+const missingLong = structuredClone(storedLong);
+delete missingLong.single_transit_candidates;
+const badCountSecond = structuredClone(storedSecond);
+badCountSecond.unflagged_search.n_new_events_vs_canonical = "10";
+check("what-would-qualify panel is absent when rule data is missing",
+  buildWhatWouldQualify({ ...baseInput, secondlook: null }) === null
+  && buildWhatWouldQualify({ ...baseInput, secondlook: missingSecond }) === null
+  && buildWhatWouldQualify({ ...baseInput, secondlook: badCountSecond }) === null
+  && buildWhatWouldQualify({ ...baseInput, reviewQueue: null }) === null
+  && buildWhatWouldQualify({ ...baseInput, reviewQueue: missingQueueCounts }) === null
+  && buildWhatWouldQualify({ ...baseInput, longsearch: null }) === null
+  && buildWhatWouldQualify({ ...baseInput, longsearch: missingLong }) === null);
 
 // Malformed JSON returns a clear parse message.
 const badJson = checkPayloadText("secondlook.json", "{not json");

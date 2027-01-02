@@ -1,0 +1,488 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-002",
+  "tic": 33552799,
+  "label": "planet_candidate",
+  "confidence": "low",
+  "status": "ok",
+  "reason": "No hard vetting flag fired (transit-like, consistent, on-target within the tested limits); confidence reflects the warnings listed.",
+  "survey_snr": 11.368734815636909,
+  "survey_reason": "bls",
+  "flags": [
+   {
+    "code": "vsx_neighbor",
+    "severity": "warning",
+    "detail": "VSX variable near the TESS aperture: Gaia DR3 2917719825622620928 at 11.5\""
+   },
+   {
+    "code": "phase_curve_modulation",
+    "severity": "warning",
+    "detail": "Out-of-transit folded light curve varies by half-range 197 ppm (57% of the transit depth, 9.6 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline"
+   },
+   {
+    "code": "high_ruwe",
+    "severity": "warning",
+    "detail": "Gaia RUWE = 1.74 (>1.4) suggests an unresolved companion"
+   }
+  ]
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-002",
+   "tic": 33552799,
+   "ra_deg": 88.2193,
+   "dec_deg": -21.3814
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    6,
+    107,
+    108,
+    109
+   ],
+   "pixel_checked": [
+    6,
+    107,
+    108,
+    109
+   ]
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000033552799-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000033552799-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [
+    {
+     "sector": 6,
+     "filename": "tess2018349182500-s0006-0000000033552799-0126-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "8419e48e2fad679da543cc8c6663d3b552a597d8e966ad89979daf7263ed8fb8",
+      "sidecar_file": "tess2018349182500-s0006-0000000033552799-0126-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 107,
+     "filename": "tess2026221103959-s0107-0000000033552799-0309-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "249b60cd6041775b5d14e9a21b875df4971e7efd635668c648dd3e5511d17ddf",
+      "sidecar_file": "tess2026221103959-s0107-0000000033552799-0309-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000033552799-0310-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "d652d64ee874e7d065776de0712c5d2025615ec01d2dce5fe7ea8e44d0d4b7ec",
+      "sidecar_file": "tess2026250081459-s0108-0000000033552799-0310-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000033552799-0311-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "0e4ac5433048b1f39812188344705c74f3974c73e250b33b33c6702eabf1dacb",
+      "sidecar_file": "tess2026277215959-s0109-0000000033552799-0311-s_tp.fits.sha256"
+     }
+    }
+   ],
+   "unresolved_light_curve_sectors": [
+    6,
+    107
+   ]
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": [
+   "inputs.file_names.light_curves.sector_6",
+   "inputs.file_names.light_curves.sector_107"
+  ]
+ },
+ "light_curve_summary": {
+  "status": "partial",
+  "signal": {
+   "period_days": 0.7461017159628217,
+   "t0": 1468.5245288610931,
+   "duration_hours": 3.6288,
+   "depth_ppm": 452.11120200451694,
+   "depth_err_ppm": 21.58790141961496,
+   "bls_depth_ppm": 344.1040515152268,
+   "snr": 21.225914380979937,
+   "n_transits": 116,
+   "n_odd": 58,
+   "n_even": 58,
+   "odd_depth_ppm": 434.52587066315635,
+   "even_depth_ppm": 468.91783848601455,
+   "odd_even_sigma": 0.7963523297457868,
+   "odd_even_fraction": 0.0760697095545855,
+   "depth_chi2_red": 1.0218189875507655,
+   "shape_depth_ratio": 1.2330148504717628,
+   "amplitude_ppm": 270.2777468053863,
+   "power": 0.08828470855788147,
+   "fap": 2.740917805158482e-29
+  },
+  "shape": {
+   "flat_frac": 0.2827849845877487,
+   "ingress_frac": 0.35860750770612565,
+   "rchi2": 0.9963832003711959,
+   "t14_days": 0.2608262226911303,
+   "depth": 0.0005574598261362084,
+   "n_points": 23998
+  },
+  "secondary": {
+   "phase": null,
+   "snr": 0.0,
+   "snr_half": 0.0,
+   "depth": null,
+   "depth_half": null
+  },
+  "centroid": {
+   "significance": 1.3430517802895905,
+   "dx": -1.5767042745300534e-05,
+   "dy": 4.896595927573962e-05
+  },
+  "keplerian": {
+   "duration_ratio": 2.4194794238847694,
+   "a_over_rstar": 4.319139651810502,
+   "expected_t14_days": 0.0624927819213399,
+   "observed_t14_days": 0.1512
+  },
+  "ls": {
+   "period": 0.372750595862004,
+   "power": 0.08828470855788147,
+   "fap": 2.740917805158482e-29,
+   "amplitude_ppm": 270.2777468053863,
+   "n_bins": 1654,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 2877.0051071887788,
+  "n_points": 57730,
+  "per_sector": [
+   {
+    "sector": 6,
+    "n_clean": 14583,
+    "raw_scatter_ppm": 1554.516677269137,
+    "flat_scatter_ppm": 1521.0585511118277,
+    "baseline_days": 21.772013349193685
+   },
+   {
+    "sector": 107,
+    "n_clean": 14514,
+    "raw_scatter_ppm": 1556.4660062113762,
+    "flat_scatter_ppm": 1543.0844647898193,
+    "baseline_days": 25.83355778938585
+   },
+   {
+    "sector": 108,
+    "n_clean": 12844,
+    "raw_scatter_ppm": 1567.6157993056222,
+    "flat_scatter_ppm": 1519.9924676902303,
+    "baseline_days": 24.212794198267147
+   },
+   {
+    "sector": 109,
+    "n_clean": 15789,
+    "raw_scatter_ppm": 1676.8313166238481,
+    "flat_scatter_ppm": 1659.803796138315,
+    "baseline_days": 26.716919297857203
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 6, 107, 108, 109 (MAST); extended baseline with all public SPOC 2-minute sectors available for this star (2 extra sector(s))",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": [
+   "light_curve_summary.secondary.phase",
+   "light_curve_summary.secondary.depth",
+   "light_curve_summary.secondary.depth_half"
+  ]
+ },
+ "pixel_check": {
+  "status": "recorded",
+  "source_payload": "pixel_check.json",
+  "verdict": "on_target",
+  "check_status": "ok",
+  "label": "planet_candidate",
+  "confidence": "low",
+  "amplitude_ppm": 393.0817800517114,
+  "amplitude_err_ppm": 34.79907148812103,
+  "amplitude_snr": 11.295754836041914,
+  "offset_px": 0.1548839133286874,
+  "offset_err_px": 0.3054805616211764,
+  "offset_arcsec": 3.2062615923572246,
+  "offset_snr": 0.5070172468805314,
+  "n_sectors": 4,
+  "n_sectors_used": 4,
+  "n_transits": 115,
+  "quality_policy": "strict: QUALITY == 0 only",
+  "flags": [
+   {
+    "code": "partial_transit_coverage",
+    "severity": "warning",
+    "sector": 107,
+    "detail": "sector 107: 8 of 31 transits have under 80% in-transit coverage; minimum 30.6% of expected (epoch 3773)"
+   },
+   {
+    "code": "sector_shift_inconsistent",
+    "severity": "warning",
+    "sector": null,
+    "detail": "per-sector centroid shifts disagree beyond their errors (reduced chi2 dx=18.35, dy=2.04); the combined centroid error was inflated by sqrt(reduced chi2)"
+   }
+  ],
+  "thresholds": {
+   "detection_snr_min": 3.0,
+   "off_target_snr_min": 3.0,
+   "off_target_min_px": 1.0,
+   "partial_coverage_fraction": 0.8,
+   "in_frac": 0.45,
+   "out_in": 0.65,
+   "out_out": 2.0
+  },
+  "sectors": [
+   {
+    "sector": 6,
+    "tpf_file": "tess2018349182500-s0006-0000000033552799-0126-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "8419e48e2fad679da543cc8c6663d3b552a597d8e966ad89979daf7263ed8fb8",
+     "sidecar_file": "tess2018349182500-s0006-0000000033552799-0126-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 107,
+    "tpf_file": "tess2026221103959-s0107-0000000033552799-0309-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "249b60cd6041775b5d14e9a21b875df4971e7efd635668c648dd3e5511d17ddf",
+     "sidecar_file": "tess2026221103959-s0107-0000000033552799-0309-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 108,
+    "tpf_file": "tess2026250081459-s0108-0000000033552799-0310-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "d652d64ee874e7d065776de0712c5d2025615ec01d2dce5fe7ea8e44d0d4b7ec",
+     "sidecar_file": "tess2026250081459-s0108-0000000033552799-0310-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 109,
+    "tpf_file": "tess2026277215959-s0109-0000000033552799-0311-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "0e4ac5433048b1f39812188344705c74f3974c73e250b33b33c6702eabf1dacb",
+     "sidecar_file": "tess2026277215959-s0109-0000000033552799-0311-s_tp.fits.sha256"
+    }
+   }
+  ],
+  "missing": []
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "planet_candidate",
+  "confidence": "low",
+  "reason": "No hard vetting flag fired (transit-like, consistent, on-target within the tested limits); confidence reflects the warnings listed.",
+  "reasons": [
+   "No hard vetting flag fired (transit-like, consistent, on-target within the tested limits); confidence reflects the warnings listed.",
+   "VSX variable near the TESS aperture: Gaia DR3 2917719825622620928 at 11.5\"",
+   "Out-of-transit folded light curve varies by half-range 197 ppm (57% of the transit depth, 9.6 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline",
+   "Gaia RUWE = 1.74 (>1.4) suggests an unresolved companion"
+  ],
+  "flags": [
+   {
+    "code": "vsx_neighbor",
+    "severity": "warning",
+    "detail": "VSX variable near the TESS aperture: Gaia DR3 2917719825622620928 at 11.5\""
+   },
+   {
+    "code": "phase_curve_modulation",
+    "severity": "warning",
+    "detail": "Out-of-transit folded light curve varies by half-range 197 ppm (57% of the transit depth, 9.6 sigma over binned phases); the folded curve is modulated outside transit rather than having a flat baseline"
+   },
+   {
+    "code": "high_ruwe",
+    "severity": "warning",
+    "detail": "Gaia RUWE = 1.74 (>1.4) suggests an unresolved companion"
+   }
+  ],
+  "survey_snr": 11.368734815636909,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 1,
+   "matches": [
+    {
+     "name": "Gaia DR3 2917719825622620928",
+     "type": "ROT",
+     "period_days": 0.78671,
+     "max_mag": 14.63,
+     "min_mag": 14.67,
+     "separation_arcsec": 11.50547486355474
+    }
+   ]
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 9,
+   "crowding_ratio_21": 0.04458145941764591,
+   "close_neighbor_risk": false,
+   "risk_reason": null,
+   "target": {
+    "source_id": 2917719791257704448,
+    "ruwe": 1.7414594,
+    "g_mag": 11.187582,
+    "separation_arcsec": 0.3957575532487112
+   },
+   "neighbors": [
+    {
+     "source_id": 2917719825623785984,
+     "ruwe": 1.0249668,
+     "g_mag": 18.115665,
+     "delta_g": 6.928082999999999,
+     "separation_arcsec": 5.842316609460991
+    },
+    {
+     "source_id": 2917719825617441792,
+     "ruwe": 1.2240125,
+     "g_mag": 20.306479,
+     "delta_g": 9.118896999999999,
+     "separation_arcsec": 6.091628695285764
+    },
+    {
+     "source_id": 2917719825617442432,
+     "ruwe": 1.2084621,
+     "g_mag": 18.373035,
+     "delta_g": 7.185453000000001,
+     "separation_arcsec": 9.88291212124494
+    },
+    {
+     "source_id": 2917719825622620928,
+     "ruwe": 1.1421536,
+     "g_mag": 14.647001,
+     "delta_g": 3.4594189999999987,
+     "separation_arcsec": 10.788984726194258
+    },
+    {
+     "source_id": 2917719821323115904,
+     "ruwe": 1.0485766,
+     "g_mag": 18.026266,
+     "delta_g": 6.838683999999999,
+     "separation_arcsec": 28.810698650116436
+    },
+    {
+     "source_id": 2917719791262884864,
+     "ruwe": 1.0035911,
+     "g_mag": 17.31716,
+     "delta_g": 6.129578,
+     "separation_arcsec": 31.988627942295047
+    },
+    {
+     "source_id": 2917719791262884992,
+     "ruwe": 1.016085,
+     "g_mag": 17.294035,
+     "delta_g": 6.106453,
+     "separation_arcsec": 34.79134744138944
+    },
+    {
+     "source_id": 2917719791262885248,
+     "ruwe": 1.0547092,
+     "g_mag": 17.155882,
+     "delta_g": 5.9682999999999975,
+     "separation_arcsec": 39.963372105071166
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=33552799",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "inputs.file_names.light_curves.sector_6",
+  "inputs.file_names.light_curves.sector_107",
+  "light_curve_summary.secondary.phase",
+  "light_curve_summary.secondary.depth",
+  "light_curve_summary.secondary.depth_half"
+ ]
+}

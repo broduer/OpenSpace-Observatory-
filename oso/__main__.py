@@ -12,6 +12,10 @@ def main() -> int:
             from .tpf_cache import clean_main as cache_clean_main
 
             return cache_clean_main(args[2:])
+        if args[1] == "evidence":
+            from .evidence import main as evidence_main
+
+            return evidence_main(args[2:])
     if args and args[0] == "tpf-checksums":
         from .tpf_cache import main as tpf_checksums_main
 
@@ -20,6 +24,10 @@ def main() -> int:
         from .tpf_cache import clean_main as cache_clean_main
 
         return cache_clean_main(args[1:])
+    if args and args[0] == "evidence":
+        from .evidence import main as evidence_main
+
+        return evidence_main(args[1:])
     from .cli import main as cli_main
 
     return cli_main()

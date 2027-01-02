@@ -1,0 +1,370 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-019",
+  "tic": 52386300,
+  "label": "eclipsing_binary_candidate",
+  "confidence": "low",
+  "status": "ok",
+  "reason": "Eclipsing-binary indicators: V-shaped eclipse; odd/even depth mismatch; off-phase secondary eclipse. Confidence is capped at low because the signal's depth or shape is not consistent across epochs or sectors.",
+  "survey_snr": 90.10766832504767,
+  "survey_reason": "bls",
+  "flags": [
+   {
+    "code": "secondary_eclipse_offphase",
+    "severity": "hard",
+    "detail": "Secondary-like dip at phase 0.15: 81.3 sigma, depth 7895 ppm (74% of the transit depth); too deep for a planet's TESS-band thermal emission"
+   },
+   {
+    "code": "odd_even_mismatch",
+    "severity": "hard",
+    "detail": "Odd/even depth difference 11.0 sigma (24% of the mean depth)"
+   },
+   {
+    "code": "v_shaped",
+    "severity": "hard",
+    "detail": "Trapezoid fit is V-shaped (ingress fraction 0.41 > 0.38)"
+   },
+   {
+    "code": "inconsistent_transit_depths",
+    "severity": "hard",
+    "detail": "Transit depths vary between epochs (reduced chi2 36.1)"
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 12.5 sigma, but the fitted offset is only 0.21 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   },
+   {
+    "code": "close_bright_neighbor",
+    "severity": "hard",
+    "detail": "Bright Gaia neighbour inside the aperture: neighbour Gaia DR3 2894187150051042560 at 12.0 arcsec, delta_G=-0.53"
+   },
+   {
+    "code": "crowded_aperture",
+    "severity": "warning",
+    "detail": "Gaia neighbours contribute ~162% of the target's G-band flux within 21 arcsec"
+   },
+   {
+    "code": "high_ruwe",
+    "severity": "warning",
+    "detail": "Gaia RUWE = 10.88 (>1.4) suggests an unresolved companion"
+   }
+  ]
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-019",
+   "tic": 52386300,
+   "ra_deg": 100.0237,
+   "dec_deg": -30.5524
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    108,
+    109
+   ],
+   "pixel_checked": []
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000052386300-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000052386300-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [],
+   "unresolved_light_curve_sectors": []
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": []
+ },
+ "light_curve_summary": {
+  "status": "recorded",
+  "signal": {
+   "period_days": 0.5075627761357143,
+   "t0": 4291.268014938941,
+   "duration_hours": 6.5280000000000005,
+   "depth_ppm": 10664.328552523068,
+   "depth_err_ppm": 115.3611170832817,
+   "bls_depth_ppm": 15054.832280651184,
+   "snr": 117.20772373866048,
+   "n_transits": 97,
+   "n_odd": 47,
+   "n_even": 50,
+   "odd_depth_ppm": 9231.712693365504,
+   "even_depth_ppm": 11792.75127436664,
+   "odd_even_sigma": 11.02151600575258,
+   "odd_even_fraction": 0.24015000741844372,
+   "depth_chi2_red": 36.121358797628865,
+   "shape_depth_ratio": 2.1035099400592645,
+   "amplitude_ppm": 16580.666312800524,
+   "power": 0.596655228144186,
+   "fap": 0.0
+  },
+  "shape": {
+   "flat_frac": 0.1724338453537248,
+   "ingress_frac": 0.41378307732313757,
+   "rchi2": 0.2109590275435636,
+   "t14_days": 0.35593193795614264,
+   "depth": 0.022432521114290102,
+   "n_points": 31496
+  },
+  "secondary": {
+   "phase": 0.15,
+   "snr": 81.27970562305264,
+   "snr_half": -96.56124866614304,
+   "depth": 0.007895364239747564,
+   "depth_half": -0.01279290111212312
+  },
+  "centroid": {
+   "significance": 12.498802181432728,
+   "dx": -4.987087017769347e-05,
+   "dy": 0.00020678201331253047
+  },
+  "keplerian": {
+   "duration_ratio": 2.59926496966504,
+   "a_over_rstar": 1.7654428767713908,
+   "expected_t14_days": 0.10464496816384668,
+   "observed_t14_days": 0.272
+  },
+  "ls": {
+   "period": 0.507252778435516,
+   "power": 0.596655228144186,
+   "fap": 0.0,
+   "amplitude_ppm": 16580.666312800524,
+   "n_bins": 1788,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 54.291948094464715,
+  "n_points": 31498,
+  "per_sector": [
+   {
+    "sector": 108,
+    "n_clean": 14401,
+    "raw_scatter_ppm": 13709.913964482377,
+    "flat_scatter_ppm": 10274.830960382656,
+    "baseline_days": 27.354301027624388
+   },
+   {
+    "sector": 109,
+    "n_clean": 17097,
+    "raw_scatter_ppm": 17264.98470680628,
+    "flat_scatter_ppm": 12353.22340952456,
+    "baseline_days": 26.71680678087705
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 108, 109 (MAST)",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": []
+ },
+ "pixel_check": {
+  "status": "missing",
+  "source_payload": null,
+  "verdict": null,
+  "check_status": null,
+  "label": null,
+  "confidence": null,
+  "amplitude_ppm": null,
+  "amplitude_err_ppm": null,
+  "amplitude_snr": null,
+  "offset_px": null,
+  "offset_err_px": null,
+  "offset_arcsec": null,
+  "offset_snr": null,
+  "n_sectors": null,
+  "n_sectors_used": null,
+  "n_transits": null,
+  "quality_policy": null,
+  "flags": [],
+  "thresholds": {
+   "detection_snr_min": null,
+   "off_target_snr_min": null,
+   "off_target_min_px": null,
+   "partial_coverage_fraction": null,
+   "in_frac": null,
+   "out_in": null,
+   "out_out": null
+  },
+  "sectors": [],
+  "missing": [
+   "pixel_check"
+  ]
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "eclipsing_binary_candidate",
+  "confidence": "low",
+  "reason": "Eclipsing-binary indicators: V-shaped eclipse; odd/even depth mismatch; off-phase secondary eclipse. Confidence is capped at low because the signal's depth or shape is not consistent across epochs or sectors.",
+  "reasons": [
+   "Eclipsing-binary indicators: V-shaped eclipse; odd/even depth mismatch; off-phase secondary eclipse. Confidence is capped at low because the signal's depth or shape is not consistent across epochs or sectors.",
+   "Secondary-like dip at phase 0.15: 81.3 sigma, depth 7895 ppm (74% of the transit depth); too deep for a planet's TESS-band thermal emission",
+   "Odd/even depth difference 11.0 sigma (24% of the mean depth)",
+   "Trapezoid fit is V-shaped (ingress fraction 0.41 > 0.38)",
+   "Transit depths vary between epochs (reduced chi2 36.1)",
+   "Centroid-shift significance is 12.5 sigma, but the fitted offset is only 0.21 millipixels (< 0.02 px); a mild blend warning, not a blend flag",
+   "Bright Gaia neighbour inside the aperture: neighbour Gaia DR3 2894187150051042560 at 12.0 arcsec, delta_G=-0.53",
+   "Gaia neighbours contribute ~162% of the target's G-band flux within 21 arcsec",
+   "Gaia RUWE = 10.88 (>1.4) suggests an unresolved companion"
+  ],
+  "flags": [
+   {
+    "code": "secondary_eclipse_offphase",
+    "severity": "hard",
+    "detail": "Secondary-like dip at phase 0.15: 81.3 sigma, depth 7895 ppm (74% of the transit depth); too deep for a planet's TESS-band thermal emission"
+   },
+   {
+    "code": "odd_even_mismatch",
+    "severity": "hard",
+    "detail": "Odd/even depth difference 11.0 sigma (24% of the mean depth)"
+   },
+   {
+    "code": "v_shaped",
+    "severity": "hard",
+    "detail": "Trapezoid fit is V-shaped (ingress fraction 0.41 > 0.38)"
+   },
+   {
+    "code": "inconsistent_transit_depths",
+    "severity": "hard",
+    "detail": "Transit depths vary between epochs (reduced chi2 36.1)"
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 12.5 sigma, but the fitted offset is only 0.21 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   },
+   {
+    "code": "close_bright_neighbor",
+    "severity": "hard",
+    "detail": "Bright Gaia neighbour inside the aperture: neighbour Gaia DR3 2894187150051042560 at 12.0 arcsec, delta_G=-0.53"
+   },
+   {
+    "code": "crowded_aperture",
+    "severity": "warning",
+    "detail": "Gaia neighbours contribute ~162% of the target's G-band flux within 21 arcsec"
+   },
+   {
+    "code": "high_ruwe",
+    "severity": "warning",
+    "detail": "Gaia RUWE = 10.88 (>1.4) suggests an unresolved companion"
+   }
+  ],
+  "survey_snr": 90.10766832504767,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 5,
+   "crowding_ratio_21": 1.6233568577642135,
+   "close_neighbor_risk": true,
+   "risk_reason": "neighbour Gaia DR3 2894187150051042560 at 12.0 arcsec, delta_G=-0.53",
+   "target": {
+    "source_id": 2894187150052094080,
+    "ruwe": 10.880875,
+    "g_mag": 10.235989,
+    "separation_arcsec": 0.3351454765823176
+   },
+   "neighbors": [
+    {
+     "source_id": 2894187150051042560,
+     "ruwe": 7.0963087,
+     "g_mag": 9.709954,
+     "delta_g": -0.5260350000000003,
+     "separation_arcsec": 11.985624735176925
+    },
+    {
+     "source_id": 2894187150048207232,
+     "ruwe": 1.0316764,
+     "g_mag": 20.87178,
+     "delta_g": 10.635791000000001,
+     "separation_arcsec": 22.517942611607435
+    },
+    {
+     "source_id": 2894187150049824000,
+     "ruwe": 1.0088224,
+     "g_mag": 20.695086,
+     "delta_g": 10.459097,
+     "separation_arcsec": 36.77658477578413
+    },
+    {
+     "source_id": 2894186943892614656,
+     "ruwe": 0.9638519,
+     "g_mag": 16.39727,
+     "delta_g": 6.161280999999999,
+     "separation_arcsec": 38.46294899633821
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=52386300",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "pixel_check"
+ ]
+}

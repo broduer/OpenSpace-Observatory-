@@ -1,0 +1,347 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-008",
+  "tic": 279537689,
+  "label": "eclipsing_binary_candidate",
+  "confidence": "strong",
+  "status": "ok",
+  "reason": "Eclipsing-binary indicators: V-shaped eclipse; deep transit; large implied radius; secondary eclipse.",
+  "survey_snr": 119.53660064871414,
+  "survey_reason": "bls",
+  "flags": [
+   {
+    "code": "two_transits",
+    "severity": "warning",
+    "detail": "Only two transits were observed; the period may be an alias and depth consistency cannot be checked"
+   },
+   {
+    "code": "deep_transit",
+    "severity": "hard",
+    "detail": "Depth 6.43% exceeds the 3% planet-candidate limit"
+   },
+   {
+    "code": "large_implied_radius",
+    "severity": "hard",
+    "detail": "Implied radius 3.15 R_jup exceeds 2.5 R_jup"
+   },
+   {
+    "code": "secondary_eclipse",
+    "severity": "hard",
+    "detail": "Secondary dip at phase 0.5: 29.5 sigma, depth ratio 0.30"
+   },
+   {
+    "code": "v_shaped",
+    "severity": "hard",
+    "detail": "Trapezoid fit is V-shaped (ingress fraction 0.40 > 0.38)"
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 5.3 sigma, but the fitted offset is only 1.61 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   }
+  ]
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-008",
+   "tic": 279537689,
+   "ra_deg": 59.4005,
+   "dec_deg": -14.1649
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    5,
+    108,
+    109
+   ],
+   "pixel_checked": []
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000279537689-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000279537689-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [],
+   "unresolved_light_curve_sectors": [
+    5
+   ]
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": [
+   "inputs.file_names.light_curves.sector_5"
+  ]
+ },
+ "light_curve_summary": {
+  "status": "recorded",
+  "signal": {
+   "period_days": 23.23590577006683,
+   "t0": 1452.6274630918804,
+   "duration_hours": 2.016,
+   "depth_ppm": 64256.71419474112,
+   "depth_err_ppm": 166.17553616462155,
+   "bls_depth_ppm": 53475.36258152337,
+   "snr": 558.5128781351689,
+   "n_transits": 2,
+   "n_odd": 1,
+   "n_even": 1,
+   "odd_depth_ppm": 64770.796343634305,
+   "even_depth_ppm": 63512.98319211407,
+   "odd_even_sigma": 3.720978116297498,
+   "odd_even_fraction": 0.01957481280023464,
+   "depth_chi2_red": 13.84567814196488,
+   "shape_depth_ratio": 1.0544698880840222,
+   "amplitude_ppm": 3500.1887397101364,
+   "power": 0.5933659038007281,
+   "fap": 3.1770958949929535e-246
+  },
+  "shape": {
+   "flat_frac": 0.20179569495542865,
+   "ingress_frac": 0.39910215252228565,
+   "rchi2": 5.9790056527614635,
+   "t14_days": 0.1393931320259448,
+   "depth": 0.06775677022557566,
+   "n_points": 250
+  },
+  "secondary": {
+   "phase": 0.62,
+   "snr": 126.19826176211426,
+   "snr_half": 29.526563026482727,
+   "depth": 0.017293810499740794,
+   "depth_half": 0.019125441052711432
+  },
+  "centroid": {
+   "significance": 5.337070984037003,
+   "dx": -0.0016082305748062087,
+   "dy": -0.00011198862606838173
+  },
+  "keplerian": {
+   "duration_ratio": 0.29070059408098015,
+   "a_over_rstar": 27.606219799697232,
+   "expected_t14_days": 0.2889570978193468,
+   "observed_t14_days": 0.084
+  },
+  "ls": {
+   "period": 5.501820645001523,
+   "power": 0.5933659038007281,
+   "fap": 3.1770958949929535e-246,
+   "amplitude_ppm": 3500.1887397101364,
+   "n_bins": 1285,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 2907.1577225653546,
+  "n_points": 41233,
+  "per_sector": [
+   {
+    "sector": 5,
+    "n_clean": 17219,
+    "raw_scatter_ppm": 4673.874567934346,
+    "flat_scatter_ppm": 923.3335281461121,
+    "baseline_days": 25.589791108571262
+   },
+   {
+    "sector": 108,
+    "n_clean": 11878,
+    "raw_scatter_ppm": 2584.2857877598112,
+    "flat_scatter_ppm": 1038.8549022521906,
+    "baseline_days": 23.70849246954549
+   },
+   {
+    "sector": 109,
+    "n_clean": 12136,
+    "raw_scatter_ppm": 3461.9844558174036,
+    "flat_scatter_ppm": 1053.7881271400915,
+    "baseline_days": 26.716292339940082
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 5, 108, 109 (MAST); extended baseline with all public SPOC 2-minute sectors available for this star (1 extra sector(s))",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": []
+ },
+ "pixel_check": {
+  "status": "missing",
+  "source_payload": null,
+  "verdict": null,
+  "check_status": null,
+  "label": null,
+  "confidence": null,
+  "amplitude_ppm": null,
+  "amplitude_err_ppm": null,
+  "amplitude_snr": null,
+  "offset_px": null,
+  "offset_err_px": null,
+  "offset_arcsec": null,
+  "offset_snr": null,
+  "n_sectors": null,
+  "n_sectors_used": null,
+  "n_transits": null,
+  "quality_policy": null,
+  "flags": [],
+  "thresholds": {
+   "detection_snr_min": null,
+   "off_target_snr_min": null,
+   "off_target_min_px": null,
+   "partial_coverage_fraction": null,
+   "in_frac": null,
+   "out_in": null,
+   "out_out": null
+  },
+  "sectors": [],
+  "missing": [
+   "pixel_check"
+  ]
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "eclipsing_binary_candidate",
+  "confidence": "strong",
+  "reason": "Eclipsing-binary indicators: V-shaped eclipse; deep transit; large implied radius; secondary eclipse.",
+  "reasons": [
+   "Eclipsing-binary indicators: V-shaped eclipse; deep transit; large implied radius; secondary eclipse.",
+   "Only two transits were observed; the period may be an alias and depth consistency cannot be checked",
+   "Depth 6.43% exceeds the 3% planet-candidate limit",
+   "Implied radius 3.15 R_jup exceeds 2.5 R_jup",
+   "Secondary dip at phase 0.5: 29.5 sigma, depth ratio 0.30",
+   "Trapezoid fit is V-shaped (ingress fraction 0.40 > 0.38)",
+   "Centroid-shift significance is 5.3 sigma, but the fitted offset is only 1.61 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+  ],
+  "flags": [
+   {
+    "code": "two_transits",
+    "severity": "warning",
+    "detail": "Only two transits were observed; the period may be an alias and depth consistency cannot be checked"
+   },
+   {
+    "code": "deep_transit",
+    "severity": "hard",
+    "detail": "Depth 6.43% exceeds the 3% planet-candidate limit"
+   },
+   {
+    "code": "large_implied_radius",
+    "severity": "hard",
+    "detail": "Implied radius 3.15 R_jup exceeds 2.5 R_jup"
+   },
+   {
+    "code": "secondary_eclipse",
+    "severity": "hard",
+    "detail": "Secondary dip at phase 0.5: 29.5 sigma, depth ratio 0.30"
+   },
+   {
+    "code": "v_shaped",
+    "severity": "hard",
+    "detail": "Trapezoid fit is V-shaped (ingress fraction 0.40 > 0.38)"
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 5.3 sigma, but the fitted offset is only 1.61 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   }
+  ],
+  "survey_snr": 119.53660064871414,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 3,
+   "crowding_ratio_21": 0.0006973821064814409,
+   "close_neighbor_risk": false,
+   "risk_reason": null,
+   "target": {
+    "source_id": 5111034348079954944,
+    "ruwe": 1.045,
+    "g_mag": 10.121761,
+    "separation_arcsec": 0.43308466992426936
+   },
+   "neighbors": [
+    {
+     "source_id": 5111034412502932608,
+     "ruwe": 0.969,
+     "g_mag": 18.013084,
+     "delta_g": 7.891323,
+     "separation_arcsec": 19.92095597532809
+    },
+    {
+     "source_id": 5111034348079954816,
+     "ruwe": 0.977,
+     "g_mag": 14.937722,
+     "delta_g": 4.8159610000000015,
+     "separation_arcsec": 27.963415751124764
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=279537689",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "inputs.file_names.light_curves.sector_5",
+  "pixel_check"
+ ]
+}

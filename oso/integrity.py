@@ -300,6 +300,13 @@ def export_files(results_dir: Path, web_data_dir: Path) -> list[Path]:
     return found
 
 
+def check_evidence_packets(results_dir: Path, web_data_dir: Path) -> list[str]:
+    """Validate every candidate evidence packet and check results/web/schema copies."""
+    from . import evidence
+
+    return evidence.verify_packets(results_dir, web_data_dir)
+
+
 def scan_export_claims(
     results_dir: Path | None = None,
     web_data_dir: Path | None = None,
@@ -352,6 +359,7 @@ def run_checks(
         "export_claims": scan_export_claims(
             results_dir, web_data_dir, extra_paths=served_fixture_exports(),
         ),
+        "evidence_packets": check_evidence_packets(results_dir, web_data_dir),
     }
     errors = [problem for problems in checks.values() for problem in problems]
     return {

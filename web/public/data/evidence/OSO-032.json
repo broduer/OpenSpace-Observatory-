@@ -1,0 +1,371 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-032",
+  "tic": 51926419,
+  "label": "variable_candidate",
+  "confidence": "low",
+  "status": "ok",
+  "reason": "Coherent periodic variability at 4.897 d (LS power 0.44, FAP 9.4e-211, amplitude ~1455 ppm).",
+  "survey_snr": 7.719335582013013,
+  "survey_reason": "bls",
+  "flags": []
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-032",
+   "tic": 51926419,
+   "ra_deg": 98.245,
+   "dec_deg": -30.5894
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    7,
+    107,
+    108,
+    109
+   ],
+   "pixel_checked": []
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000051926419-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000051926419-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [],
+   "unresolved_light_curve_sectors": [
+    7,
+    107
+   ]
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": [
+   "inputs.file_names.light_curves.sector_7",
+   "inputs.file_names.light_curves.sector_107"
+  ]
+ },
+ "light_curve_summary": {
+  "status": "partial",
+  "signal": {
+   "period_days": 4.896672884155403,
+   "t0": null,
+   "duration_hours": null,
+   "depth_ppm": null,
+   "depth_err_ppm": null,
+   "bls_depth_ppm": null,
+   "snr": null,
+   "n_transits": null,
+   "n_odd": null,
+   "n_even": null,
+   "odd_depth_ppm": null,
+   "even_depth_ppm": null,
+   "odd_even_sigma": null,
+   "odd_even_fraction": null,
+   "depth_chi2_red": null,
+   "shape_depth_ratio": null,
+   "amplitude_ppm": 1455.0953761717576,
+   "power": 0.44004283522945187,
+   "fap": 9.387206607997588e-211
+  },
+  "shape": {
+   "flat_frac": null,
+   "ingress_frac": null,
+   "rchi2": null,
+   "t14_days": null,
+   "depth": null,
+   "n_points": null
+  },
+  "secondary": {
+   "phase": null,
+   "snr": null,
+   "snr_half": null,
+   "depth": null,
+   "depth_half": null
+  },
+  "centroid": {
+   "significance": null,
+   "dx": null,
+   "dy": null
+  },
+  "keplerian": {
+   "duration_ratio": null,
+   "a_over_rstar": null,
+   "expected_t14_days": null,
+   "observed_t14_days": null
+  },
+  "ls": {
+   "period": 4.896672884155403,
+   "power": 0.44004283522945187,
+   "fap": 9.387206607997588e-211,
+   "amplitude_ppm": 1455.0953761717576,
+   "n_bins": 1711,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 2853.644952651178,
+  "n_points": 58569,
+  "per_sector": [
+   {
+    "sector": 7,
+    "n_clean": 16308,
+    "raw_scatter_ppm": 2631.3794450228133,
+    "flat_scatter_ppm": 1153.8483253327283,
+    "baseline_days": 24.45372455318602
+   },
+   {
+    "sector": 107,
+    "n_clean": 13669,
+    "raw_scatter_ppm": 2130.941363990464,
+    "flat_scatter_ppm": 1117.34597105283,
+    "baseline_days": 25.342792908341835
+   },
+   {
+    "sector": 108,
+    "n_clean": 12247,
+    "raw_scatter_ppm": 2066.4161798873333,
+    "flat_scatter_ppm": 1094.140290173358,
+    "baseline_days": 27.35431169668118
+   },
+   {
+    "sector": 109,
+    "n_clean": 16345,
+    "raw_scatter_ppm": 1861.8797937675158,
+    "flat_scatter_ppm": 1102.5335173933702,
+    "baseline_days": 26.716784625709806
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 7, 107, 108, 109 (MAST); extended baseline with all public SPOC 2-minute sectors available for this star (2 extra sector(s))",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": [
+   "light_curve_summary.signal.t0",
+   "light_curve_summary.signal.duration_hours",
+   "light_curve_summary.signal.depth_ppm",
+   "light_curve_summary.signal.depth_err_ppm",
+   "light_curve_summary.signal.bls_depth_ppm",
+   "light_curve_summary.signal.snr",
+   "light_curve_summary.signal.n_transits",
+   "light_curve_summary.signal.n_odd",
+   "light_curve_summary.signal.n_even",
+   "light_curve_summary.signal.odd_depth_ppm",
+   "light_curve_summary.signal.even_depth_ppm",
+   "light_curve_summary.signal.odd_even_sigma",
+   "light_curve_summary.signal.odd_even_fraction",
+   "light_curve_summary.signal.depth_chi2_red",
+   "light_curve_summary.signal.shape_depth_ratio",
+   "light_curve_summary.shape",
+   "light_curve_summary.secondary",
+   "light_curve_summary.centroid",
+   "light_curve_summary.keplerian"
+  ]
+ },
+ "pixel_check": {
+  "status": "missing",
+  "source_payload": null,
+  "verdict": null,
+  "check_status": null,
+  "label": null,
+  "confidence": null,
+  "amplitude_ppm": null,
+  "amplitude_err_ppm": null,
+  "amplitude_snr": null,
+  "offset_px": null,
+  "offset_err_px": null,
+  "offset_arcsec": null,
+  "offset_snr": null,
+  "n_sectors": null,
+  "n_sectors_used": null,
+  "n_transits": null,
+  "quality_policy": null,
+  "flags": [],
+  "thresholds": {
+   "detection_snr_min": null,
+   "off_target_snr_min": null,
+   "off_target_min_px": null,
+   "partial_coverage_fraction": null,
+   "in_frac": null,
+   "out_in": null,
+   "out_out": null
+  },
+  "sectors": [],
+  "missing": [
+   "pixel_check"
+  ]
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "variable_candidate",
+  "confidence": "low",
+  "reason": "Coherent periodic variability at 4.897 d (LS power 0.44, FAP 9.4e-211, amplitude ~1455 ppm).",
+  "reasons": [
+   "Coherent periodic variability at 4.897 d (LS power 0.44, FAP 9.4e-211, amplitude ~1455 ppm)."
+  ],
+  "flags": [],
+  "survey_snr": 7.719335582013013,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 9,
+   "crowding_ratio_21": 0.0002822096944697006,
+   "close_neighbor_risk": false,
+   "risk_reason": null,
+   "target": {
+    "source_id": 2894072074987376128,
+    "ruwe": 1.186,
+    "g_mag": 10.606924,
+    "separation_arcsec": 0.30028389353391577
+   },
+   "neighbors": [
+    {
+     "source_id": 2894072079282953984,
+     "ruwe": 1.071,
+     "g_mag": 19.98547,
+     "delta_g": 9.378546,
+     "separation_arcsec": 11.665298763232492
+    },
+    {
+     "source_id": 2894072079287611648,
+     "ruwe": 1.078,
+     "g_mag": 20.554348,
+     "delta_g": 9.947424000000002,
+     "separation_arcsec": 12.348935482037739
+    },
+    {
+     "source_id": 2894072457244120320,
+     "ruwe": 0.933,
+     "g_mag": 19.76593,
+     "delta_g": 9.159006000000002,
+     "separation_arcsec": 21.864076397720247
+    },
+    {
+     "source_id": 2894072457242624640,
+     "ruwe": 0.95,
+     "g_mag": 20.736238,
+     "delta_g": 10.129314,
+     "separation_arcsec": 23.84249399572518
+    },
+    {
+     "source_id": 2894072457243609344,
+     "ruwe": 0.972,
+     "g_mag": 16.286469,
+     "delta_g": 5.679545000000001,
+     "separation_arcsec": 35.6210855359134
+    },
+    {
+     "source_id": 2894072457240059776,
+     "ruwe": 1.029,
+     "g_mag": 20.258615,
+     "delta_g": 9.651691,
+     "separation_arcsec": 37.11053987338321
+    },
+    {
+     "source_id": 2894072388524133888,
+     "ruwe": 0.97,
+     "g_mag": 14.735545,
+     "delta_g": 4.128621000000001,
+     "separation_arcsec": 39.24645025019189
+    },
+    {
+     "source_id": 2894072285441385600,
+     "ruwe": 0.937,
+     "g_mag": 20.63548,
+     "delta_g": 10.028556000000002,
+     "separation_arcsec": 39.61784355506672
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=51926419",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "inputs.file_names.light_curves.sector_7",
+  "inputs.file_names.light_curves.sector_107",
+  "light_curve_summary.signal.t0",
+  "light_curve_summary.signal.duration_hours",
+  "light_curve_summary.signal.depth_ppm",
+  "light_curve_summary.signal.depth_err_ppm",
+  "light_curve_summary.signal.bls_depth_ppm",
+  "light_curve_summary.signal.snr",
+  "light_curve_summary.signal.n_transits",
+  "light_curve_summary.signal.n_odd",
+  "light_curve_summary.signal.n_even",
+  "light_curve_summary.signal.odd_depth_ppm",
+  "light_curve_summary.signal.even_depth_ppm",
+  "light_curve_summary.signal.odd_even_sigma",
+  "light_curve_summary.signal.odd_even_fraction",
+  "light_curve_summary.signal.depth_chi2_red",
+  "light_curve_summary.signal.shape_depth_ratio",
+  "light_curve_summary.shape",
+  "light_curve_summary.secondary",
+  "light_curve_summary.centroid",
+  "light_curve_summary.keplerian",
+  "pixel_check"
+ ]
+}

@@ -1490,6 +1490,7 @@ class TestIntegrityAndManifest(unittest.TestCase):
         self.assertTrue(report["ok"], report["errors"])
         self.assertEqual(set(report["checks"]), {
             "random_sector_draw", "pointers_and_history", "provenance_manifest", "export_claims",
+            "evidence_packets",
         })
         ok, issues, info = manifest.verify_manifest()
         self.assertTrue(ok, issues)

@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import aliassearch, changes, config, dossiers, eventviewer, extension, integrity, longsearch, manifest, payloads, pixel, pipeline, report, reviewqueue, secondlook, tpf_cache, triage, validate
+from . import aliassearch, changes, config, dossiers, eventviewer, evidence, extension, integrity, longsearch, manifest, payloads, pixel, pipeline, report, reviewqueue, secondlook, tpf_cache, triage, validate
 
 log = logging.getLogger("oso")
 
@@ -323,6 +323,21 @@ def cmd_cache_clean(args: argparse.Namespace) -> None:
         raise SystemExit(code)
 
 
+def cmd_evidence(args: argparse.Namespace) -> None:
+    argv = []
+    for item in args.candidate or []:
+        argv.extend(["--candidate", item])
+    if args.commit:
+        argv.extend(["--commit", args.commit])
+    if args.check:
+        argv.append("--check")
+    if args.json:
+        argv.append("--json")
+    code = evidence.main(argv)
+    if code:
+        raise SystemExit(code)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="oso", description="OpenSpace Observatory exoplanet search pipeline")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -497,6 +512,16 @@ def build_parser() -> argparse.ArgumentParser:
     tpf_cache.add_cache_clean_arguments(p)
     p.set_defaults(func=cmd_cache_clean)
 
+    p = sub.add_parser(
+        "evidence",
+        help="build, validate and check per-candidate evidence packets",
+    )
+    p.add_argument("--candidate", action="append", default=None, help="candidate id (repeatable); default all")
+    p.add_argument("--commit", default=None, help="input commit sha to record (default git HEAD)")
+    p.add_argument("--check", action="store_true", help="validate written packets without writing")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    p.set_defaults(func=cmd_evidence)
+
     p = sub.add_parser("all", help="prepare, survey, vet, extend, validate, report, longsearch, pixel-event, eventviewer, secondlook, aliassearch, dossier")
     p.add_argument("--limit", type=int, default=None, help="limit survey targets (debugging)")
     p.add_argument("--force", action="store_true")
@@ -533,7 +558,7 @@ def main(argv: list[str] | None = None) -> int:
         ok = [v for v in vetted if v.get("status") == "ok"]
         log.info("All done: %d survey records, %d vetted", len(records), len(ok))
         return 0
-    if args.command in ("changes", "rollback", "integrity", "triage", "manifest", "tpf-checksums", "cache-clean"):
+    if args.command in ("changes", "rollback", "integrity", "triage", "manifest", "tpf-checksums", "cache-clean", "evidence"):
         args.func(args)
         return 0
     args.func(args)

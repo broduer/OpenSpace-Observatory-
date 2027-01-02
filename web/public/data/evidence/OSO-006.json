@@ -1,0 +1,511 @@
+{
+ "schema_version": 1,
+ "packet_type": "candidate_evidence_packet",
+ "generated_at": "2027-01-02T11:20:27Z",
+ "planet_confirmation": false,
+ "not_confirmed_note": "This packet records evidence already stored in the OSO results. It is not a planet confirmation. It does not compute a new verdict, lower a threshold or add a positive flag.",
+ "candidate": {
+  "id": "OSO-006",
+  "tic": 24623618,
+  "label": "planet_candidate",
+  "confidence": "low",
+  "status": "ok",
+  "reason": "No hard vetting flag fired (transit-like, consistent, on-target within the tested limits); confidence reflects the warnings listed.",
+  "survey_snr": 8.099158749396617,
+  "survey_reason": "bls",
+  "flags": [
+   {
+    "code": "vsx_neighbor",
+    "severity": "warning",
+    "detail": "VSX variable near the TESS aperture: Gaia DR3 2902138337104220928 at 15.1\""
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 11.2 sigma, but the fitted offset is only 2.03 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   }
+  ]
+ },
+ "inputs": {
+  "target": {
+   "id": "OSO-006",
+   "tic": 24623618,
+   "ra_deg": 84.1413,
+   "dec_deg": -31.6362
+  },
+  "sector": {
+   "primary": 109,
+   "companion": 108,
+   "used": [
+    5,
+    6,
+    98,
+    107,
+    108,
+    109
+   ],
+   "pixel_checked": [
+    5,
+    6,
+    98,
+    107,
+    108,
+    109
+   ]
+  },
+  "cadence": {
+   "light_curve_seconds": 120,
+   "pixel_seconds": 120,
+   "source": "TESS SPOC 2-minute cadence"
+  },
+  "file_names": {
+   "light_curves": [
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000024623618-0310-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s108)"
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000024623618-0311-s_lc.fits",
+     "source": "results/survey_targets.csv (filename_s109)"
+    }
+   ],
+   "tpfs": [
+    {
+     "sector": 5,
+     "filename": "tess2018319095959-s0005-0000000024623618-0125-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "3498ae24646068aee48020d949e4e265e07149359b2d263697e0b038f8fc6586",
+      "sidecar_file": "tess2018319095959-s0005-0000000024623618-0125-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 6,
+     "filename": "tess2018349182500-s0006-0000000024623618-0126-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "3e8eeed425abbbe14ffbdb4dcefc87bcd93882612ef85102cfe9fab430b4c2eb",
+      "sidecar_file": "tess2018349182500-s0006-0000000024623618-0126-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 98,
+     "filename": "tess2025312202959-s0098-0000000024623618-0298-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "9fc93e9089537c7e2d77e9330c08b3a0a3030a074b1886921116411cf451a22e",
+      "sidecar_file": "tess2025312202959-s0098-0000000024623618-0298-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 107,
+     "filename": "tess2026221103959-s0107-0000000024623618-0309-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "1dbd3009f9c250dfd411c19be0dd128378bf1a4d901fc7bec7d254fed268c163",
+      "sidecar_file": "tess2026221103959-s0107-0000000024623618-0309-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 108,
+     "filename": "tess2026250081459-s0108-0000000024623618-0310-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "8ac6e484994cec48616a9d35bf9d7c3d035654979c7dcae6bf17bb9a7f5bc891",
+      "sidecar_file": "tess2026250081459-s0108-0000000024623618-0310-s_tp.fits.sha256"
+     }
+    },
+    {
+     "sector": 109,
+     "filename": "tess2026277215959-s0109-0000000024623618-0311-s_tp.fits",
+     "source": "cache",
+     "checksum": {
+      "status": "recorded",
+      "algorithm": "sha256",
+      "sha256": "22d27f844b5a46fd0358e7e1dee6bf6983c2965552dd0d335cf3dc3ad8914822",
+      "sidecar_file": "tess2026277215959-s0109-0000000024623618-0311-s_tp.fits.sha256"
+     }
+    }
+   ],
+   "unresolved_light_curve_sectors": [
+    5,
+    6,
+    98,
+    107
+   ]
+  },
+  "commit": "32720139f090bb9d4e69f8d69cdf23bb828d1492",
+  "missing": [
+   "inputs.file_names.light_curves.sector_5",
+   "inputs.file_names.light_curves.sector_6",
+   "inputs.file_names.light_curves.sector_98",
+   "inputs.file_names.light_curves.sector_107"
+  ]
+ },
+ "light_curve_summary": {
+  "status": "recorded",
+  "signal": {
+   "period_days": 35.557476880332544,
+   "t0": 1471.352841313314,
+   "duration_hours": 4.6656,
+   "depth_ppm": 534.4127639013515,
+   "depth_err_ppm": 52.522979064931,
+   "bls_depth_ppm": 338.0262115720274,
+   "snr": 10.213350466279536,
+   "n_transits": 5,
+   "n_odd": 2,
+   "n_even": 3,
+   "odd_depth_ppm": 727.6269819874273,
+   "even_depth_ppm": 420.4387437139045,
+   "odd_even_sigma": 2.8253556491480154,
+   "odd_even_fraction": 0.5748145609976997,
+   "depth_chi2_red": 2.196767921354092,
+   "shape_depth_ratio": 0.964738989405503,
+   "amplitude_ppm": 2700.451752842332,
+   "power": 0.5552124284094683,
+   "fap": 9.6274765166359e-310
+  },
+  "shape": {
+   "flat_frac": 0.578978160260089,
+   "ingress_frac": 0.21051091986995552,
+   "rchi2": 1.141136560474418,
+   "t14_days": 0.37008938956086557,
+   "depth": 0.0005155688297715915,
+   "n_points": 1812
+  },
+  "secondary": {
+   "phase": 0.61,
+   "snr": 3.95093825465483,
+   "snr_half": 0.9579280002275665,
+   "depth": 0.00020323763233381963,
+   "depth_half": 4.595825393465423e-05
+  },
+  "centroid": {
+   "significance": 11.172626348343476,
+   "dx": -0.0005466208719020637,
+   "dy": -0.001958559005185134
+  },
+  "keplerian": {
+   "duration_ratio": 0.6447551171965893,
+   "a_over_rstar": 40.76228069142584,
+   "expected_t14_days": 0.3015098210391193,
+   "observed_t14_days": 0.19440000000000002
+  },
+  "ls": {
+   "period": 3.086115827169464,
+   "power": 0.5552124284094683,
+   "fap": 9.6274765166359e-310,
+   "amplitude_ppm": 2700.451752842332,
+   "n_bins": 1789,
+   "bin_minutes": 20.0,
+   "pmin": 0.05,
+   "pmax": 13.0
+  },
+  "baseline_days": 2907.289364243581,
+  "n_points": 105692,
+  "per_sector": [
+   {
+    "sector": 5,
+    "n_clean": 17397,
+    "raw_scatter_ppm": 1297.114380080039,
+    "flat_scatter_ppm": 841.4738927639698,
+    "baseline_days": 25.775372440074534
+   },
+   {
+    "sector": 6,
+    "n_clean": 14614,
+    "raw_scatter_ppm": 1323.8069096885808,
+    "flat_scatter_ppm": 844.6129668911204,
+    "baseline_days": 21.771913672998153
+   },
+   {
+    "sector": 98,
+    "n_clean": 29948,
+    "raw_scatter_ppm": 1408.1893497216247,
+    "flat_scatter_ppm": 862.0462799778254,
+    "baseline_days": 57.37249375729925
+   },
+   {
+    "sector": 107,
+    "n_clean": 13911,
+    "raw_scatter_ppm": 2657.719413629204,
+    "flat_scatter_ppm": 905.0908362540001,
+    "baseline_days": 25.59302053447027
+   },
+   {
+    "sector": 108,
+    "n_clean": 12725,
+    "raw_scatter_ppm": 3053.8420842346895,
+    "flat_scatter_ppm": 855.6195962940714,
+    "baseline_days": 27.354295618677497
+   },
+   {
+    "sector": 109,
+    "n_clean": 17097,
+    "raw_scatter_ppm": 2458.6486254033466,
+    "flat_scatter_ppm": 904.9805687136247,
+    "baseline_days": 26.71651876715896
+   }
+  ],
+  "data_sources": [
+   "TESS SPOC 2-minute PDCSAP light curves, sectors 5, 6, 98, 107, 108, 109 (MAST); extended baseline with all public SPOC 2-minute sectors available for this star (4 extra sector(s))",
+   "NASA Exoplanet Archive TOI and pscomppars tables",
+   "Gaia DR3 via VizieR (I/355/gaiadr3 neighbours; I/358 variability and eclipsing binaries; ESA TAP fallback)",
+   "AAVSO VSX and ASAS-SN variable-star catalogues via VizieR (CfA mirror)",
+   "ExoFOP-TESS target pages"
+  ],
+  "missing": []
+ },
+ "pixel_check": {
+  "status": "recorded",
+  "source_payload": "pixel_check.json",
+  "verdict": "inconclusive",
+  "check_status": "ok",
+  "label": "planet_candidate",
+  "confidence": "low",
+  "amplitude_ppm": 376.15758172155245,
+  "amplitude_err_ppm": 317.5255545527109,
+  "amplitude_snr": 1.184652939985995,
+  "offset_px": 0.21516845372034113,
+  "offset_err_px": 0.18823352788448677,
+  "offset_arcsec": 4.3893493695594294,
+  "offset_snr": 1.1430931361621375,
+  "n_sectors": 4,
+  "n_sectors_used": 6,
+  "n_transits": 5,
+  "quality_policy": "strict: QUALITY == 0 only",
+  "flags": [
+   {
+    "code": "low_pixel_snr",
+    "severity": "warning",
+    "sector": null,
+    "detail": "stacked pixel-level dimming SNR is 1.2 (< 3.0)"
+   }
+  ],
+  "thresholds": {
+   "detection_snr_min": 3.0,
+   "off_target_snr_min": 3.0,
+   "off_target_min_px": 1.0,
+   "partial_coverage_fraction": 0.8,
+   "in_frac": 0.45,
+   "out_in": 0.65,
+   "out_out": 2.0
+  },
+  "sectors": [
+   {
+    "sector": 5,
+    "tpf_file": "tess2018319095959-s0005-0000000024623618-0125-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "3498ae24646068aee48020d949e4e265e07149359b2d263697e0b038f8fc6586",
+     "sidecar_file": "tess2018319095959-s0005-0000000024623618-0125-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 6,
+    "tpf_file": "tess2018349182500-s0006-0000000024623618-0126-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "3e8eeed425abbbe14ffbdb4dcefc87bcd93882612ef85102cfe9fab430b4c2eb",
+     "sidecar_file": "tess2018349182500-s0006-0000000024623618-0126-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 98,
+    "tpf_file": "tess2025312202959-s0098-0000000024623618-0298-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "9fc93e9089537c7e2d77e9330c08b3a0a3030a074b1886921116411cf451a22e",
+     "sidecar_file": "tess2025312202959-s0098-0000000024623618-0298-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 107,
+    "tpf_file": "tess2026221103959-s0107-0000000024623618-0309-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "1dbd3009f9c250dfd411c19be0dd128378bf1a4d901fc7bec7d254fed268c163",
+     "sidecar_file": "tess2026221103959-s0107-0000000024623618-0309-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 108,
+    "tpf_file": "tess2026250081459-s0108-0000000024623618-0310-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "8ac6e484994cec48616a9d35bf9d7c3d035654979c7dcae6bf17bb9a7f5bc891",
+     "sidecar_file": "tess2026250081459-s0108-0000000024623618-0310-s_tp.fits.sha256"
+    }
+   },
+   {
+    "sector": 109,
+    "tpf_file": "tess2026277215959-s0109-0000000024623618-0311-s_tp.fits",
+    "tpf_source": "cache",
+    "tpf_checksum": {
+     "status": "recorded",
+     "algorithm": "sha256",
+     "sha256": "22d27f844b5a46fd0358e7e1dee6bf6983c2965552dd0d335cf3dc3ad8914822",
+     "sidecar_file": "tess2026277215959-s0109-0000000024623618-0311-s_tp.fits.sha256"
+    }
+   }
+  ],
+  "missing": []
+ },
+ "validation": {
+  "stage": "candidate classification and vetting",
+  "stage_source": "results/candidates.json (stored candidate record)",
+  "status": "ok",
+  "label": "planet_candidate",
+  "confidence": "low",
+  "reason": "No hard vetting flag fired (transit-like, consistent, on-target within the tested limits); confidence reflects the warnings listed.",
+  "reasons": [
+   "No hard vetting flag fired (transit-like, consistent, on-target within the tested limits); confidence reflects the warnings listed.",
+   "VSX variable near the TESS aperture: Gaia DR3 2902138337104220928 at 15.1\"",
+   "Centroid-shift significance is 11.2 sigma, but the fitted offset is only 2.03 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+  ],
+  "flags": [
+   {
+    "code": "vsx_neighbor",
+    "severity": "warning",
+    "detail": "VSX variable near the TESS aperture: Gaia DR3 2902138337104220928 at 15.1\""
+   },
+   {
+    "code": "centroid_high_sigma",
+    "severity": "warning",
+    "detail": "Centroid-shift significance is 11.2 sigma, but the fitted offset is only 2.03 millipixels (< 0.02 px); a mild blend warning, not a blend flag"
+   }
+  ],
+  "survey_snr": 8.099158749396617,
+  "survey_reason": "bls",
+  "missing": []
+ },
+ "triage": {
+  "status": "not_applicable",
+  "why": "No canonical review queue entry has this candidate id.",
+  "entries": [],
+  "missing": []
+ },
+ "archive_comparison": {
+  "status": "recorded",
+  "nasa_exoplanet_archive": {
+   "status": "recorded",
+   "is_toi_host": false,
+   "is_planet_host": false,
+   "toi_target_count": 0,
+   "planet_target_count": 0,
+   "toi_coordinate_match_count": 0,
+   "planet_coordinate_match_count": 0,
+   "toi_matches": [],
+   "planet_matches": []
+  },
+  "vsx": {
+   "status": "recorded",
+   "n_matches": 1,
+   "matches": [
+    {
+     "name": "Gaia DR3 2902138337104220928",
+     "type": "ROT",
+     "period_days": null,
+     "max_mag": 12.6,
+     "min_mag": 12.64,
+     "separation_arcsec": 15.132172920010264
+    }
+   ]
+  },
+  "asassn": {
+   "status": "recorded",
+   "n_matches": 0,
+   "matches": []
+  },
+  "gaia_neighbors": {
+   "status": "recorded",
+   "n_sources": 6,
+   "crowding_ratio_21": 0.08843437900253132,
+   "close_neighbor_risk": false,
+   "risk_reason": null,
+   "target": {
+    "source_id": 2902138337104221184,
+    "ruwe": 0.984,
+    "g_mag": 9.975814,
+    "separation_arcsec": 0.04076695909832221
+   },
+   "neighbors": [
+    {
+     "source_id": 2902138337104220800,
+     "ruwe": 1.475,
+     "g_mag": 18.366917,
+     "delta_g": 8.391103000000001,
+     "separation_arcsec": 12.62600602369752
+    },
+    {
+     "source_id": 2902138337104220928,
+     "ruwe": 1.133,
+     "g_mag": 12.614678,
+     "delta_g": 2.638864,
+     "separation_arcsec": 14.93871142431467
+    },
+    {
+     "source_id": 2902138161008310912,
+     "ruwe": 1.024,
+     "g_mag": 20.137167,
+     "delta_g": 10.161353000000002,
+     "separation_arcsec": 27.430233803475243
+    },
+    {
+     "source_id": 2902138332806932352,
+     "ruwe": 1.095,
+     "g_mag": 20.567778,
+     "delta_g": 10.591964,
+     "separation_arcsec": 27.905831554521363
+    },
+    {
+     "source_id": 2902138337104220160,
+     "ruwe": 1.077,
+     "g_mag": 19.3494,
+     "delta_g": 9.373586,
+     "separation_arcsec": 38.218219862347475
+    }
+   ]
+  },
+  "exofop": {
+   "status": "recorded",
+   "url": "https://exofop.ipac.caltech.edu/tess/target.php?id=24623618",
+   "ok": true,
+   "tois": 0,
+   "ctois": 0,
+   "planets": 0,
+   "stellar_companions": 0,
+   "has_any": false,
+   "error": null
+  },
+  "missing": []
+ },
+ "missing": [
+  "inputs.file_names.light_curves.sector_5",
+  "inputs.file_names.light_curves.sector_6",
+  "inputs.file_names.light_curves.sector_98",
+  "inputs.file_names.light_curves.sector_107"
+ ]
+}

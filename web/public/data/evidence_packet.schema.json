@@ -1,0 +1,563 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openspace-observatory.local/schemas/evidence_packet.schema.json",
+  "title": "OSO candidate evidence packet",
+  "description": "Strict schema for one stored-evidence packet per candidate. Every field is required; missing evidence is recorded with a null value, a missing status, or an entry in a missing list. The packet records stored values only and never computes a verdict.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "packet_type",
+    "generated_at",
+    "planet_confirmation",
+    "not_confirmed_note",
+    "candidate",
+    "inputs",
+    "light_curve_summary",
+    "pixel_check",
+    "validation",
+    "triage",
+    "archive_comparison",
+    "missing"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "packet_type": { "const": "candidate_evidence_packet" },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "planet_confirmation": { "const": false },
+    "not_confirmed_note": { "type": "string", "minLength": 1 },
+    "candidate": { "$ref": "#/$defs/candidate" },
+    "inputs": { "$ref": "#/$defs/inputs" },
+    "light_curve_summary": { "$ref": "#/$defs/light_curve_summary" },
+    "pixel_check": { "$ref": "#/$defs/pixel_check" },
+    "validation": { "$ref": "#/$defs/validation" },
+    "triage": { "$ref": "#/$defs/triage" },
+    "archive_comparison": { "$ref": "#/$defs/archive_comparison" },
+    "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  },
+  "$defs": {
+    "num_or_null": { "type": ["number", "null"] },
+    "int_or_null": { "type": ["integer", "null"] },
+    "str_or_null": { "type": ["string", "null"] },
+    "bool_or_null": { "type": ["boolean", "null"] },
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "detail"],
+      "properties": {
+        "code": { "type": "string" },
+        "severity": { "type": "string" },
+        "detail": { "type": "string" }
+      }
+    },
+    "pixel_flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "sector", "detail"],
+      "properties": {
+        "code": { "type": "string" },
+        "severity": { "type": "string" },
+        "sector": { "$ref": "#/$defs/int_or_null" },
+        "detail": { "$ref": "#/$defs/str_or_null" }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "tic", "label", "confidence", "status", "reason", "survey_snr", "survey_reason", "flags"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^OSO-[0-9]{3}$" },
+        "tic": { "type": "integer" },
+        "label": { "$ref": "#/$defs/str_or_null" },
+        "confidence": { "$ref": "#/$defs/str_or_null" },
+        "status": { "$ref": "#/$defs/str_or_null" },
+        "reason": { "$ref": "#/$defs/str_or_null" },
+        "survey_snr": { "$ref": "#/$defs/num_or_null" },
+        "survey_reason": { "$ref": "#/$defs/str_or_null" },
+        "flags": { "type": "array", "items": { "$ref": "#/$defs/flag" } }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "sector", "cadence", "file_names", "commit", "missing"],
+      "properties": {
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "tic", "ra_deg", "dec_deg"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^OSO-[0-9]{3}$" },
+            "tic": { "type": "integer" },
+            "ra_deg": { "$ref": "#/$defs/num_or_null" },
+            "dec_deg": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "sector": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["primary", "companion", "used", "pixel_checked"],
+          "properties": {
+            "primary": { "type": "integer" },
+            "companion": { "type": "integer" },
+            "used": { "type": "array", "items": { "type": "integer" } },
+            "pixel_checked": { "type": "array", "items": { "type": "integer" } }
+          }
+        },
+        "cadence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["light_curve_seconds", "pixel_seconds", "source"],
+          "properties": {
+            "light_curve_seconds": { "type": "integer" },
+            "pixel_seconds": { "type": "integer" },
+            "source": { "type": "string", "minLength": 1 }
+          }
+        },
+        "file_names": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["light_curves", "tpfs", "unresolved_light_curve_sectors"],
+          "properties": {
+            "light_curves": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sector", "filename", "source"],
+                "properties": {
+                  "sector": { "type": "integer" },
+                  "filename": { "type": "string", "minLength": 1 },
+                  "source": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
+            "tpfs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sector", "filename", "source", "checksum"],
+                "properties": {
+                  "sector": { "type": "integer" },
+                  "filename": { "$ref": "#/$defs/str_or_null" },
+                  "source": { "$ref": "#/$defs/str_or_null" },
+                  "checksum": { "$ref": "#/$defs/tpf_checksum" }
+                }
+              }
+            },
+            "unresolved_light_curve_sectors": { "type": "array", "items": { "type": "integer" } }
+          }
+        },
+        "commit": { "type": "string", "minLength": 1 },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "tpf_checksum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "algorithm", "sha256", "sidecar_file"],
+      "properties": {
+        "status": { "enum": ["recorded", "missing"] },
+        "algorithm": { "const": "sha256" },
+        "sha256": { "$ref": "#/$defs/str_or_null" },
+        "sidecar_file": { "$ref": "#/$defs/str_or_null" }
+      }
+    },
+    "light_curve_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status", "signal", "shape", "secondary", "centroid", "keplerian", "ls",
+        "baseline_days", "n_points", "per_sector", "data_sources", "missing"
+      ],
+      "properties": {
+        "status": { "enum": ["recorded", "partial", "missing"] },
+        "signal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "period_days", "t0", "duration_hours", "depth_ppm", "depth_err_ppm",
+            "bls_depth_ppm", "snr", "n_transits", "n_odd", "n_even",
+            "odd_depth_ppm", "even_depth_ppm",
+            "odd_even_sigma", "odd_even_fraction", "depth_chi2_red",
+            "shape_depth_ratio", "amplitude_ppm", "power", "fap"
+          ],
+          "properties": {
+            "period_days": { "$ref": "#/$defs/num_or_null" },
+            "t0": { "$ref": "#/$defs/num_or_null" },
+            "duration_hours": { "$ref": "#/$defs/num_or_null" },
+            "depth_ppm": { "$ref": "#/$defs/num_or_null" },
+            "depth_err_ppm": { "$ref": "#/$defs/num_or_null" },
+            "bls_depth_ppm": { "$ref": "#/$defs/num_or_null" },
+            "snr": { "$ref": "#/$defs/num_or_null" },
+            "n_transits": { "$ref": "#/$defs/int_or_null" },
+            "n_odd": { "$ref": "#/$defs/int_or_null" },
+            "n_even": { "$ref": "#/$defs/int_or_null" },
+            "odd_depth_ppm": { "$ref": "#/$defs/num_or_null" },
+            "even_depth_ppm": { "$ref": "#/$defs/num_or_null" },
+            "odd_even_sigma": { "$ref": "#/$defs/num_or_null" },
+            "odd_even_fraction": { "$ref": "#/$defs/num_or_null" },
+            "depth_chi2_red": { "$ref": "#/$defs/num_or_null" },
+            "shape_depth_ratio": { "$ref": "#/$defs/num_or_null" },
+            "amplitude_ppm": { "$ref": "#/$defs/num_or_null" },
+            "power": { "$ref": "#/$defs/num_or_null" },
+            "fap": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["flat_frac", "ingress_frac", "rchi2", "t14_days", "depth", "n_points"],
+          "properties": {
+            "flat_frac": { "$ref": "#/$defs/num_or_null" },
+            "ingress_frac": { "$ref": "#/$defs/num_or_null" },
+            "rchi2": { "$ref": "#/$defs/num_or_null" },
+            "t14_days": { "$ref": "#/$defs/num_or_null" },
+            "depth": { "$ref": "#/$defs/num_or_null" },
+            "n_points": { "$ref": "#/$defs/int_or_null" }
+          }
+        },
+        "secondary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["phase", "snr", "snr_half", "depth", "depth_half"],
+          "properties": {
+            "phase": { "$ref": "#/$defs/num_or_null" },
+            "snr": { "$ref": "#/$defs/num_or_null" },
+            "snr_half": { "$ref": "#/$defs/num_or_null" },
+            "depth": { "$ref": "#/$defs/num_or_null" },
+            "depth_half": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "centroid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["significance", "dx", "dy"],
+          "properties": {
+            "significance": { "$ref": "#/$defs/num_or_null" },
+            "dx": { "$ref": "#/$defs/num_or_null" },
+            "dy": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "keplerian": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["duration_ratio", "a_over_rstar", "expected_t14_days", "observed_t14_days"],
+          "properties": {
+            "duration_ratio": { "$ref": "#/$defs/num_or_null" },
+            "a_over_rstar": { "$ref": "#/$defs/num_or_null" },
+            "expected_t14_days": { "$ref": "#/$defs/num_or_null" },
+            "observed_t14_days": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "ls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["period", "power", "fap", "amplitude_ppm", "n_bins", "bin_minutes", "pmin", "pmax"],
+          "properties": {
+            "period": { "$ref": "#/$defs/num_or_null" },
+            "power": { "$ref": "#/$defs/num_or_null" },
+            "fap": { "$ref": "#/$defs/num_or_null" },
+            "amplitude_ppm": { "$ref": "#/$defs/num_or_null" },
+            "n_bins": { "$ref": "#/$defs/int_or_null" },
+            "bin_minutes": { "$ref": "#/$defs/num_or_null" },
+            "pmin": { "$ref": "#/$defs/num_or_null" },
+            "pmax": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "baseline_days": { "$ref": "#/$defs/num_or_null" },
+        "n_points": { "$ref": "#/$defs/int_or_null" },
+        "per_sector": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sector", "n_clean", "raw_scatter_ppm", "flat_scatter_ppm", "baseline_days"],
+            "properties": {
+              "sector": { "type": "integer" },
+              "n_clean": { "$ref": "#/$defs/int_or_null" },
+              "raw_scatter_ppm": { "$ref": "#/$defs/num_or_null" },
+              "flat_scatter_ppm": { "$ref": "#/$defs/num_or_null" },
+              "baseline_days": { "$ref": "#/$defs/num_or_null" }
+            }
+          }
+        },
+        "data_sources": { "type": "array", "items": { "type": "string" } },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "pixel_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status", "source_payload", "verdict", "check_status", "label", "confidence",
+        "amplitude_ppm", "amplitude_err_ppm", "amplitude_snr", "offset_px",
+        "offset_err_px", "offset_arcsec", "offset_snr", "n_sectors",
+        "n_sectors_used", "n_transits", "quality_policy", "flags", "thresholds",
+        "sectors", "missing"
+      ],
+      "properties": {
+        "status": { "enum": ["recorded", "missing"] },
+        "source_payload": { "$ref": "#/$defs/str_or_null" },
+        "verdict": { "$ref": "#/$defs/str_or_null" },
+        "check_status": { "$ref": "#/$defs/str_or_null" },
+        "label": { "$ref": "#/$defs/str_or_null" },
+        "confidence": { "$ref": "#/$defs/str_or_null" },
+        "amplitude_ppm": { "$ref": "#/$defs/num_or_null" },
+        "amplitude_err_ppm": { "$ref": "#/$defs/num_or_null" },
+        "amplitude_snr": { "$ref": "#/$defs/num_or_null" },
+        "offset_px": { "$ref": "#/$defs/num_or_null" },
+        "offset_err_px": { "$ref": "#/$defs/num_or_null" },
+        "offset_arcsec": { "$ref": "#/$defs/num_or_null" },
+        "offset_snr": { "$ref": "#/$defs/num_or_null" },
+        "n_sectors": { "$ref": "#/$defs/int_or_null" },
+        "n_sectors_used": { "$ref": "#/$defs/int_or_null" },
+        "n_transits": { "$ref": "#/$defs/int_or_null" },
+        "quality_policy": { "$ref": "#/$defs/str_or_null" },
+        "flags": { "type": "array", "items": { "$ref": "#/$defs/pixel_flag" } },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "detection_snr_min", "off_target_snr_min", "off_target_min_px",
+            "partial_coverage_fraction", "in_frac", "out_in", "out_out"
+          ],
+          "properties": {
+            "detection_snr_min": { "$ref": "#/$defs/num_or_null" },
+            "off_target_snr_min": { "$ref": "#/$defs/num_or_null" },
+            "off_target_min_px": { "$ref": "#/$defs/num_or_null" },
+            "partial_coverage_fraction": { "$ref": "#/$defs/num_or_null" },
+            "in_frac": { "$ref": "#/$defs/num_or_null" },
+            "out_in": { "$ref": "#/$defs/num_or_null" },
+            "out_out": { "$ref": "#/$defs/num_or_null" }
+          }
+        },
+        "sectors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sector", "tpf_file", "tpf_source", "tpf_checksum"],
+            "properties": {
+              "sector": { "type": "integer" },
+              "tpf_file": { "$ref": "#/$defs/str_or_null" },
+              "tpf_source": { "$ref": "#/$defs/str_or_null" },
+              "tpf_checksum": { "$ref": "#/$defs/tpf_checksum" }
+            }
+          }
+        },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage", "stage_source", "status", "label", "confidence", "reason",
+        "reasons", "flags", "survey_snr", "survey_reason", "missing"
+      ],
+      "properties": {
+        "stage": { "const": "candidate classification and vetting" },
+        "stage_source": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/str_or_null" },
+        "label": { "$ref": "#/$defs/str_or_null" },
+        "confidence": { "$ref": "#/$defs/str_or_null" },
+        "reason": { "$ref": "#/$defs/str_or_null" },
+        "reasons": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "flags": { "type": "array", "items": { "$ref": "#/$defs/flag" } },
+        "survey_snr": { "$ref": "#/$defs/num_or_null" },
+        "survey_reason": { "$ref": "#/$defs/str_or_null" },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "triage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "why", "entries", "missing"],
+      "properties": {
+        "status": { "enum": ["recorded", "missing", "not_applicable"] },
+        "why": { "type": "string", "minLength": 1 },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "status", "note", "updated_at"],
+            "properties": {
+              "key": { "type": "string", "minLength": 1 },
+              "status": { "$ref": "#/$defs/str_or_null" },
+              "note": { "$ref": "#/$defs/str_or_null" },
+              "updated_at": { "$ref": "#/$defs/str_or_null" }
+            }
+          }
+        },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "archive_comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status", "nasa_exoplanet_archive", "vsx", "asassn",
+        "gaia_neighbors", "exofop", "missing"
+      ],
+      "properties": {
+        "status": { "enum": ["recorded", "partial", "missing"] },
+        "nasa_exoplanet_archive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status", "is_toi_host", "is_planet_host", "toi_target_count",
+            "planet_target_count", "toi_coordinate_match_count",
+            "planet_coordinate_match_count", "toi_matches", "planet_matches"
+          ],
+          "properties": {
+            "status": { "enum": ["recorded", "missing"] },
+            "is_toi_host": { "$ref": "#/$defs/bool_or_null" },
+            "is_planet_host": { "$ref": "#/$defs/bool_or_null" },
+            "toi_target_count": { "$ref": "#/$defs/int_or_null" },
+            "planet_target_count": { "$ref": "#/$defs/int_or_null" },
+            "toi_coordinate_match_count": { "$ref": "#/$defs/int_or_null" },
+            "planet_coordinate_match_count": { "$ref": "#/$defs/int_or_null" },
+            "toi_matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["toi", "tfopwg_disp", "pl_orbper"],
+                "properties": {
+                  "toi": { "$ref": "#/$defs/str_or_null" },
+                  "tfopwg_disp": { "$ref": "#/$defs/str_or_null" },
+                  "pl_orbper": { "$ref": "#/$defs/num_or_null" }
+                }
+              }
+            },
+            "planet_matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["pl_name", "disc_year"],
+                "properties": {
+                  "pl_name": { "$ref": "#/$defs/str_or_null" },
+                  "disc_year": { "$ref": "#/$defs/int_or_null" }
+                }
+              }
+            }
+          }
+        },
+        "vsx": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "n_matches", "matches"],
+          "properties": {
+            "status": { "enum": ["recorded", "missing"] },
+            "n_matches": { "$ref": "#/$defs/int_or_null" },
+            "matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "type", "period_days", "max_mag", "min_mag", "separation_arcsec"],
+                "properties": {
+                  "name": { "$ref": "#/$defs/str_or_null" },
+                  "type": { "$ref": "#/$defs/str_or_null" },
+                  "period_days": { "$ref": "#/$defs/num_or_null" },
+                  "max_mag": { "$ref": "#/$defs/num_or_null" },
+                  "min_mag": { "$ref": "#/$defs/num_or_null" },
+                  "separation_arcsec": { "$ref": "#/$defs/num_or_null" }
+                }
+              }
+            }
+          }
+        },
+        "asassn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "n_matches", "matches"],
+          "properties": {
+            "status": { "enum": ["recorded", "missing"] },
+            "n_matches": { "$ref": "#/$defs/int_or_null" },
+            "matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "type", "period_days", "amplitude_mag", "vmag", "tic", "tic_match", "separation_arcsec"],
+                "properties": {
+                  "name": { "$ref": "#/$defs/str_or_null" },
+                  "type": { "$ref": "#/$defs/str_or_null" },
+                  "period_days": { "$ref": "#/$defs/num_or_null" },
+                  "amplitude_mag": { "$ref": "#/$defs/num_or_null" },
+                  "vmag": { "$ref": "#/$defs/num_or_null" },
+                  "tic": { "$ref": "#/$defs/int_or_null" },
+                  "tic_match": { "$ref": "#/$defs/bool_or_null" },
+                  "separation_arcsec": { "$ref": "#/$defs/num_or_null" }
+                }
+              }
+            }
+          }
+        },
+        "gaia_neighbors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status", "n_sources", "crowding_ratio_21", "close_neighbor_risk",
+            "risk_reason", "target", "neighbors"
+          ],
+          "properties": {
+            "status": { "enum": ["recorded", "missing"] },
+            "n_sources": { "$ref": "#/$defs/int_or_null" },
+            "crowding_ratio_21": { "$ref": "#/$defs/num_or_null" },
+            "close_neighbor_risk": { "$ref": "#/$defs/bool_or_null" },
+            "risk_reason": { "$ref": "#/$defs/str_or_null" },
+            "target": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source_id", "ruwe", "g_mag", "separation_arcsec"],
+              "properties": {
+                "source_id": { "$ref": "#/$defs/int_or_null" },
+                "ruwe": { "$ref": "#/$defs/num_or_null" },
+                "g_mag": { "$ref": "#/$defs/num_or_null" },
+                "separation_arcsec": { "$ref": "#/$defs/num_or_null" }
+              }
+            },
+            "neighbors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["source_id", "ruwe", "g_mag", "delta_g", "separation_arcsec"],
+                "properties": {
+                  "source_id": { "$ref": "#/$defs/int_or_null" },
+                  "ruwe": { "$ref": "#/$defs/num_or_null" },
+                  "g_mag": { "$ref": "#/$defs/num_or_null" },
+                  "delta_g": { "$ref": "#/$defs/num_or_null" },
+                  "separation_arcsec": { "$ref": "#/$defs/num_or_null" }
+                }
+              }
+            }
+          }
+        },
+        "exofop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "url", "ok", "tois", "ctois", "planets", "stellar_companions", "has_any", "error"],
+          "properties": {
+            "status": { "enum": ["recorded", "missing"] },
+            "url": { "$ref": "#/$defs/str_or_null" },
+            "ok": { "$ref": "#/$defs/bool_or_null" },
+            "tois": { "$ref": "#/$defs/int_or_null" },
+            "ctois": { "$ref": "#/$defs/int_or_null" },
+            "planets": { "$ref": "#/$defs/int_or_null" },
+            "stellar_companions": { "$ref": "#/$defs/int_or_null" },
+            "has_any": { "$ref": "#/$defs/bool_or_null" },
+            "error": { "$ref": "#/$defs/str_or_null" }
+          }
+        },
+        "missing": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}
